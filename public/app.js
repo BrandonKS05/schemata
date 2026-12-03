@@ -450,9 +450,14 @@
     var out = { score: 0, ok: false, hint: 'Put the sheet of paper on the desk under the camera.', cut: [] };
     if (!s || !c) {   // no page: say why, when the picture itself says why
       var whole = s ? sampleLight(null) : null;
+      // The Desk View camera sits in the screen: past about 105° it looks over the desk instead of at it and the desk
+      // picture goes black, whatever the light (measured: black at 114° and 123°, fine at 84° to 96°).
+      var far = !!s && s.lid != null && s.lid >= 105;
       if (s && s.lock === 'holding') out.hint = 'The page went out of view. Slide it back under the camera.';
       else if (s && s.desk && s.desk.valid === false) out.hint = 'The camera cannot place the desk at this screen angle' + (s.lid != null ? ' (' + s.lid + '°)' : '') + '. Tilt the screen upright.';
+      else if (far && whole && whole.mean < 60) out.hint = 'The screen leans too far back (' + s.lid + '°) for the camera to see the desk. Tilt it toward you until it stands upright, about 90°.';
       else if (whole && whole.mean < 25) out.hint = 'Too dark: the camera cannot see the desk. Add light over it.';
+      else if (far) out.hint = 'Put the sheet of paper on the desk under the camera. If it is there, tilt the screen more upright: it is at ' + s.lid + '°.';
       return out;
     }
     var xs = c.map(function (p) { return p[0]; }), ys = c.map(function (p) { return p[1]; });
@@ -504,7 +509,8 @@
     else if (s.lock === 'holding' && s.held > 1.5) msg = 'The page went out of view. Slide it back under the camera.';
     else if (c) { var q = judge(s, c, !!s.warp); SETUP.quality = q.score; if (q.bad) msg = q.hint; }
     else if (s.warp) { SETUP.quality = 0; msg = judge(s, null, false).hint; }
-    if (msg === SETUP.liveHint) SETUP.liveCount++; else { SETUP.liveHint = msg; SETUP.liveCount = 1; }
+    var key = msg.replace(/\d+°/g, '°');   // the screen angle in a hint changes while the screen is moved: same hint
+    if (key === SETUP.liveHint) SETUP.liveCount++; else { SETUP.liveHint = key; SETUP.liveCount = 1; }
     var show = !!msg && SETUP.liveCount >= 3;   // the same for 0.6 s, so it does not flicker
     els.liveHint.hidden = !show;
     if (show) els.liveHintText.textContent = msg;

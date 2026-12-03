@@ -29,7 +29,9 @@ with the right values in 10–16 s, medium took about 30 s, and Sonnet misread a
 1. **Live Desk View.** Put the paper on the desk in front of the Mac. Schemata runs the Mac's
    Desk View camera itself (the same top-down picture Apple's Desk View app shows, at its full 1920×1440),
    finds the sheet of paper in it and shows that sheet flattened, square-on and lightly sharpened, so the
-   reader gets the page and nothing else. It never uses the front camera on its own. Schemata **starts
+   reader gets the page and nothing else. It never uses the front camera on its own. The one thing to do
+   by hand is the screen: stand it upright (about 90°), because the camera sits in the screen and cannot
+   see the desk from a screen that leans back; Schemata reads the screen's angle and says so. Schemata **starts
    Desk View itself**: there is nothing to open or press in Apple's Desk View app (the one behind the menu
    bar's green camera icon → Desk View…), and no extra permission. What Apple's **Start Desk View** button
    does is switch the camera from its set-up picture (everything the camera sees, you included) to the
@@ -37,7 +39,8 @@ with the right values in 10–16 s, medium took about 30 s, and Sonnet misread a
    on the set-up picture (opening Apple's app does that), and a set-up frame is never shown or read. The
    zoom on Apple's set-up screen only magnifies the picture inside Apple's own window: Schemata always
    gets the whole desk area, the same as that zoom all the way out. Settings → Picture switches to the
-   old way, capturing the **Desk View app's** window, and Settings → Camera picks another Desk View
+   old way, capturing the **Desk View app's** window: there nothing is automatic, you open Apple's app
+   and press Start Desk View yourself. Settings → Camera picks another Desk View
    camera (an iPhone's) if there is one. The page's corners are
    tracked between looks: small jitter is ignored, a hand over a corner or an edge does not move the
    page, a sheet that slides is followed smoothly, a sheet of another size has to stay put for a moment
@@ -250,6 +253,13 @@ sets mode 2 again (at most once a second); status carries `desk: {out, valid, st
 "Desk View started by Schemata" when `starts` goes up. The camera works with the Desk View app closed.
 The helper also reads the display's hinge angle from the HID sensor some MacBooks have (`lid` in status,
 shown in the ⌥D readout; Apple's guidance for a MacBook is an upright screen), which needs no permission.
+The angle is the one set-up step software cannot do: the camera sits in the screen, and a screen that
+leans back looks over the desk. Measured in a lit room at 123°: the set-up picture is bright (mean 118 of
+255) and the desk picture black (mean under 6, `TransformIsValid` still true); at 84° to 96° the desk
+picture is normal. So with no page in view and a screen at 105° or more, the hint is about the screen
+(with the live angle), and "too dark" is only said below that. The camera follows the angle by itself:
+`TransformMatrix` moves from frame to frame while the desk is showing, so nothing has to be restarted
+after the screen is moved.
 The zoom is another matter: Apple's app scales its own preview layer by the zoom factor while the desk is
 showing, so its zoom is a magnifier, not a camera setting. The camera does have a
 `deskViewCameraZoomFactor` (1 to 2 on a Mac's own camera), but setting it changes nothing in the frames:
@@ -261,7 +271,10 @@ second reader of the camera sees meanwhile). It needs the camera, so it runs ins
 `SMOKE_DVPROBE`. `SCHEMATA_SMOKE=desk SCHEMATA_SMOKE_KICK=1` is the end-to-end check: mid-run a second
 helper puts the camera on its set-up picture, and the answer lists the picture type it saw every quarter
 second afterwards (all 2 when the running capture brought the desk back at once) while `SMOKE_DESK`
-shows `desk.starts` at 1. Driving Apple's app through the Accessibility API (open it, press its buttons)
+shows `desk.starts` at 1. `SCHEMATA_TRACE=1` is for the real app: an ordinary run with the saved
+settings that also prints `trace: picture=…`, each ready/error/exit line from the helper and one status
+line every 5 s for five minutes (`open -n --env SCHEMATA_TRACE=1 --stdout LOG --stderr LOG
+/Applications/Schemata.app`). Driving Apple's app through the Accessibility API (open it, press its buttons)
 was built first and removed: it needed a permission and a window, for the same camera setting.
 
 

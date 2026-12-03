@@ -92,6 +92,7 @@ app.whenReady().then(async () => {
   const started = await listen({ host: '127.0.0.1', port: 0 });
   serverUrl = started.url;
   createWindow();
+  if (TRACE) console.log('trace: picture=' + captureSource() + ' camera=' + cameraPermission());
   if (SMOKE) {
     win.webContents.on('did-finish-load', async () => {
       try {
@@ -205,8 +206,16 @@ function cameraList() {
   try { return JSON.parse(execFileSync(DESKVIEW, ['list'], { timeout: 8000 }).toString()); }
   catch (e) { console.error('deskview list failed: ' + e.message); return []; }
 }
+// SCHEMATA_TRACE=1: an ordinary run (the real settings, the window showing) that also logs what the helper reports:
+// every ready/error/exit line, and one status line every 5 s for the first 5 minutes.
+const TRACE = !!process.env.SCHEMATA_TRACE && !SMOKE;
+let camTraceAt = 0, camTraceLeft = 60;
 function camEmit(status) {
   if (SMOKE) { if (status.type === 'status') camLast = status; else { camSmoke = status; console.log('camera: ' + JSON.stringify(status)); } }
+  if (TRACE) {
+    if (status.type !== 'status') console.log('camera: ' + JSON.stringify(status));
+    else if (camTraceLeft > 0 && Date.now() - camTraceAt >= 5000) { camTraceAt = Date.now(); camTraceLeft--; console.log('camera: ' + JSON.stringify(status)); }
+  }
   if (win && !win.isDestroyed()) win.webContents.send('cam:status', status);
 }
 function camSend(obj) {

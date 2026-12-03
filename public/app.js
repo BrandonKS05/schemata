@@ -1,0 +1,1713 @@
+/* Schemata - page logic.
+   Shows the Mac's Desk View window, reads the circuit on the paper live (every time the view holds still
+   and looks new, the frame goes to the model, which merges it into the schematic built so far), labels the
+   parts it found in the camera view, freezes on the shutter so the schematic can be edited by hand or by
+   asking the AI for a change, and saves the schematic as a PNG at any time. */
+(function () {
+  'use strict';
+
+  var $ = function (sel, root) { return (root || document).querySelector(sel); };
+  var $$ = function (sel, root) { return Array.prototype.slice.call((root || document).querySelectorAll(sel)); };
+
+  var desktop = window.schemata || null;
+  var LIVE_KEY = 'cs.live', WORDS_KEY = 'cs.words', DESC_PNG_KEY = 'cs.descpng';
+  var NO_DESK = 'Open the Desk View app and keep its window open: click the green camera icon in the menu bar, then Desk View…. Schemata shows exactly what that window shows.';
+  var NO_PERMISSION = 'Schemata needs Screen Recording to read the Desk View window. Allow Schemata in System Settings → Privacy & Security → Screen & System Audio Recording, then restart the app.';
+  var NO_CAMERA = 'Schemata needs the camera to see the page. Allow Schemata in System Settings → Privacy & Security → Camera.';
+  var NO_CAMERA_DEVICE = 'No camera was found. A Mac with a Desk View camera, or an iPhone set up as a webcam, gives Schemata its picture.';
+
+  // Parts the editor can add. `id` is the reference-designator prefix.
+  var TYPES = [
+    { type: 'resistor', label: 'Resistor', id: 'R', value: '1 kΩ' },
+    { type: 'capacitor', label: 'Capacitor', id: 'C', value: '10 µF' },
+    { type: 'led', label: 'LED', id: 'D', value: 'red LED' },
+    { type: 'diode', label: 'Diode', id: 'D', value: '1N4148' },
+    { type: 'npn', label: 'Transistor (NPN)', id: 'Q', value: '2N2222' },
+    { type: 'pnp', label: 'Transistor (PNP)', id: 'Q', value: '2N3906' },
+    { type: 'nmos', label: 'MOSFET (N)', id: 'M', value: '' },
+    { type: 'pmos', label: 'MOSFET (P)', id: 'M', value: '' },
+    { type: 'battery', label: 'Battery', id: 'V', value: '9 V' },
+    { type: 'voltage_source', label: 'DC source', id: 'V', value: '5 V' },
+    { type: 'ac_source', label: 'AC source', id: 'V', value: 'Vin' },
+    { type: 'inductor', label: 'Inductor', id: 'L', value: '10 mH' },
+    { type: 'opamp', label: 'Op-amp', id: 'U', value: '' },
+    { type: 'switch', label: 'Switch', id: 'S', value: '' },
+    { type: 'ground', label: 'Ground', id: 'GND', value: '' },
+    { type: 'supply', label: 'Supply (slash)', id: 'P', value: '+10 V' },
+    { type: 'terminal', label: 'Terminal', id: 'T', value: 'Vout' },
+    { type: 'node', label: 'Net label', id: 'N', value: 'Vout' },
+  ];
+  var EXTRA_TYPES = { capacitor_polarized: 'Capacitor (polarized)', zener: 'Zener diode', current_source: 'Current source', potentiometer: 'Potentiometer', lamp: 'Lamp', fuse: 'Fuse', voltmeter: 'Voltmeter', ammeter: 'Ammeter', junction: 'Junction dot', supply_bar: 'Supply (bar)', supply_circle: 'Supply (circle)', supply_arrow: 'Supply (arrow)', other: 'Other' };
+  // Net-style parts carry a name rather than a value, and are not counted as parts.
+  function isNet(c) { return /^(node|terminal|junction|supply)/.test(c.type); }
+
+  var state = {
+    source: 'window',    // 'camera': the helper's flattened page (the default in the desktop app); 'window': the Desk View app's window
+    running: false,      // frames are coming in
+    frames: 0,           // frames drawn since the source started
+    bitmap: null,        // latest full-resolution frame
+    zoom: 1, zx: 0.5, zy: 0.5,
+    live: true,          // live scanning switched on
+    frozen: false,
+    capture: null,       // { dataUrl, width, height } of the frozen frame
+    busy: false,         // one request at a time
+    title: '',
+    circuit: null,       // the schematic built so far (editable when frozen)
+    original: null,      // what the model last returned, for "Undo edits"
+    drawn: null,
+    sel: null,           // { kind: 'comp', id } | { kind: 'wire', i }
+    wiring: null,        // { first: 'R1.2' | null } while placing a wire
+    tags: null,          // parts placed in the camera picture: [{ id, value, sx, sy }] in source pixels
+    readAt: 0,           // time of the last successful read
+    incoming: null,      // a read in flight: { components, wires, labels, at: { id|wireKey|#label: arrival time }, known: { id: true } }
+    words: false,        // also copy the page's other writing into the schematic
+    description: '', question: '', answer: '', describing: false, descError: '', descFresh: null,   // the notes written after the shutter
+    chat: [],            // the conversation under the schematic: [{ q, a, changed, pending, error }]
+    src: {},             // where each part (by id) and line of words ('#text') sits in the full picture, in source pixels
+    layout: null,        // { s, ox, oy }: units per source pixel and the offset that lays the picture onto the schematic grid
+    model: '', readMs: 0, confidence: 0,   // from the last read, shown in the HUD
+    scans: 0,
+  };
+  var els = {};
+
+  function bindEls() {
+    ['frame', 'overlay', 'viewfinder', 'tags', 'cameraMsg', 'cameraMsgText', 'openDeskBtn', 'restartBtn', 'privacyBtn', 'dbg', 'dbgStat', 'dbgGrid', 'dbgForget', 'dbgDefaults', 'setup', 'setupCard', 'setupOutline', 'setupPoly', 'setupHint', 'setupBar', 'setupScore', 'setupUse', 'setupSkip', 'liveHint', 'liveHintText', 'liveHintBtn', 'setupBtn', 'assist', 'assistText', 'assistAllow', 'assistLater', 'hudStatus', 'hudMode', 'hudBar', 'hudInfo', 'hudStats', 'hudLog', 'zoomBar', 'zoomRange', 'zoomLabel', 'zoomReset',
+      'liveChip', 'liveChipText', 'settingsBtn', 'liveControls', 'frozenControls', 'shutterBtn', 'retakeBtn',
+      'resultCard', 'title', 'meta', 'clearBtn', 'undoBtn', 'pngBtn', 'editbar', 'addType', 'addBtn', 'paper', 'errorBox', 'errRetry',
+      'inspector', 'inspHint', 'inspComp', 'inspWire', 'popType', 'popId', 'popValue', 'popRole', 'popRotate', 'popDelete', 'wireLabel', 'wireDelete',
+      'chat', 'chatLog', 'askbar', 'askInput', 'askBtn', 'problems', 'toast', 'wordsChip', 'inspLabel', 'popText', 'popSize', 'labelDelete', 'descBox', 'descText', 'descRefresh', 'descInPng', 'descQa', 'descQ', 'descA'].forEach(function (id) { els[id] = document.getElementById(id); });
+  }
+
+  // ---------- small helpers
+  var toastTimer = null;
+  function toast(msg) { els.toast.textContent = msg; els.toast.hidden = false; clearTimeout(toastTimer); toastTimer = setTimeout(function () { els.toast.hidden = true; }, 2400); }
+  function clamp(v, lo, hi) { return Math.max(lo, Math.min(hi, v)); }
+  function slug(s) { return String(s || 'circuit').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 48) || 'circuit'; }
+  function copy(o) { return JSON.parse(JSON.stringify(o)); }
+  function cameraMessage(msg, btn) {   // btn: 'open' (Desk View app) | 'restart' (this app) | 'privacy' (System Settings) | nothing
+    els.cameraMsg.hidden = !msg;
+    els.cameraMsgText.textContent = msg || '';
+    els.openDeskBtn.hidden = btn !== 'open';
+    els.restartBtn.hidden = btn !== 'restart';
+    els.privacyBtn.hidden = btn !== 'privacy';
+    els.shutterBtn.disabled = !!msg;
+  }
+  function download(blob, filename) {
+    var url = URL.createObjectURL(blob), a = document.createElement('a');
+    a.href = url; a.download = filename; a.rel = 'noopener'; document.body.appendChild(a); a.click();
+    setTimeout(function () { a.remove(); URL.revokeObjectURL(url); }, 2000);
+  }
+  function wrapText(ctx, str, maxW) {
+    var lines = [];
+    String(str).split(/\n/).forEach(function (para) {
+      var line = '';
+      para.split(/\s+/).forEach(function (word) {
+        if (!word) return;
+        var probe = line ? line + ' ' + word : word;
+        if (ctx.measureText(probe).width <= maxW || !line) line = probe; else { lines.push(line); line = word; }
+      });
+      lines.push(line);
+    });
+    return lines;
+  }
+  var PNG_FONT = '-apple-system, "Helvetica Neue", Arial, sans-serif';
+  // caption: the description, written under the drawing when there is one
+  function svgToPng(svg, w, h, scale, caption) {
+    return new Promise(function (resolve, reject) {
+      var blob = new Blob([svg], { type: 'image/svg+xml;charset=utf-8' }), url = URL.createObjectURL(blob), img = new Image();
+      img.onload = function () {
+        var c = document.createElement('canvas'), W = Math.round(w * scale), H = Math.round(h * scale), lines = [], fs = 0, lh = 0, pad = 0;
+        if (caption) {
+          fs = Math.max(14, Math.round(W / 64)); lh = Math.round(fs * 1.45); pad = Math.round(fs * 1.6);
+          c.width = W; c.height = 8;
+          var m = c.getContext('2d'); m.font = fs + 'px ' + PNG_FONT;
+          lines = wrapText(m, caption, W - 2 * pad);
+        }
+        c.width = W; c.height = H + (lines.length ? pad + lines.length * lh + Math.round(pad * 0.6) : 0);
+        var ctx = c.getContext('2d'); ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, c.width, c.height); ctx.drawImage(img, 0, 0, W, H);
+        if (lines.length) {
+          ctx.fillStyle = '#374151'; ctx.font = fs + 'px ' + PNG_FONT; ctx.textBaseline = 'top';
+          lines.forEach(function (ln, i) { ctx.fillText(ln, pad, H + pad + i * lh); });
+        }
+        URL.revokeObjectURL(url);
+        c.toBlob(function (b) { b ? resolve(b) : reject(new Error('PNG export failed.')); }, 'image/png');
+      };
+      img.onerror = function () { URL.revokeObjectURL(url); reject(new Error('Could not rasterize the schematic.')); };
+      img.src = url;
+    });
+  }
+  function drawToDataUrl(source, sw, sh, maxSide, quality) {
+    var scale = Math.min(1, maxSide / Math.max(sw, sh));
+    var w = Math.max(1, Math.round(sw * scale)), h = Math.max(1, Math.round(sh * scale));
+    var c = document.createElement('canvas'); c.width = w; c.height = h;
+    c.getContext('2d').drawImage(source, 0, 0, w, h);
+    return { dataUrl: c.toDataURL('image/jpeg', quality || 0.86), width: w, height: h };
+  }
+  function ago(t) { var s = Math.round((Date.now() - t) / 1000); return s < 5 ? 'just now' : s < 60 ? s + ' s ago' : Math.round(s / 60) + ' min ago'; }
+
+  // ---------- Desk View: the only video source
+  // The app captures the Desk View app's window (Chromium window capture, picked by the main process; the
+  // native helper only finds the window). Each frame is drawn into the frame canvas cropped to the current
+  // zoom at native pixel size, so reading and freezing work on real pixels even when zoomed right in.
+  var ZOOM_MAX = 4, frameCtx = null, deskRetry = null, deskHooked = false;
+  function deskView() { return desktop && desktop.deskView ? desktop.deskView : null; }
+  function sourcePicture() { return state.bitmap ? { src: state.bitmap, w: state.bitmap.width, h: state.bitmap.height } : null; }
+  // How the picture fills the viewfinder: the Desk View window is 4:3 like the box (cover); the flattened page has
+  // its own shape and is shown whole (contain). Everything placed over the picture goes through this scale.
+  var FIT = { cover: true };
+  function fitScale(bw, bh, w, h) { return (FIT.cover ? Math.max : Math.min)(bw / w, bh / h); }
+  function setFit(contain) { FIT.cover = !contain; els.frame.classList.toggle('contain', contain); }
+  function cropRect(w, h) {
+    var cw = w / state.zoom, ch = h / state.zoom;
+    return { x: clamp(state.zx * w - cw / 2, 0, w - cw), y: clamp(state.zy * h - ch / 2, 0, h - ch), w: cw, h: ch };
+  }
+  function renderFrame() {
+    var s = sourcePicture(); if (!s) return false;
+    var r = cropRect(s.w, s.h), c = els.frame, w = Math.max(1, Math.round(r.w)), h = Math.max(1, Math.round(r.h));
+    if (c.width !== w || c.height !== h) { c.width = w; c.height = h; frameCtx = null; }
+    if (!frameCtx) frameCtx = c.getContext('2d');
+    frameCtx.drawImage(s.src, r.x, r.y, r.w, r.h, 0, 0, w, h);
+    state.frames++;
+    positionTags();
+    return true;
+  }
+  var framePending = false;
+  function takeFrame(source) {
+    if (state.frozen || framePending) return;
+    framePending = true;
+    createImageBitmap(source).then(function (bmp) {
+      framePending = false;
+      if (state.frozen) { bmp.close(); return; }
+      if (state.bitmap) state.bitmap.close();
+      state.bitmap = bmp;
+      if (state.frames === 0) cameraMessage(null);
+      renderFrame();
+    }).catch(function () { framePending = false; });
+  }
+  // The Desk View window arrives as a display-media stream (the main process picks that window for us);
+  // a hidden <video> plays it and frames are lifted off it at ~15 fps.
+  var deskVideo = null, deskStream = null, deskPrompted = false;
+  function stopStream() {
+    if (deskStream) { deskStream.getTracks().forEach(function (t) { t.stop(); }); deskStream = null; }
+  }
+  function pump(stream) {
+    if (deskStream !== stream) return;
+    if (deskVideo.readyState >= 2 && state.running && !state.frozen) takeFrame(deskVideo);
+    setTimeout(function () { pump(stream); }, 66);
+  }
+  function onDeskExit(code) {
+    state.running = false;
+    stopStream();
+    code = String(code);
+    clearTimeout(deskRetry);
+    setChip();
+    if (code === '3') {   // Screen Recording not allowed yet: wait for the grant, then restart (macOS applies it to a fresh app)
+      cameraMessage(NO_PERMISSION, 'restart');
+      deskRetry = setTimeout(function pollPermission() {
+        var dv = deskView(); if (!dv || state.running) return;
+        dv.check().then(function (c) { if (c && c.permission) dv.relaunch(); else deskRetry = setTimeout(pollPermission, 3000); });
+      }, 3000);
+      return;
+    }
+    // 4 = no Desk View window (not open yet, or closed): keep looking until it is there again
+    cameraMessage(code === '4' ? NO_DESK : 'Desk View stopped (' + code + '). Trying again…', code === '4' ? 'open' : null);
+    deskRetry = setTimeout(function () { if (!state.frozen) startDesk(); }, code === '4' ? 2000 : 3000);
+  }
+  function openDeskViewApp() {
+    var dv = deskView(); if (!dv) return;
+    cameraMessage('Opening the Desk View app…');
+    dv.open().then(function (r) { if (!r || !r.ok) cameraMessage(NO_DESK, 'open'); });
+  }
+  function startDesk() {
+    var dv = deskView();
+    if (!dv) { cameraMessage('Desk View only works in the Schemata desktop app.'); return Promise.resolve(); }
+    if (!deskHooked) {
+      deskHooked = true;
+      els.openDeskBtn.addEventListener('click', openDeskViewApp);
+      els.restartBtn.addEventListener('click', function () { dv.relaunch(); });
+      deskVideo = document.createElement('video');
+      deskVideo.muted = true; deskVideo.playsInline = true; deskVideo.setAttribute('aria-hidden', 'true');
+      deskVideo.style.cssText = 'position:fixed;left:0;top:0;width:2px;height:2px;opacity:0;pointer-events:none';
+      document.body.appendChild(deskVideo);
+    }
+    clearTimeout(deskRetry);
+    stopStream();
+    return dv.check().then(function (c) {
+      if (!c || !c.supported) { cameraMessage('This build has no Desk View helper.'); return; }
+      state.running = true; state.frames = 0;
+      if (!c.permission) {
+        // one capture attempt makes macOS put up its Screen Recording prompt; then wait for the grant
+        if (!deskPrompted) {
+          deskPrompted = true;
+          navigator.mediaDevices.getDisplayMedia({ video: true, audio: false }).then(function (s) { s.getTracks().forEach(function (t) { t.stop(); }); }).catch(function () {});
+        }
+        onDeskExit('3');
+        return;
+      }
+      if (!c.running || !c.windowId) { if (!c.running) openDeskViewApp(); onDeskExit('4'); assistSoon(); return; }
+      if (!state.bitmap) cameraMessage('Starting Desk View…');
+      return navigator.mediaDevices.getDisplayMedia({ video: { frameRate: { ideal: 15, max: 30 } }, audio: false }).then(function (stream) {
+        deskStream = stream;
+        deskVideo.srcObject = stream;
+        stream.getVideoTracks()[0].addEventListener('ended', function () { if (deskStream === stream) onDeskExit('4'); });
+        setChip();
+        return deskVideo.play().then(function () { pump(stream); assistSoon(); });
+      }).catch(function (e) {
+        dv.lastError().then(function (err) { onDeskExit(err === 'no-window' || err === 'not-running' ? '4' : ((e && e.name) || 'error') + (err ? ' ' + err : '')); });
+      });
+    }).catch(function (e) { state.running = false; cameraMessage('Desk View could not start: ' + ((e && e.message) || e)); });
+  }
+
+  // ----- camera path (the default): the helper (native/deskview.swift) runs the Desk View camera itself, finds the
+  // page with Vision and flattens and sharpens it on the GPU; finished JPEG frames arrive through the main process.
+  // The Desk View window path above stays as the fallback (Settings → Picture).
+  var CAM_KEY = 'cs.cam';
+  var CAM = { hooked: false, retry: null, wanted: false, params: null, status: null, device: '', still: null, stillWait: null, stills: 0, readCanvas: null };
+  var CAM_DEFAULTS = { sharpen: 0.45, radius: 1.6, quality: 0.86, maxSide: 1600, detectEvery: 2, minConf: 0.6, minArea: 8, deadZone: 20, smoothing: 0.6, holdSeconds: 4, jumpConfirm: 10, fps: 15, stackMax: 24, stackMin: 8, motion: 0.08, warp: true };
+  function camera() { return desktop && desktop.camera ? desktop.camera : null; }
+  function camParams() {   // the helper's tunables, as set in the hidden panel (⌥D) and remembered on this computer
+    if (!CAM.params) { CAM.params = {}; try { CAM.params = JSON.parse(localStorage.getItem(CAM_KEY) || '{}') || {}; } catch (e) {} }
+    var p = {}; for (var k in CAM_DEFAULTS) p[k] = CAM.params[k] != null ? CAM.params[k] : CAM_DEFAULTS[k];
+    return p;
+  }
+  function setCamParams(patch) {
+    camParams(); for (var k in patch) CAM.params[k] = patch[k];
+    try { localStorage.setItem(CAM_KEY, JSON.stringify(CAM.params)); } catch (e) {}
+    var c = camera(); if (c) c.send(Object.assign({ cmd: 'set' }, patch));
+  }
+  function onCamFrame(bytes) {
+    if (!CAM.wanted || state.frozen) return;
+    takeFrame(new Blob([bytes], { type: 'image/jpeg' }));   // decoded off the main thread; a frame that arrives while one decodes is dropped
+  }
+  // A stacked still: the mean of the aligned frames since the page last changed. Reads prefer it to the live
+  // frame when it belongs to the current mean (same stackId as the latest status) and has the live frame's size.
+  function onCamStill(meta, bytes) {
+    if (!CAM.wanted || (state.frozen && !CAM.stillWait)) return;
+    createImageBitmap(new Blob([bytes], { type: 'image/jpeg' })).then(function (bmp) {
+      if (CAM.still && CAM.still.bmp) CAM.still.bmp.close();
+      CAM.still = { bmp: bmp, w: bmp.width, h: bmp.height, n: meta.n || 0, seq: meta.seq || 0, stackId: meta.stackId, at: Date.now() };
+      CAM.stills++;
+      var w = CAM.stillWait; if (w) { CAM.stillWait = null; clearTimeout(w.timer); w.cb(); }
+    }).catch(function () {});
+  }
+  function freshStill() {
+    var st = CAM.still, s = sourcePicture();
+    if (!st || !s || state.source !== 'camera' || st.w !== s.w || st.h !== s.h) return null;
+    if (CAM.status && CAM.status.stackId != null && CAM.status.stackId !== st.stackId) return null;   // the mean started over since
+    return st;
+  }
+  // The picture a read is taken from: the stacked still when there is one for this view, else the live frame.
+  function readCanvas() {
+    var st = freshStill(), s = sourcePicture();
+    if (!st) return els.frame;
+    var r = cropRect(s.w, s.h), c = CAM.readCanvas || (CAM.readCanvas = document.createElement('canvas'));
+    var w = Math.max(1, Math.round(r.w)), h = Math.max(1, Math.round(r.h));
+    if (c.width !== w || c.height !== h) { c.width = w; c.height = h; }
+    c.getContext('2d').drawImage(st.bmp, r.x, r.y, r.w, r.h, 0, 0, w, h);
+    hudLog('read from <b>' + st.n + '</b> stacked frames');
+    return c;
+  }
+  // Runs `cb` with the freshest stacked still there can be: at once when one is here, else after asking the helper
+  // for one (it answers with the next frame) or after a short wait.
+  function withStill(cb) {
+    var c = camera();
+    if (!c || state.source !== 'camera' || !CAM.wanted || !state.running || freshStill()) return cb();
+    CAM.stillWait = { cb: cb, timer: setTimeout(function () { if (CAM.stillWait) { CAM.stillWait = null; cb(); } }, 450) };
+    c.send({ cmd: 'still' });
+  }
+  // Makes the stacked still the picture on screen (the frozen picture, so what you see is what the reader gets).
+  function useStill() {
+    var st = freshStill(); if (!st) return false;
+    if (state.bitmap) state.bitmap.close();
+    state.bitmap = st.bmp; CAM.still = null;
+    hudLog('frozen from <b>' + st.n + '</b> stacked frames');
+    return true;
+  }
+  function onCamStatus(s) {
+    if (!s || !CAM.wanted) return;
+    if (s.type === 'ready') {
+      CAM.status = s; hudLog('camera <b>' + s.device + '</b> <i>' + s.w + '×' + s.h + '</i>'); if (!state.bitmap) cameraMessage('Starting the camera…'); renderDbg();
+      if (!SETUP.done && !state.frozen) openSetup();   // on launch: the page's outline first
+      assistSoon();
+    }
+    else if (s.type === 'status') {
+      CAM.status = s; renderDbg();
+      if (s.manual && SETUP.manual && SETUP.drag == null) SETUP.manual = null;   // the helper now holds the dragged corners
+      renderSetup(s); liveHints(s);
+    }
+    else if (s.type === 'error') camFail(s.code, s.message);
+    else if (s.type === 'exit' && !s.stopped) camFail('exit', 'The camera stopped (' + s.code + ').');
+  }
+  function camFail(code, msg) {
+    state.running = false; setChip(); clearTimeout(CAM.retry);
+    if (code === 'nohelper') { cameraMessage('This build has no camera helper.'); return; }
+    if (code === 'permission') {   // a camera grant applies at once: keep asking macOS and start when it is there
+      cameraMessage(NO_CAMERA, 'privacy');
+      CAM.retry = setTimeout(function poll() {
+        var c = camera(); if (!c || !CAM.wanted || state.running) return;
+        c.permission().then(function (p) { if (p === 'granted') startCamera(); else CAM.retry = setTimeout(poll, 3000); });
+      }, 3000);
+      return;
+    }
+    cameraMessage(code === 'nodevice' ? NO_CAMERA_DEVICE : (msg || 'The camera could not start.') + ' Trying again…');
+    CAM.retry = setTimeout(function () { if (CAM.wanted && !state.frozen) startCamera(); }, code === 'nodevice' ? 4000 : 2500);
+  }
+  function startCamera() {
+    var c = camera();
+    if (!c) { cameraMessage('The camera only works in the Schemata desktop app.'); return Promise.resolve(); }
+    if (!CAM.hooked) { CAM.hooked = true; c.onFrame(onCamFrame); c.onStatus(onCamStatus); c.onStill(onCamStill); }
+    clearTimeout(CAM.retry); CAM.wanted = true;
+    state.running = true; state.frames = 0;
+    if (!state.bitmap) cameraMessage('Starting the camera…');
+    setChip();
+    return c.start({ params: Object.assign(camParams(), SETUP.done ? { warp: SETUP.warp } : {}) }).then(function (r) {
+      if (!r || !r.ok) camFail((r && r.code) || 'error', '');
+    }).catch(function (e) { camFail('error', (e && e.message) || String(e)); });
+  }
+  function stopCamera() { CAM.wanted = false; CAM.status = null; CAM.still = null; clearTimeout(CAM.retry); var c = camera(); if (c) c.stop(); }
+  // Which picture to show, as the settings say: the camera path or the Desk View window.
+  function startSource() {
+    var cam = state.source === 'camera';
+    setFit(cam);
+    els.setupBtn.hidden = !cam;
+    if (!cam && SETUP.open) { SETUP.open = false; els.setup.hidden = true; els.setupCard.hidden = true; els.hudLog.hidden = false; els.zoomBar.hidden = false; els.shutterBtn.disabled = !els.cameraMsg.hidden; }
+    if (cam) { clearTimeout(deskRetry); stopStream(); return startCamera(); }
+    stopCamera();
+    return startDesk();
+  }
+  function camHud() {
+    var s = CAM.status;
+    if (state.source !== 'camera' || !s || s.type !== 'status') return '';
+    return ' · page <b>' + (s.page ? Math.round(s.conf * 100) + '%' : '—') + '</b>' + (s.lock === 'covered' || s.lock === 'holding' || s.lock === 'moving' ? ' ' + s.lock : '') + (s.stack > 1 ? ' · stack <b>' + s.stack + '</b>' : '') + (SETUP.quality ? ' · Q <b>' + SETUP.quality + '</b>' : '');
+  }
+
+  // ----- page setup: the whole desk with the page's outline, hints and a quality meter, on launch and from the Page
+  // button. A good outline that has held still for a second is taken on its own; a corner can be dragged, and the
+  // helper then keeps the dragged corners (sliding them along when the sheet slides). The same rules give a short
+  // hint at the top of the live picture when the page drifts.
+  var SETUP = { open: false, done: false, warp: true, steadySince: 0, last: null, manual: null, drag: null, quality: 0, liveHint: '', liveCount: 0, sample: null, sctx: null, sampledAt: 0, light: null };
+  function cornersOf(s) { return SETUP.manual || (s && s.page && s.corners) || null; }
+  function setCamLive(patch) { var c = camera(); if (c) c.send(Object.assign({ cmd: 'set' }, patch)); }   // a change for now, not remembered
+  function openSetup(force) {
+    if (!force && (!camera() || state.source !== 'camera' || state.frozen)) return;
+    SETUP.open = true; SETUP.steadySince = Date.now(); SETUP.last = null; SETUP.manual = null; SETUP.drag = null;
+    state.zx = 0.5; state.zy = 0.5; setZoom(1);
+    els.zoomBar.hidden = true; els.liveHint.hidden = true; els.setup.hidden = false; els.setupCard.hidden = false; els.hudLog.hidden = true; els.shutterBtn.disabled = true;
+    setFit(false);
+    setCamLive({ warp: false });   // the whole desk, so the outline can be seen and dragged
+    renderSetup(CAM.status);
+  }
+  function closeSetup(accept) {
+    if (!SETUP.open) return;
+    SETUP.open = false; SETUP.done = true; SETUP.drag = null; SETUP.manual = null;
+    els.setup.hidden = true; els.setupCard.hidden = true; els.hudLog.hidden = false; els.zoomBar.hidden = false; els.shutterBtn.disabled = !els.cameraMsg.hidden;
+    SETUP.warp = !!(accept && camParams().warp);
+    setCamLive({ warp: SETUP.warp }); setFit(SETUP.warp);
+    hudLog(accept ? 'page outline <b>set</b>' : 'page setup <i>skipped</i>');
+    if (accept) toast('Page set');
+  }
+  // the picture's place in the viewfinder: normalised page corners to CSS px and back
+  function viewMap() {
+    var s = sourcePicture(); if (!s) return null;
+    var r = cropRect(s.w, s.h), box = els.viewfinder.getBoundingClientRect();
+    var sc = fitScale(box.width, box.height, r.w, r.h), dw = r.w * sc, dh = r.h * sc;
+    return { s: s, r: r, box: box, dw: dw, dh: dh, ox: (box.width - dw) / 2, oy: (box.height - dh) / 2 };
+  }
+  function toScreen(c, m) { return c.map(function (p) { return { x: m.ox + (p[0] * m.s.w - m.r.x) / m.r.w * m.dw, y: m.oy + (p[1] * m.s.h - m.r.y) / m.r.h * m.dh }; }); }
+  function fromScreen(x, y, m) { return [clamp((m.r.x + (x - m.box.left - m.ox) / m.dw * m.r.w) / m.s.w, 0, 1), clamp((m.r.y + (y - m.box.top - m.oy) / m.dh * m.r.h) / m.s.h, 0, 1)]; }
+  function polyArea(c) { var a = 0; for (var i = 0; i < 4; i++) { var j = (i + 1) % 4; a += c[i][0] * c[j][1] - c[j][0] * c[i][1]; } return Math.abs(a) / 2; }
+  function cornerShift(a, b) { var m = 0; for (var i = 0; i < 4; i++) m = Math.max(m, Math.hypot(a[i][0] - b[i][0], a[i][1] - b[i][1])); return m; }
+  // mean and spread of the brightness inside the page: a small sample of the live picture, at most 5 times a second
+  function sampleLight(c) {
+    var s = sourcePicture(); if (!s) return null;
+    var now = Date.now(); if (now - SETUP.sampledAt < 200 && SETUP.light) return SETUP.light;
+    SETUP.sampledAt = now;
+    var W = 96, H = 72;
+    if (!SETUP.sample) { SETUP.sample = document.createElement('canvas'); SETUP.sample.width = W; SETUP.sample.height = H; SETUP.sctx = SETUP.sample.getContext('2d', { willReadFrequently: true }); }
+    SETUP.sctx.drawImage(s.src, 0, 0, W, H);
+    var d = SETUP.sctx.getImageData(0, 0, W, H).data, x0 = 0, y0 = 0, x1 = W, y1 = H;
+    if (c) {
+      var xs = c.map(function (p) { return p[0]; }), ys = c.map(function (p) { return p[1]; });
+      x0 = Math.floor(Math.min.apply(null, xs) * W); x1 = Math.ceil(Math.max.apply(null, xs) * W); y0 = Math.floor(Math.min.apply(null, ys) * H); y1 = Math.ceil(Math.max.apply(null, ys) * H);
+    }
+    var n = 0, sum = 0, sq = 0;
+    for (var y = y0; y < y1; y++) for (var x = x0; x < x1; x++) { var i = (y * W + x) * 4, l = (d[i] * 77 + d[i + 1] * 151 + d[i + 2] * 28) >> 8; n++; sum += l; sq += l * l; }
+    if (!n) return null;
+    var mean = sum / n;
+    return (SETUP.light = { mean: mean, std: Math.sqrt(Math.max(0, sq / n - mean * mean)) });
+  }
+  // The rules behind the hints and the meter: what is wrong with the view, and how good it is (0–100).
+  // `flat`: the picture on screen is the flattened page itself (live use), so brightness is read from all of it.
+  function judge(s, c, flat) {
+    var out = { score: 0, ok: false, hint: 'Put the sheet of paper on the desk under the camera.', cut: [] };
+    if (!s || !c) { if (s && s.lock === 'holding') out.hint = 'The page went out of view. Slide it back under the camera.'; return out; }
+    var xs = c.map(function (p) { return p[0]; }), ys = c.map(function (p) { return p[1]; });
+    var minX = Math.min.apply(null, xs), maxX = Math.max.apply(null, xs), minY = Math.min.apply(null, ys), maxY = Math.max.apply(null, ys);
+    if (minX < 0.015) out.cut.push('right'); if (maxX > 0.985) out.cut.push('left'); if (minY < 0.015) out.cut.push('down'); if (maxY > 0.985) out.cut.push('up');
+    var size = clamp((polyArea(c) - 0.08) / (0.25 - 0.08), 0, 1);
+    var light = sampleLight(flat ? null : c);
+    var bright = light ? clamp((light.mean - 60) / 60, 0, 1) * clamp((252 - light.mean) / 14, 0, 1) : 1;
+    var ink = light ? clamp((light.std - 4) / 28, 0, 1) : 1;
+    var steady = clamp((Date.now() - SETUP.steadySince) / 1000, 0, 1);
+    out.score = Math.round(100 * (0.3 * size + 0.25 * (out.cut.length ? 0 : 1) + 0.2 * bright + 0.1 * ink + 0.15 * steady));
+    out.ok = !out.cut.length && size >= 0.4 && bright >= 0.5;
+    // bad = not worth reading at all: a sliver of a page, or too dark / blown out to see ink. Anything better is used on its own.
+    out.bad = size < 0.15 || bright < 0.25;
+    var edges = { right: 'left', left: 'right', down: 'top', up: 'bottom' };
+    if (out.cut.length) out.hint = 'Slide the page ' + out.cut.join(' and ') + ': its ' + out.cut.map(function (d) { return edges[d]; }).join(' and ') + ' edge is cut off.';
+    else if (size < 0.4) out.hint = 'Bring the page closer to the Mac, so it fills more of the view.';
+    else if (bright < 0.5) out.hint = light.mean < 120 ? 'Add more light on the page.' : 'Too bright: move the lamp so the page does not glare.';
+    else if (ink < 0.2) out.hint = 'Looks good. Nothing is drawn on it yet, or the ink is faint.';
+    else if (steady < 1) out.hint = 'Looks good. Hold still…';
+    else out.hint = 'Looks good.';
+    return out;
+  }
+  function renderSetup(s) {
+    if (!SETUP.open) return;
+    var c = cornersOf(s), m = viewMap(), pts = c && m ? toScreen(c, m) : null, handles = $$('.setup-handle', els.setup);
+    if (pts) {
+      els.setupOutline.setAttribute('viewBox', '0 0 ' + m.box.width + ' ' + m.box.height);
+      els.setupPoly.setAttribute('points', pts.map(function (p) { return p.x.toFixed(1) + ',' + p.y.toFixed(1); }).join(' '));
+      handles.forEach(function (h, i) { h.classList.add('on'); h.style.left = pts[i].x + 'px'; h.style.top = pts[i].y + 'px'; });
+    } else { els.setupPoly.setAttribute('points', ''); handles.forEach(function (h) { h.classList.remove('on'); }); }
+    var q = judge(s, c, false);
+    SETUP.quality = q.score;
+    els.setupOutline.classList.toggle('bad', !!pts && q.bad);
+    els.setupHint.textContent = q.hint;
+    els.setupBar.style.width = q.score + '%'; els.setupBar.classList.toggle('ok', q.ok);
+    els.setupScore.textContent = q.score ? q.score + ' / 100' : '—';
+    // a good outline that has held still for a second is used
+    if (SETUP.drag != null || !c) { SETUP.last = c; SETUP.steadySince = Date.now(); return; }
+    if (!SETUP.last || cornerShift(c, SETUP.last) > 0.01) SETUP.steadySince = Date.now();
+    SETUP.last = c;
+    if (!q.bad && Date.now() - SETUP.steadySince >= 1000) closeSetup(true);
+  }
+  // The same rules while the page is in use: a short hint at the top of the picture when the page drifts.
+  function liveHints(s) {
+    if (SETUP.open || state.source !== 'camera' || state.frozen || !s) { els.liveHint.hidden = true; return; }
+    var msg = '', c = s.page && s.corners;
+    if (s.lock === 'holding' && s.held > 1.5) msg = 'The page went out of view. Slide it back under the camera.';
+    else if (c) { var q = judge(s, c, !!s.warp); SETUP.quality = q.score; if (q.bad) msg = q.hint; }
+    else if (s.warp) { SETUP.quality = 0; msg = 'Put the sheet of paper on the desk under the camera.'; }
+    if (msg === SETUP.liveHint) SETUP.liveCount++; else { SETUP.liveHint = msg; SETUP.liveCount = 1; }
+    var show = !!msg && SETUP.liveCount >= 3;   // the same for 0.6 s, so it does not flicker
+    els.liveHint.hidden = !show;
+    if (show) els.liveHintText.textContent = msg;
+  }
+  function initSetup() {
+    els.setupUse.addEventListener('click', function () { closeSetup(true); });
+    els.setupSkip.addEventListener('click', function () { closeSetup(false); });
+    els.setupBtn.addEventListener('click', function () { openSetup(); });
+    els.liveHintBtn.addEventListener('click', function () { openSetup(); });
+    els.setup.addEventListener('wheel', function (e) { e.stopPropagation(); }, { passive: true });   // no zooming under the outline
+    window.addEventListener('resize', function () { if (SETUP.open) renderSetup(CAM.status); });
+    $$('.setup-handle', els.setup).forEach(function (h) {
+      var i = Number(h.dataset.i);
+      h.addEventListener('pointerdown', function (e) {
+        var c = cornersOf(CAM.status); if (!c) return;
+        SETUP.manual = c.map(function (p) { return p.slice(); }); SETUP.drag = i;
+        h.setPointerCapture(e.pointerId); e.preventDefault(); e.stopPropagation();
+      });
+      h.addEventListener('pointermove', function (e) {
+        if (SETUP.drag !== i) return;
+        var m = viewMap(); if (!m) return;
+        SETUP.manual[i] = fromScreen(e.clientX, e.clientY, m);
+        renderSetup(CAM.status);
+      });
+      function done() {
+        if (SETUP.drag !== i) return;
+        SETUP.drag = null; SETUP.steadySince = Date.now(); SETUP.last = null;
+        var c = camera(); if (c) c.send({ cmd: 'corners', corners: SETUP.manual });
+        hudLog('corners set <i>by hand</i>');
+      }
+      h.addEventListener('pointerup', done); h.addEventListener('pointercancel', done);
+    });
+  }
+
+  // ----- Apple's Desk View app, set up for the user (Settings → Apple's Desk View): opened in the background, its
+  // viewing area zoomed all the way out, Start Desk View pressed. The helper does it through the Accessibility API, which
+  // macOS allows only after the user switches Schemata on under Privacy & Security → Accessibility; until then a note
+  // under the picture asks once. Nothing here blocks the picture.
+  var ASSIST = { at: 0, busy: false, poll: 0, last: null };
+  var ASSIST_KEY = 'cs.assist.later';
+  function assistBridge() { return desktop && desktop.deskAssist ? desktop.deskAssist : null; }
+  function assistNote(msg, canAllow) {
+    els.assist.hidden = !msg; els.assistText.textContent = msg || '';
+    els.assistAllow.hidden = !canAllow; els.assistLater.textContent = canAllow ? 'Not now' : 'Close';
+  }
+  function assistLater() { try { return localStorage.getItem(ASSIST_KEY) === '1'; } catch (e) { return false; } }
+  function runAssist() {
+    var a = assistBridge(); if (!a || ASSIST.busy) return Promise.resolve(null);
+    ASSIST.at = Date.now();
+    return a.allowed().then(function (st) {
+      if (!st || !st.on) { assistNote(''); return null; }
+      if (!st.trusted) {
+        if (!assistLater() && !ASSIST.poll) assistNote('Schemata can set up Apple\'s Desk View for you: open it, zoom out and press Start. macOS asks you to allow that once.', true);
+        return null;
+      }
+      ASSIST.busy = true;
+      return a.run().then(function (r) {
+        ASSIST.busy = false; ASSIST.last = r;
+        if (r && r.trusted === false) { hudLog('Desk View setup <i>not allowed yet</i>'); return r; }
+        assistNote('');
+        if (r && r.state === 'started') hudLog('Desk View <b>' + (r.pressed ? 'started' : 'already started') + '</b>' + (r.launched ? ' · opened' : '') + (r.zoomed ? ' · zoomed out' : ''));
+        else hudLog('Desk View <i>not started</i>' + (r && r.state ? ' (' + r.state + ')' : ''));
+        return r;
+      });
+    }).catch(function () { ASSIST.busy = false; return null; });
+  }
+  function assistSoon() { if (Date.now() - ASSIST.at > 20000) runAssist(); }   // at most once in 20 s, however often the source restarts
+  function askAssist() {
+    var a = assistBridge(); if (!a) return;
+    a.ask();   // the macOS question, and the Accessibility list
+    assistNote('Switch Schemata on in the Accessibility list that opened (System Settings → Privacy & Security → Accessibility). This note closes itself when it is on.', false);
+    clearInterval(ASSIST.poll); var tries = 0;
+    ASSIST.poll = setInterval(function () {
+      if (++tries > 150) { clearInterval(ASSIST.poll); ASSIST.poll = 0; return; }
+      a.allowed().then(function (st) {
+        if (!st || !st.trusted) return;
+        clearInterval(ASSIST.poll); ASSIST.poll = 0; assistNote(''); toast('Desk View setup allowed'); runAssist();
+      });
+    }, 2000);
+  }
+  function initAssist() {
+    els.assistAllow.addEventListener('click', askAssist);
+    els.assistLater.addEventListener('click', function () {
+      if (!els.assistAllow.hidden) { try { localStorage.setItem(ASSIST_KEY, '1'); } catch (e) {} }   // "Not now" is remembered; Settings brings it back
+      clearInterval(ASSIST.poll); ASSIST.poll = 0; assistNote('');
+    });
+  }
+
+  // ----- hidden camera tuning panel (⌥D): the helper's tunables as sliders, remembered on this computer
+  var DBG_ROWS = [
+    ['sharpen', 'Sharpening', 0, 2, 0.05], ['radius', 'Sharpening radius (px)', 0.3, 6, 0.1], ['quality', 'JPEG quality', 0.5, 0.98, 0.02],
+    ['maxSide', 'Longest side (px)', 640, 1920, 64], ['detectEvery', 'Find the page every N frames', 1, 30, 1],
+    ['minConf', 'Page confidence needed', 0, 1, 0.05], ['minArea', 'Smallest page (% of view)', 1, 60, 1], ['deadZone', 'Corner dead zone (px)', 0, 120, 1],
+    ['smoothing', 'Corner smoothing', 0, 0.95, 0.05], ['holdSeconds', 'Hold a lost page (s)', 0, 15, 0.5], ['jumpConfirm', 'Looks before a new page counts', 1, 40, 1],
+    ['fps', 'Frames per second', 2, 30, 1],
+    ['stackMax', 'Stack length (frames)', 1, 60, 1], ['stackMin', 'Frames before a still', 2, 30, 1], ['motion', 'Motion threshold', 0.02, 0.3, 0.01],
+  ];
+  function initDbg() {
+    var p = camParams(), grid = els.dbgGrid;
+    DBG_ROWS.forEach(function (r) {
+      var lab = document.createElement('label'), inp = document.createElement('input'), out = document.createElement('output');
+      lab.textContent = r[1]; inp.type = 'range'; inp.min = r[2]; inp.max = r[3]; inp.step = r[4]; inp.value = p[r[0]]; inp.dataset.k = r[0];
+      out.textContent = p[r[0]];
+      inp.addEventListener('input', function () { var v = Number(inp.value), o = {}; out.textContent = v; o[r[0]] = v; setCamParams(o); });
+      lab.appendChild(inp); lab.appendChild(out); grid.appendChild(lab);
+    });
+    var wl = document.createElement('label'), wc = document.createElement('input');
+    wl.textContent = 'Flatten the page'; wc.type = 'checkbox'; wc.checked = !!p.warp; wc.dataset.k = 'warp';
+    wc.addEventListener('change', function () { setCamParams({ warp: wc.checked }); });
+    wl.appendChild(wc); wl.appendChild(document.createElement('output')); grid.appendChild(wl);
+    els.dbgForget.addEventListener('click', function () { var c = camera(); if (c) c.send({ cmd: 'reset' }); });
+    els.dbgDefaults.addEventListener('click', function () { setCamParams(Object.assign({}, CAM_DEFAULTS)); syncDbg(); });
+  }
+  function syncDbg() {
+    var p = camParams();
+    $$('input[data-k]', els.dbgGrid).forEach(function (inp) { var v = p[inp.dataset.k]; if (inp.type === 'checkbox') inp.checked = !!v; else { inp.value = v; inp.nextSibling.textContent = v; } });
+  }
+  function toggleDbg() { els.dbg.hidden = !els.dbg.hidden; if (!els.dbg.hidden) { syncDbg(); renderDbg(); } }
+  function renderDbg() {
+    if (els.dbg.hidden) return;
+    var s = CAM.status;
+    els.dbgStat.textContent = state.source !== 'camera' ? 'the Desk View window path is on (Settings → Picture)' : !s ? 'waiting for the camera'
+      : s.type === 'ready' ? s.device + ' ' + s.w + '×' + s.h
+      : s.fps + ' fps · find ' + s.detectMs + ' ms · flatten ' + s.renderMs + ' ms · page ' + (s.page ? Math.round(s.conf * 100) + '%' + (s.warp ? '' : ', not flattened') : 'none') + ' · ' + s.lock + (s.held != null ? ' ' + s.held + ' s' : '') + (s.cand ? ' · new page? ' + s.cand : '') + ' · stack ' + s.stack + (s.moving ? ' moving ' + Math.round(s.moving * 100) + '%' : '') + ' · stills ' + s.stills + ' · out ' + s.out[0] + '×' + s.out[1];
+  }
+
+  // ----- zoom: a digital crop of the full-resolution picture
+  function setZoom(z, px, py) {   // px, py: the point (0..1 of the shown picture) to keep in place
+    z = clamp(z, 1, ZOOM_MAX);
+    var s = sourcePicture();
+    if (px != null && s) {
+      var r = cropRect(s.w, s.h), sx = (r.x + px * r.w) / s.w, sy = (r.y + py * r.h) / s.h;
+      state.zx = sx - (px - 0.5) / z; state.zy = sy - (py - 0.5) / z;
+    }
+    state.zoom = z;
+    state.zx = clamp(state.zx, 0.5 / z, 1 - 0.5 / z); state.zy = clamp(state.zy, 0.5 / z, 1 - 0.5 / z);
+    els.zoomRange.value = z.toFixed(1); els.zoomLabel.textContent = z.toFixed(1) + '×';
+    els.zoomReset.hidden = z === 1;
+    els.frame.classList.toggle('zoomed', z > 1);
+    if (!state.frozen) renderFrame();
+  }
+  // Where a pointer event sits on the shown picture (0..1), and the CSS px per picture px.
+  function canvasPoint(e) {
+    var c = els.frame, box = c.getBoundingClientRect(), s = fitScale(box.width, box.height, c.width, c.height);
+    var w = c.width * s, h = c.height * s, ox = (box.width - w) / 2, oy = (box.height - h) / 2;
+    return { px: clamp((e.clientX - box.left - ox) / w, 0, 1), py: clamp((e.clientY - box.top - oy) / h, 0, 1), scale: s };
+  }
+  function initZoom() {
+    var vf = els.viewfinder, drag = null;
+    els.zoomBar.addEventListener('click', function (e) {
+      var b = e.target.closest('button[data-zoom]'); if (!b) return;
+      if (b.dataset.zoom === '+') setZoom(state.zoom * 1.25, 0.5, 0.5);
+      else if (b.dataset.zoom === '-') setZoom(state.zoom / 1.25, 0.5, 0.5);
+      else { state.zx = 0.5; state.zy = 0.5; setZoom(1); }
+    });
+    els.zoomRange.addEventListener('input', function () { setZoom(Number(els.zoomRange.value), 0.5, 0.5); });
+    vf.addEventListener('wheel', function (e) {
+      if (!state.frames || state.frozen) return;
+      e.preventDefault();
+      var p = canvasPoint(e);
+      setZoom(state.zoom * Math.exp(-e.deltaY * (e.ctrlKey ? 0.012 : 0.0025)), p.px, p.py);
+    }, { passive: false });
+    els.frame.addEventListener('dblclick', function () { if (state.frozen) return; state.zx = 0.5; state.zy = 0.5; setZoom(state.zoom > 1 ? 1 : 2, 0.5, 0.5); });
+    els.frame.addEventListener('pointerdown', function (e) {
+      if (state.zoom <= 1 || state.frozen) return;
+      drag = { x: e.clientX, y: e.clientY, zx: state.zx, zy: state.zy, scale: canvasPoint(e).scale };
+      els.frame.setPointerCapture(e.pointerId); els.frame.classList.add('dragging');
+    });
+    els.frame.addEventListener('pointermove', function (e) {
+      if (!drag) return;
+      var s = sourcePicture(); if (!s) return;
+      state.zx = drag.zx - (e.clientX - drag.x) / drag.scale / s.w;
+      state.zy = drag.zy - (e.clientY - drag.y) / drag.scale / s.h;
+      setZoom(state.zoom);
+    });
+    var endDrag = function () { drag = null; els.frame.classList.remove('dragging'); };
+    els.frame.addEventListener('pointerup', endDrag); els.frame.addEventListener('pointercancel', endDrag);
+    window.addEventListener('resize', positionTags);
+  }
+
+  // ---------- part tags over the camera picture
+  // The model says where each part sits in the frame it read (px, py). Those are kept in source pixels, so
+  // the tags stay on the parts through zooming, and are hidden while the paper moves (until the next read).
+  function setTags(components, shot, ghost) {   // ghost: { id: true } for parts still arriving, drawn as blinking callouts
+    var list = [], seen = {};
+    var entry = function (c, sx, sy) { return { id: c.id, label: isNet(c) ? (c.value || c.id) : c.id, value: isNet(c) ? '' : (c.value || ''), role: c.role || '', sx: sx, sy: sy }; };
+    components.forEach(function (c) {
+      var px = Number(c.px), py = Number(c.py);
+      if (!(px > 0 || py > 0) || px > 1 || py > 1 || c.type === 'junction') return;
+      seen[c.id] = true;
+      list.push(entry(c, shot.crop.x + px * shot.crop.w, shot.crop.y + py * shot.crop.h));
+    });
+    // parts outside this shot (zoomed in on another area) keep the place they were seen at before
+    var ids = {}; components.forEach(function (c) { ids[c.id] = c; });
+    (state.tags || []).forEach(function (t) { var c = ids[t.id]; if (!seen[t.id] && c) list.push(entry(c, t.sx, t.sy)); });
+    state.tags = list;
+    // The callouts already on screen are reused, so a part locks on once, when it first appears.
+    var byId = {}, keep = {};
+    $$('.tag', els.tags).forEach(function (el) { byId[el.getAttribute('data-id')] = el; });
+    list.forEach(function (t) { keep[t.id] = true; });
+    Object.keys(byId).forEach(function (id) { if (!keep[id]) { byId[id].remove(); delete byId[id]; } });
+    list.forEach(function (t, i) {
+      var el = byId[t.id], html = tagHtml(t);
+      if (!el) { el = document.createElement('div'); el.className = 'tag new'; el.setAttribute('data-id', t.id); }
+      if (el.__html !== html) { el.innerHTML = html; el.__html = html; }
+      el.classList.toggle('ghost', !!(ghost && ghost[t.id]));
+      var cur = els.tags.children[i]; if (cur !== el) els.tags.insertBefore(el, cur || null);
+    });
+    positionTags();
+  }
+  // A callout: bracket reticle, leader line, and the readout card (name, value, what the part does).
+  function tagHtml(t) {
+    return '<div class="ret"></div><div class="lead"></div><div class="card"><div class="l1"><b>' + escapeHtml(t.label) + '</b>' + (t.value ? '<span class="v">' + escapeHtml(t.value) + '</span>' : '') + '</div>' + (t.role ? '<div class="l2">' + escapeHtml(t.role) + '</div>' : '') + '</div>';
+  }
+  function escapeHtml(s) { return String(s).replace(/[&<>"]/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]; }); }
+  function positionTags() {
+    var s = sourcePicture(), tags = state.tags; if (!s || !tags || !tags.length) return;
+    var r = cropRect(s.w, s.h), box = els.viewfinder.getBoundingClientRect();
+    var sc = fitScale(box.width, box.height, r.w, r.h), dw = r.w * sc, dh = r.h * sc, ox = (box.width - dw) / 2, oy = (box.height - dh) / 2;
+    var nodes = els.tags.children;
+    for (var i = 0; i < tags.length && i < nodes.length; i++) {
+      var px = (tags[i].sx - r.x) / r.w, py = (tags[i].sy - r.y) / r.h, el = nodes[i];
+      var inside = px >= 0 && px <= 1 && py >= 0 && py <= 1;
+      el.style.display = inside ? '' : 'none';
+      if (inside) { el.style.left = (ox + px * dw).toFixed(1) + 'px'; el.style.top = (oy + py * dh).toFixed(1) + 'px'; el.classList.toggle('flip', px > 0.66); el.classList.toggle('down', py < 0.28); }
+    }
+  }
+  function setStale(stale) { els.tags.classList.toggle('stale', !!stale); if (HUD.stale !== !!stale) { HUD.stale = !!stale; renderHud(); } }
+
+  // ---------- layout: the schematic has the shape of the drawing
+  // The model says where each part sits in the photo (px, py); that place is kept in source pixels of the full
+  // picture (so zoom levels agree) and the schematic grid is a scaled copy of those places, with the scale chosen
+  // so that the closest two symbols just clear each other. Wires are routed by the renderer, so the model's own
+  // grid positions only serve parts that were never seen in a photo.
+  var LAY = { near: 14, small: 8, min: 60, max: 180 };   // grid units: spacing for two symbols, for a symbol and a dot, and the drawing's span
+  function bigPart(c) { return !/^(junction|node|terminal|ground|supply)/.test(c.type || ''); }
+  function labelKey(text) { return '#' + String(text || '').trim().toLowerCase(); }
+  function srcKey(o) { return o.id != null ? o.id : labelKey(o.text); }
+  function snap(v) { return Math.round(v / 2) * 2; }
+  function recordSrc(o, shot, key) {   // remembers where a part (or a line of words) sits in the full picture; true when this shot places it
+    var px = Number(o.px), py = Number(o.py);
+    if (!shot || !shot.crop || !(px > 0 || py > 0) || px > 1 || py > 1) return false;
+    state.src[key || srcKey(o)] = { x: shot.crop.x + px * shot.crop.w, y: shot.crop.y + py * shot.crop.h };
+    return true;
+  }
+  function layoutPoints(items) { return items.map(function (o) { var p = state.src[srcKey(o)]; return p ? { x: p.x, y: p.y, big: bigPart(o) } : null; }).filter(Boolean); }
+  function fitLayout(pts) {   // the scale and offset that lay these source-pixel places onto the grid
+    if (!pts.length) return null;
+    var minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity, tight = Infinity;
+    pts.forEach(function (p) { minX = Math.min(minX, p.x); maxX = Math.max(maxX, p.x); minY = Math.min(minY, p.y); maxY = Math.max(maxY, p.y); });
+    for (var i = 0; i < pts.length; i++) for (var j = i + 1; j < pts.length; j++) {
+      var d = Math.hypot(pts[i].x - pts[j].x, pts[i].y - pts[j].y), need = pts[i].big && pts[j].big ? LAY.near : LAY.small;
+      if (d > 1) tight = Math.min(tight, d / need);
+    }
+    var span = Math.max(maxX - minX, maxY - minY, 1);
+    var sc = clamp(isFinite(tight) ? 1 / tight : 100 / span, LAY.min / span, LAY.max / span);   // the closest pair just clears
+    return { s: sc, ox: 10 - minX * sc, oy: 10 - minY * sc };
+  }
+  function layoutOk(L, pts) {   // the current fit still works for these parts: nothing crowded, nothing sprawling
+    if (!L) return false;
+    if (pts.length < 2) return true;
+    var minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+    pts.forEach(function (p) { minX = Math.min(minX, p.x); maxX = Math.max(maxX, p.x); minY = Math.min(minY, p.y); maxY = Math.max(maxY, p.y); });
+    for (var i = 0; i < pts.length; i++) for (var j = i + 1; j < pts.length; j++) {
+      var d = Math.hypot(pts[i].x - pts[j].x, pts[i].y - pts[j].y) * L.s, need = pts[i].big && pts[j].big ? LAY.near : LAY.small;
+      if (d > 0.5 && d < need * 0.7) return false;
+    }
+    var span = Math.max(maxX - minX, maxY - minY) * L.s;
+    return span >= LAY.min * 0.5 && span <= LAY.max * 1.25;
+  }
+  function placeOne(o, L, key) {   // puts a part or a line of words where the picture has it; false when it was never seen in one
+    var p = state.src[key || srcKey(o)]; if (!p || !L) return false;
+    o.x = snap(L.ox + p.x * L.s); o.y = snap(L.oy + p.y * L.s);
+    return true;
+  }
+  function extent(c) {   // half the room a symbol and its labels take, in grid units
+    if (!bigPart(c)) return { x: 2.5, y: 3 };
+    if (/^(npn|pnp|nmos|pmos|opamp)$/.test(c.type)) return { x: 8, y: 7 };
+    var r = normRot(c.rotation);
+    return r === 90 || r === 270 ? { x: 6, y: 7 } : { x: 7, y: 6 };
+  }
+  function separate(list, fixed) {   // nudges overlapping symbols apart (never the ones in `fixed`), keeping left left and top top
+    var ex = list.map(extent), moved;
+    for (var it = 0; it < 40; it++) {
+      moved = false;
+      for (var i = 0; i < list.length; i++) for (var j = i + 1; j < list.length; j++) {
+        var a = list[i], b = list[j], fa = !!(fixed && fixed[a.id]), fb = !!(fixed && fixed[b.id]);
+        if (fa && fb) continue;
+        var dx = b.x - a.x, dy = b.y - a.y, px = ex[i].x + ex[j].x - Math.abs(dx), py = ex[i].y + ex[j].y - Math.abs(dy);
+        if (px <= 0 || py <= 0) continue;
+        moved = true;
+        var wa = fa ? 0 : fb ? 1 : 0.5, wb = 1 - wa;
+        if (px <= py) { var sx = dx >= 0 ? 1 : -1; a.x -= sx * px * wa; b.x += sx * px * wb; }
+        else { var sy = dy >= 0 ? 1 : -1; a.y -= sy * py * wa; b.y += sy * py * wb; }
+      }
+      if (!moved) break;
+    }
+    list.forEach(function (c) { if (!(fixed && fixed[c.id])) { c.x = snap(c.x); c.y = snap(c.y); } });
+  }
+  // Lays the parts (and words) that a read has just found onto the grid from their place in the picture, around
+  // what is known; before the first fit, a provisional one from everything placed so far.
+  function placeNew(base, fresh) {
+    var L = state.layout || fitLayout(layoutPoints(base.components.concat(base.labels || [])));
+    if (!L) return;
+    var fixed = {};
+    base.components.forEach(function (c) { if (fresh[c.id]) placeOne(c, L); else fixed[c.id] = true; });
+    (base.labels || []).forEach(function (l) { if (fresh[labelKey(l.text)]) placeOne(l, L); });
+    separate(base.components, state.layout ? fixed : null);
+  }
+
+
+  // ---------- live trace: the ink the reader sees glows over the camera; while a read is in flight a sweep
+  // moves across the picture and a ring marks each part the moment the model names it.
+  var GLOW = [56, 232, 255], SWEEP_MS = 2400, RING_MS = 1100, GHOST_MS = 1200;
+  var TR = { tracer: null, procW: 448, work: document.createElement('canvas'), skel: document.createElement('canvas'), white: document.createElement('canvas'),
+             glow: document.createElement('canvas'), paperGhost: document.createElement('canvas'), ctx: null, gctx: null, map: null,
+             computed: -1e9, frozenOk: false, wasBusy: false, busySince: 0, rings: [] };
+  TR.paperGhost.className = 'paper-ghost';
+  function traceLoop(ts) {
+    requestAnimationFrame(traceLoop);
+    if (!state.frames || !window.Trace || !els.frame.width) return;
+    var box = els.viewfinder.getBoundingClientRect(), dpr = Math.min(2, window.devicePixelRatio || 1);
+    var bw = Math.round(box.width * dpr), bh = Math.round(box.height * dpr);
+    if (!bw || !bh) return;
+    var resized = els.overlay.width !== bw || els.overlay.height !== bh;
+    var fresh = !(state.frozen && TR.frozenOk && !resized) && ts - TR.computed >= (state.busy ? 150 : 110);
+    if (fresh) { traceOnce(bw, bh, dpr); TR.computed = ts; TR.frozenOk = state.frozen; }
+    if (fresh || state.busy || TR.wasBusy || TR.rings.length) drawOverlay(ts, bw, bh, dpr);
+    TR.wasBusy = state.busy;
+    if (ts - HUD.tick > 200) { HUD.tick = ts; hudTick(ts); }
+  }
+  function traceOnce(bw, bh, dpr) {
+    var fw = els.frame.width, fh = els.frame.height;
+    var W = TR.procW, H = Math.max(8, Math.round(W * fh / fw));
+    if (!TR.tracer || TR.tracer.W !== W || TR.tracer.H !== H) {
+      TR.tracer = new Trace.Tracer(W, H);
+      [TR.work, TR.skel, TR.white, TR.paperGhost].forEach(function (c) { c.width = W; c.height = H; });
+      TR.wctx = TR.work.getContext('2d', { willReadFrequently: true }); TR.sctx = TR.skel.getContext('2d'); TR.whctx = TR.white.getContext('2d'); TR.pctx = TR.paperGhost.getContext('2d');
+    }
+    var t0 = performance.now();
+    TR.wctx.drawImage(els.frame, 0, 0, W, H);
+    TR.tracer.run(TR.wctx.getImageData(0, 0, W, H));
+    TR.feat = TR.tracer.features(170);
+    if (performance.now() - t0 > 45 && TR.procW > 320) TR.procW = 320;   // keep the page smooth on a slow pass
+    TR.sctx.putImageData(TR.tracer.image(GLOW, 1, null), 0, 0);
+    TR.whctx.putImageData(TR.tracer.image([255, 255, 255], 1, null), 0, 0);
+    if (TR.paperGhost.isConnected) TR.pctx.putImageData(TR.tracer.image([37, 99, 235], 1, null), 0, 0);
+    // the glow layer at screen size, placed exactly where the frame is drawn (object-fit: cover or contain)
+    if (els.overlay.width !== bw || els.overlay.height !== bh) { els.overlay.width = bw; els.overlay.height = bh; TR.ctx = null; }
+    if (TR.glow.width !== bw || TR.glow.height !== bh) { TR.glow.width = bw; TR.glow.height = bh; TR.gctx = null; }
+    var g = TR.gctx || (TR.gctx = TR.glow.getContext('2d'));
+    var s = fitScale(bw, bh, fw, fh), dw = fw * s, dh = fh * s;
+    TR.map = { ox: (bw - dw) / 2, oy: (bh - dh) / 2, dw: dw, dh: dh };
+    g.clearRect(0, 0, bw, bh);
+    if (!TR.tracer.count) return;
+    g.save();
+    g.shadowColor = 'rgba(56,232,255,.85)'; g.shadowBlur = 5 * dpr; g.globalAlpha = .9; g.drawImage(TR.skel, TR.map.ox, TR.map.oy, dw, dh);
+    g.shadowBlur = 0; g.globalAlpha = 1; g.drawImage(TR.skel, TR.map.ox, TR.map.oy, dw, dh);
+    g.restore();
+  }
+  function drawOverlay(ts, bw, bh, dpr) {
+    var ctx = TR.ctx || (TR.ctx = els.overlay.getContext('2d')), m = TR.map; if (!m) return;
+    ctx.clearRect(0, 0, bw, bh);
+    var busy = state.busy;
+    ctx.globalAlpha = busy ? 1 : state.frozen ? .3 : .5;
+    ctx.drawImage(TR.glow, 0, 0);
+    ctx.globalAlpha = 1;
+    var f = TR.feat;   // the ink's junctions (crosses) and line ends (squares), twinkling
+    if (f && f.n && TR.tracer) {
+      var fa = busy ? .95 : state.frozen ? .3 : .55, fw = TR.tracer.W, fh = TR.tracer.H, s3 = 3 * dpr, s2 = 1.6 * dpr;
+      ctx.lineWidth = dpr;
+      for (var fi = 0; fi < f.n; fi++) {
+        var fx = m.ox + (f.x[fi] + .5) / fw * m.dw, fy = m.oy + (f.y[fi] + .5) / fh * m.dh;
+        ctx.globalAlpha = fa * (.55 + .45 * Math.sin(ts / 240 + fi * 1.7));
+        ctx.beginPath();
+        if (f.kind[fi] === 2) { ctx.moveTo(fx - s3, fy); ctx.lineTo(fx + s3, fy); ctx.moveTo(fx, fy - s3); ctx.lineTo(fx, fy + s3); ctx.strokeStyle = '#fff'; }
+        else { ctx.rect(fx - s2, fy - s2, 2 * s2, 2 * s2); ctx.strokeStyle = 'rgb(56,232,255)'; }
+        ctx.stroke();
+      }
+      ctx.globalAlpha = 1;
+    }
+    if (busy) {   // the reading sweep: a soft band moving across the picture, lighting the ink it passes
+      var p = ((ts - TR.busySince) % SWEEP_MS) / SWEEP_MS, cx = m.ox + p * m.dw, hw = m.dw * .07;
+      var grad = ctx.createLinearGradient(cx - hw, 0, cx + hw, 0);
+      grad.addColorStop(0, 'rgba(56,232,255,0)'); grad.addColorStop(.5, 'rgba(56,232,255,.14)'); grad.addColorStop(1, 'rgba(56,232,255,0)');
+      ctx.fillStyle = grad; ctx.fillRect(cx - hw, m.oy, hw * 2, m.dh);
+      ctx.save(); ctx.beginPath(); ctx.rect(cx - hw, m.oy, hw * 2, m.dh); ctx.clip();
+      ctx.shadowColor = 'rgba(255,255,255,.9)'; ctx.shadowBlur = 4 * dpr; ctx.drawImage(TR.white, m.ox, m.oy, m.dw, m.dh);
+      ctx.restore();
+      ctx.fillStyle = 'rgba(255,255,255,.5)'; ctx.fillRect(cx - dpr, m.oy, 2 * dpr, m.dh);
+    }
+    var src = sourcePicture(), r = src ? cropRect(src.w, src.h) : null, keep = [];
+    TR.rings.forEach(function (rg) {
+      var age = ts - rg.t0; if (age > RING_MS) return;
+      keep.push(rg); if (!r) return;
+      var px = (rg.sx - r.x) / r.w, py = (rg.sy - r.y) / r.h; if (px < 0 || px > 1 || py < 0 || py > 1) return;
+      var x = m.ox + px * m.dw, y = m.oy + py * m.dh, k = age / RING_MS, fade = (1 - k).toFixed(3);
+      ctx.beginPath(); ctx.arc(x, y, (8 + 44 * k) * dpr, 0, Math.PI * 2);   // the pulse
+      ctx.strokeStyle = 'rgba(255,255,255,' + (0.9 * (1 - k)).toFixed(3) + ')'; ctx.lineWidth = 2.2 * dpr; ctx.stroke();
+      ctx.save(); ctx.translate(x, y); ctx.rotate(age / 400);   // the lock-on: a dashed ring and four ticks spinning in onto the part
+      ctx.setLineDash([7 * dpr, 6 * dpr]); ctx.lineWidth = 1.4 * dpr; ctx.strokeStyle = 'rgba(56,232,255,' + fade + ')';
+      ctx.beginPath(); ctx.arc(0, 0, (46 - 30 * k) * dpr, 0, Math.PI * 2); ctx.stroke();
+      ctx.setLineDash([]); ctx.strokeStyle = 'rgba(255,255,255,' + fade + ')';
+      for (var q = 0; q < 4; q++) { var r0 = (30 - 16 * k) * dpr, r1 = r0 + 6 * dpr, an = q * Math.PI / 2; ctx.beginPath(); ctx.moveTo(Math.cos(an) * r0, Math.sin(an) * r0); ctx.lineTo(Math.cos(an) * r1, Math.sin(an) * r1); ctx.stroke(); }
+      ctx.restore();
+      ctx.beginPath(); ctx.arc(x, y, (5 + 6 * k) * dpr, 0, Math.PI * 2);
+      ctx.fillStyle = 'rgba(56,232,255,' + (0.85 * (1 - k)).toFixed(3) + ')'; ctx.fill();
+    });
+    TR.rings = keep;
+  }
+  function ring(c, shot) {
+    var px = Number(c.px), py = Number(c.py);
+    if (!shot.crop || !(px > 0 || py > 0) || px > 1 || py > 1) return;
+    TR.rings.push({ sx: shot.crop.x + px * shot.crop.w, sy: shot.crop.y + py * shot.crop.h, t0: performance.now() });
+  }
+
+  // ---------- HUD: the status readout (top left), the event log (top right), fed by the trace loop and the reads
+  var HUD = { stale: false, tick: 0, l1: '', l2: '', l3: '', cls: '' };
+  function modelName() {
+    var m = state.model || '', fam = /opus/i.test(m) ? 'Opus' : /sonnet/i.test(m) ? 'Sonnet' : /haiku/i.test(m) ? 'Haiku' : m, v = m.match(/(\d+)-(\d+)/);
+    return fam ? fam + (v ? ' ' + v[1] + '.' + v[2] : '') : '';
+  }
+  function fmtK(n) { return n >= 1000 ? (n / 1000).toFixed(1) + 'k' : String(n); }
+  function setHud(mode, info, cls, bar) {
+    if (HUD.l1 !== mode) { HUD.l1 = mode; els.hudMode.textContent = mode; }
+    if (HUD.l2 !== info) { HUD.l2 = info; els.hudInfo.innerHTML = info; }
+    if (HUD.cls !== cls) { HUD.cls = cls; els.hudStatus.className = 'hud hud-status ' + cls; }
+    els.hudBar.style.width = (bar == null ? 0 : Math.round(bar * 100)) + '%';
+  }
+  function renderHud(ts) {
+    if (!state.frames) { els.hudStatus.hidden = true; return; }
+    els.hudStatus.hidden = false;
+    ts = ts || performance.now();
+    var have = comps().filter(function (c) { return !isNet(c); }).length, inc = state.incoming;
+    var conf = state.confidence ? ' · conf <b>' + Math.round(state.confidence * 100) + '%</b>' : '';
+    if (state.busy) {
+      var k = inc ? inc.components.filter(function (c) { return !isNet(c); }).length : 0, w = inc ? inc.wires.length : 0, sec = (ts - TR.busySince) / 1000;
+      var p = Math.max(Math.min(.96, sec / 11), k ? .3 + .6 * k / (k + 2) : 0);   // the bar: elapsed time, pulled ahead by parts arriving
+      setHud(inc && inc.chat ? (k ? 'Applying' : 'Thinking') : 'Analyzing', (k ? '<b>' + k + '</b> parts · <b>' + w + '</b> wires' : inc && inc.chat ? 'answering' : 'reading the drawing') + ' · ' + sec.toFixed(1) + ' s', 'busy', p);
+    } else if (state.frozen) setHud(state.describing ? 'Writing' : 'Frozen', (state.describing ? 'notes · ' : 'edit mode · ') + '<b>' + have + '</b> parts · <b>' + wires().length + '</b> wires' + conf, state.describing ? 'frozen busy' : 'frozen');
+    else if (HUD.stale) setHud('Tracking', 'hold the page still', 'stale');
+    else if (have) setHud('Locked', '<b>' + have + '</b> parts · <b>' + wires().length + '</b> wires · ' + modelName() + (state.readMs ? ' ' + (state.readMs / 1000).toFixed(1) + ' s' : '') + conf, 'locked');
+    else setHud(state.live ? 'Standby' : 'Paused', state.live ? 'watching for a drawing' : 'live reading off', '');
+  }
+  function hudTick(ts) {
+    if (state.busy || els.hudStatus.hidden) renderHud(ts);
+    var tr = TR.tracer, f = TR.feat;
+    var l3 = (tr && tr.count ? 'ink <b>' + fmtK(tr.count) + '</b> px · <b>' + (f ? f.junctions : 0) + '</b> nodes · <b>' + (f ? f.ends : 0) + '</b> ends · ' + tr.W + '×' + tr.H : 'no ink in view') + camHud();
+    if (HUD.l3 !== l3) { HUD.l3 = l3; els.hudStats.innerHTML = l3; }
+    var now = Date.now();
+    $$('.ln', els.hudLog).forEach(function (ln) { var age = now - Number(ln.getAttribute('data-t')); if (age > 14000) ln.remove(); else if (age > 6000) ln.classList.add('old'); });
+  }
+  function hudLog(html, cls) {
+    var ln = document.createElement('div');
+    ln.className = 'ln' + (cls ? ' ' + cls : ''); ln.innerHTML = html; ln.setAttribute('data-t', String(Date.now()));
+    els.hudLog.appendChild(ln);
+    while (els.hudLog.children.length > 3) els.hudLog.firstChild.remove();
+  }
+
+  // ---------- live reading: send the frame whenever the view holds still and looks new
+  var LV = { last: null, scanned: null, stillSince: 0, failedAt: 0, canvas: document.createElement('canvas'), ctx: null };
+  LV.canvas.width = 48; LV.canvas.height = 36;
+  function thumbOf() {
+    if (!LV.ctx) LV.ctx = LV.canvas.getContext('2d', { willReadFrequently: true });
+    LV.ctx.drawImage(els.frame, 0, 0, 48, 36);
+    var d = LV.ctx.getImageData(0, 0, 48, 36).data, out = new Float32Array(48 * 36);
+    for (var i = 0, j = 0; j < out.length; i += 4, j++) out[j] = (d[i] * 77 + d[i + 1] * 151 + d[i + 2] * 28) >> 8;
+    return out;
+  }
+  function diff(a, b) { var s = 0; for (var i = 0; i < a.length; i++) s += Math.abs(a[i] - b[i]); return s / a.length; }
+  function liveTick() {
+    if (!state.frames || state.frozen || !state.running) return;
+    var now = Date.now(), t = thumbOf();
+    var motion = LV.last ? diff(t, LV.last) : 99;
+    LV.last = t;
+    if (motion > 5) { LV.stillSince = now; setStale(true); return; }
+    if (now - LV.stillSince < 1200) return;
+    var changed = !LV.scanned || diff(t, LV.scanned) > 4;
+    if (!changed) { setStale(false); return; }
+    if (!state.live || state.busy || now - LV.failedAt < 8000) return;
+    scan({ live: true, thumb: t });
+  }
+  function setChip() {
+    var chip = els.liveChip;
+    chip.classList.toggle('on', state.live && state.running && !state.frozen);
+    chip.classList.toggle('busy', state.busy);
+    els.liveChipText.textContent = state.busy ? 'Reading' : state.frozen ? 'Frozen' : state.live ? 'Live' : 'Paused';
+    renderHud();
+  }
+  function setLive(on) {
+    state.live = on;
+    try { localStorage.setItem(LIVE_KEY, on ? '1' : '0'); } catch (e) {}
+    setChip();
+    if (on) LV.scanned = null;   // read the current view right away
+  }
+
+  // One request to the model. opts: { live, thumb } for a live read, { frozen } for the shutter, { chat: text } for a
+  // message in the conversation under the schematic (an answer, or a change to the schematic). A read's result
+  // replaces the schematic; a chat change does too, keeping the layout as it is.
+  function scan(opts) {
+    if (state.busy) return Promise.resolve();
+    var s = sourcePicture(); if (!s && !state.capture) return Promise.resolve();
+    var shot;
+    if (opts.chat || opts.frozen) {
+      if (!state.capture) return Promise.resolve();
+      shot = state.capture;
+    } else {
+      var pic = readCanvas();
+      shot = drawToDataUrl(pic, pic.width, pic.height, 1280, 0.82);
+      shot.crop = cropRect(s.w, s.h);
+    }
+    var body = { image: shot.dataUrl, mode: 'schematic', want: opts.chat ? 'chat' : 'circuit', hint: '', stream: true, words: state.words }, turn = null;
+    if (opts.chat) {
+      turn = state.chat[state.chat.length - 1];
+      body.circuit = plainCircuit(shot.crop); body.message = opts.chat;
+      body.history = state.chat.slice(0, -1).slice(-8).map(function (t) { return { q: t.q, a: t.a }; });
+      body.notes = { description: state.description, question: state.question, answer: state.answer };
+    } else if (state.circuit && comps().length) body.prior = plainCircuit(shot.crop);
+    if (opts.live) body.live = true;
+    var known = {}; comps().forEach(function (c) { known[c.id] = true; });
+    state.incoming = { components: [], wires: [], labels: [], at: {}, known: known, chat: !!opts.chat, shot: opts.chat ? null : shot };
+    state.busy = true; TR.busySince = performance.now(); setChip(); showError(null);
+    if (!opts.chat) setStale(false);   // this frame is being read, so its callouts can show as they arrive
+    els.meta.textContent = opts.chat ? 'Thinking…' : 'Looking at the drawing…';
+    hudLog(opts.chat ? '▶ asked <i>' + escapeHtml(opts.chat.slice(0, 40)) + '</i>' : '▶ analyzing frame <i>' + shot.width + '×' + shot.height + '</i>');
+    renderPaper();
+    var ctrl = new AbortController(), timer = setTimeout(function () { ctrl.abort(); }, opts.chat ? 240000 : 120000), keepMeta = false;
+    // The reply streams: each part and wire arrives the moment the model has written it (a reply's text word by word), then `done`.
+    function onEvent(ev) {
+      var inc = state.incoming; if (!inc) return;
+      if (ev.type === 'text') { if (turn && ev.field === 'reply') { turn.a += ev.delta; renderChat(); } return; }
+      if (ev.type === 'component' && ev.component && ev.component.id) {
+        var c = ev.component, i = inc.components.map(function (x) { return x.id; }).indexOf(c.id);
+        if (i >= 0) inc.components[i] = c; else inc.components.push(c);
+        recordSrc(c, shot);
+        if (!inc.at[c.id]) {
+          inc.at[c.id] = performance.now(); if (!inc.known[c.id]) setTimeout(function () { solidify(c.id, null); }, GHOST_MS);
+          hudLog((isNet(c) ? '◦ <b>' : '+ <b>') + escapeHtml(isNet(c) ? (c.value || c.id) : c.id) + '</b> ' + escapeHtml(typeLabel(c.type).toLowerCase()) + (!isNet(c) && c.value ? ' ' + escapeHtml(c.value) : '') + (c.role ? ' <i>' + escapeHtml(c.role) + '</i>' : ''));
+        }
+        ring(c, shot);
+        if (shot.crop) {
+          var ghost = {}; inc.components.forEach(function (x) { if (!inc.known[x.id]) ghost[x.id] = true; });
+          setTags(inc.components.concat(comps().filter(function (k) { return !inc.at[k.id]; })), shot, ghost);
+        }
+        var n = inc.components.filter(function (x) { return !isNet(x); }).length;
+        els.meta.textContent = (opts.chat ? 'Changing the schematic' : 'Reading') + ' · ' + n + ' part' + (n === 1 ? '' : 's') + ' so far';
+        renderHud();
+        renderPaper();
+      } else if (ev.type === 'wire' && ev.wire && ev.wire.from && ev.wire.to) {
+        var key = wireKey(ev.wire);
+        if (!inc.at[key]) { inc.at[key] = performance.now(); inc.wires.push(ev.wire); setTimeout(function () { solidify(null, key); }, GHOST_MS); hudLog('⌁ ' + escapeHtml(ev.wire.from) + ' → ' + escapeHtml(ev.wire.to)); renderPaper(); }
+      } else if (ev.type === 'label' && ev.label && ev.label.text && state.words) {
+        var lk = '#' + inc.labels.length; inc.at[lk] = performance.now(); inc.labels.push(ev.label); recordSrc(ev.label, shot, labelKey(ev.label.text));
+        setTimeout(function () { solidify(null, lk); }, GHOST_MS); hudLog('❝ ' + escapeHtml(String(ev.label.text).slice(0, 48))); renderPaper();
+      }
+    }
+    return readStream('/api/analyze', body, ctrl.signal, onEvent)
+      .then(function (last) {
+        state.model = last.model || state.model; state.readMs = last.ms || 0;
+        if (opts.chat) {
+          turn.a = last.reply || turn.a || (last.changed ? 'Done.' : 'No reply.'); turn.changed = !!(last.changed && last.result); turn.pending = false;
+          state.incoming = null;
+          if (turn.changed) { applyResult(last.result, shot, opts); hudLog('✓ schematic changed', 'ok'); toast('Schematic changed'); if (state.frozen) describe(true); }   // the notes follow the change
+          else hudLog('✓ replied · ' + ((last.ms || 0) / 1000).toFixed(1) + ' s', 'ok');
+          renderChat();
+          return;
+        }
+        if (!last.result) throw new Error(last.error || 'Request failed');
+        var r = last.result, circuit = r.circuit || {}, list = Array.isArray(circuit.components) ? circuit.components : [];
+        if (opts.thumb) LV.scanned = opts.thumb;
+        if (!list.length) {
+          if (opts.live) { hudLog('– nothing read in this frame'); if (!comps().length) { els.meta.textContent = 'No circuit in view yet'; keepMeta = true; } return; }
+          throw new Error((r.summary && r.kind === 'unclear' ? r.summary + ' ' : '') + 'No circuit could be read from this frame. Lay the paper flat under the camera, zoom in on the drawing and try again.');
+        }
+        state.incoming = null;
+        applyResult(r, shot, opts);
+        hudLog('✓ locked · <b>' + comps().filter(function (c) { return !isNet(c); }).length + '</b> parts · <b>' + wires().length + '</b> wires · ' + ((last.ms || 0) / 1000).toFixed(1) + ' s', 'ok');
+        if (opts.frozen) toast('Read in ' + Math.round((last.ms || 0) / 1000) + ' s');
+      })
+      .catch(function (err) {
+        var msg = err && err.name === 'AbortError' ? 'The read timed out. Try again.' : (err && err.message) || 'Something went wrong.';
+        hudLog('✗ ' + escapeHtml(msg.slice(0, 60)), 'bad');
+        if (opts.chat) { if (turn) { turn.a = msg; turn.error = true; turn.pending = false; renderChat(); } }
+        else if (opts.live) { LV.failedAt = Date.now(); els.meta.textContent = 'Last read failed: ' + msg; keepMeta = true; }
+        else showError(msg);
+        if (desktop && /ANTHROPIC_API_KEY|API key/.test(msg)) { setLive(false); openSettings('Add your Anthropic API key to read circuits.'); }
+      })
+      .then(function () {
+        clearTimeout(timer);
+        var leftover = !!state.incoming; state.incoming = null;
+        state.busy = false; setChip();
+        if (!keepMeta) renderMeta();
+        if (leftover) renderPaper();   // drop the ghosts of a read that did not finish
+      });
+  }
+  // POSTs a request and reads the newline-delimited reply: onEvent gets each event as it arrives, and the promise
+  // resolves with the final `done` event (or rejects with the error the server or the connection gave).
+  function readStream(url, body, signal, onEvent) {
+    return fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), signal: signal })
+      .then(function (res) {
+        if (!res.ok || !res.body || !/ndjson/.test(res.headers.get('content-type') || '')) {
+          return res.json().catch(function () { return null; }).then(function (json) { throw new Error((json && json.error) || ('Request failed (' + res.status + ')')); });
+        }
+        var reader = res.body.getReader(), dec = new TextDecoder(), buf = '', last = null;
+        function take(line) {
+          if (!line.trim()) return;
+          var ev; try { ev = JSON.parse(line); } catch (e) { return; }
+          if (ev.type === 'done' || ev.type === 'error') last = ev; else onEvent(ev);
+        }
+        function pump() {
+          return reader.read().then(function (r) {
+            if (r.done) { take(buf); buf = ''; return; }
+            buf += dec.decode(r.value, { stream: true });
+            var lines = buf.split('\n'); buf = lines.pop();
+            lines.forEach(take);
+            return pump();
+          });
+        }
+        return pump().then(function () {
+          if (!last) throw new Error('The connection closed before the reply finished. Try again.');
+          if (last.type === 'error') throw new Error(last.error || 'Request failed');
+          return last;
+        });
+      });
+  }
+  function wireKey(w) { return String(w.from) + '>' + String(w.to); }
+  // A ghost that has been on the paper long enough turns into ink.
+  function solidify(id, key) {
+    var nodes = id != null
+      ? $$('g.comp.ghost, g.lbl.ghost', els.paper).filter(function (g) { return g.getAttribute('data-id') === id; })
+      : $$('polyline.wire.ghost, g.free.ghost', els.paper).filter(function (p) { return p.getAttribute('data-key') === key; });
+    nodes.forEach(function (n) { n.classList.remove('ghost'); n.classList.add('settle'); });
+    if (id != null) $$('.tag.ghost', els.tags).forEach(function (t) { if (t.getAttribute('data-id') === id) t.classList.remove('ghost'); });
+    if (nodes.length) setTimeout(function () { nodes.forEach(function (n) { n.classList.remove('settle'); }); }, 700);
+  }
+  // While a read is in flight, what has arrived so far is drawn over the known circuit: new parts and wires
+  // as ghosts, laid out from their place in the picture; known parts keep their place (and take a corrected
+  // value) until the read is done.
+  function shownCircuit() {
+    var inc = state.incoming;
+    if (!inc || (!inc.components.length && !inc.wires.length && !inc.labels.length)) return state.circuit;
+    var base = state.circuit ? copy(state.circuit) : { components: [], wires: [] }, byId = {}, fresh = {};
+    base.components.forEach(function (c, i) { byId[c.id] = i; });
+    var photo = !!(inc.shot && inc.shot.crop);
+    inc.components.forEach(function (c) {
+      var o = copy(c); delete o.px; delete o.py;
+      if (byId[o.id] != null) { var k = base.components[byId[o.id]]; o.x = k.x; o.y = k.y; o.rotation = k.rotation; base.components[byId[o.id]] = o; }
+      else { byId[o.id] = base.components.length; base.components.push(o); fresh[o.id] = true; }
+    });
+    var have = {}; base.wires.forEach(function (w) { have[wireKey(w)] = true; have[wireKey({ from: w.to, to: w.from })] = true; });
+    inc.wires.forEach(function (w) {
+      var k = wireKey(w); if (have[k]) return;
+      if (byId[String(w.from).split('.')[0]] == null || byId[String(w.to).split('.')[0]] == null) return;   // its parts have not arrived yet
+      have[k] = true; have[wireKey({ from: w.to, to: w.from })] = true;
+      base.wires.push({ from: w.from, to: w.to, via: !photo && Array.isArray(w.via) ? w.via : [], _key: k });
+    });
+    base.labels = base.labels || [];
+    var haveText = {}; base.labels.forEach(function (l) { haveText[String(l.text || '').trim().toLowerCase()] = true; });
+    inc.labels.forEach(function (l, i) {
+      var t = String(l.text || '').trim(); if (!t || haveText[t.toLowerCase()]) return;
+      haveText[t.toLowerCase()] = true; fresh[labelKey(t)] = true;
+      base.labels.push({ text: t, x: l.x, y: l.y, size: l.size || 1, _key: '#' + i });
+    });
+    if (photo) placeNew(base, fresh);
+    return base;
+  }
+  // The schematic as sent to the model. With `crop` (the shot being read), each item's place in that shot goes along
+  // as px, py so the model can match what it sees to what is known.
+  function plainCircuit(crop) {
+    var frac = function (key) {
+      var p = state.src[key]; if (!p || !crop) return { px: 0, py: 0 };
+      var px = (p.x - crop.x) / crop.w, py = (p.y - crop.y) / crop.h;
+      return px >= 0 && px <= 1 && py >= 0 && py <= 1 ? { px: Math.round(px * 1000) / 1000, py: Math.round(py * 1000) / 1000 } : { px: 0, py: 0 };
+    };
+    return {
+      components: comps().map(function (c) { var f = frac(c.id); return { id: c.id, type: c.type, value: c.value || '', x: c.x, y: c.y, rotation: c.rotation || 0, notes: c.notes || '', role: c.role || '', px: f.px, py: f.py }; }),
+      wires: copy(wires()),
+      labels: labels().map(function (l) { var f = frac(labelKey(l.text)); return { text: l.text, x: l.x, y: l.y, size: l.size || 1, px: f.px, py: f.py }; }),
+    };
+  }
+  var freshTimer = null;
+  function applyResult(r, shot, opts) {
+    var before = {}; comps().forEach(function (c) { before[c.id] = c; });
+    var list = r.circuit.components.map(function (c) { var o = copy(c); delete o.px; delete o.py; return o; });
+    var fresh = list.filter(function (c) { return !before[c.id]; }).map(function (c) { return c.id; });
+    var wiresIn = copy(r.circuit.wires || []), labelsIn = state.words ? copy(r.circuit.labels || []).filter(function (l) { return l && l.text; }) : [];
+    r.circuit.components.forEach(function (c) { recordSrc(c, shot); });
+    labelsIn.forEach(function (l) { recordSrc(l, shot, labelKey(l.text)); delete l.px; delete l.py; });
+    if (opts.chat) {
+      // a change from the conversation: the layout stays as the user has it; new parts land where they sit in the picture
+      var fixed = {};
+      list.forEach(function (c) { var k = before[c.id]; if (k) { c.x = k.x; c.y = k.y; fixed[c.id] = true; } else placeOne(c, state.layout); });
+      var had = {}; labels().forEach(function (l) { had[labelKey(l.text)] = l; });
+      labelsIn.forEach(function (l) { var k = had[labelKey(l.text)]; if (k) { l.x = k.x; l.y = k.y; } else placeOne(l, state.layout); });
+      separate(list, fixed);
+    } else {
+      // a read: the schematic is laid out from where the parts sit in the picture, so it has the drawing's shape
+      var pts = layoutPoints(list);
+      if (!layoutOk(state.layout, pts)) state.layout = fitLayout(pts) || state.layout;
+      if (state.layout) {
+        list.forEach(function (c) { if (!placeOne(c, state.layout)) { var k = before[c.id]; if (k) { c.x = k.x; c.y = k.y; } } });
+        labelsIn.forEach(function (l) { placeOne(l, state.layout); });
+        wiresIn.forEach(function (w) { w.via = []; });   // the model's corner points belong to its own layout; the renderer routes
+        separate(list, null);
+      }
+    }
+    state.title = r.title || state.title || 'Schematic';
+    state.original = { components: list, wires: wiresIn, labels: labelsIn };
+    state.circuit = copy(state.original);
+    state.sel = null; state.wiring = null;
+    state.readAt = Date.now(); state.scans++;
+    if (typeof r.confidence === 'number' && !opts.chat) state.confidence = r.confidence;
+    if (shot.crop) setTags(r.circuit.components, shot); else setTags([], { crop: { x: 0, y: 0, w: 1, h: 1 } });
+    setStale(false);
+    renderPaper();
+    if (fresh.length && comps().length > fresh.length) {   // parts added by this read light up briefly
+      $$('g.comp', els.paper).forEach(function (g) { if (fresh.indexOf(g.getAttribute('data-id')) >= 0) g.classList.add('fresh'); });
+      clearTimeout(freshTimer); freshTimer = setTimeout(function () { $$('g.comp.fresh', els.paper).forEach(function (g) { g.classList.remove('fresh'); }); }, 2500);
+    }
+  }
+  function renderMeta() {
+    if (!state.circuit || !comps().length) { els.meta.textContent = state.live ? 'Nothing read yet' : 'Live reading is paused'; return; }
+    var n = comps().filter(function (c) { return !isNet(c); }).length;
+    els.meta.textContent = n + ' part' + (n === 1 ? '' : 's') + ' · ' + wires().length + ' wires · read ' + ago(state.readAt) + (state.frozen ? ' · editing' : '');
+  }
+  function showError(msg) { els.errorBox.hidden = !msg; $('.err-text', els.errorBox).textContent = msg || ''; }
+
+  // ---------- freeze → edit, back to live
+  function freeze() {
+    if (state.frozen || !state.frames || SETUP.open) return;
+    state.frozen = true;
+    els.zoomBar.hidden = true; hudLog('■ frozen · edit mode');
+    els.liveControls.hidden = true; els.frozenControls.hidden = false;
+    setEditable(true);
+    setChip();
+    withStill(function () {   // the frozen picture is the stacked still when there is one for this view
+      if (!state.frozen) return;
+      if (useStill()) renderFrame();
+      state.capture = drawToDataUrl(els.frame, els.frame.width, els.frame.height, 1280, 0.85);
+      var s = sourcePicture(); state.capture.crop = s ? cropRect(s.w, s.h) : null;
+      // If this exact view was just read, there is nothing new to ask; otherwise read it (merging into what is known).
+      var t = thumbOf(), alreadyRead = LV.scanned && diff(t, LV.scanned) <= 4 && comps().length;
+      clearDesc(); state.chat = []; renderChat();
+      // The description is written once the circuit is complete: right away if this view was just read, else after the read.
+      if (!alreadyRead) scan({ frozen: true, thumb: t }).then(function () { if (state.frozen && comps().length) describe(); });
+      else { renderMeta(); describe(); }
+    });
+  }
+  function retake() {
+    state.frozen = false; state.capture = null;
+    els.zoomBar.hidden = false; hudLog('▶ back to live');
+    els.liveControls.hidden = false; els.frozenControls.hidden = true;
+    showError(null); clearDesc(); state.chat = []; renderChat();
+    state.sel = null; state.wiring = null;
+    setEditable(false);
+    LV.scanned = LV.last;    // the view has not changed: wait for something new before reading again
+    renderPaper(); renderMeta(); setChip();
+    if (state.bitmap) renderFrame();
+    if (!state.running) startSource();   // the picture may have gone away while frozen
+  }
+  function setEditable(on) {
+    els.paper.classList.toggle('editable', on);
+    els.editbar.hidden = !on; els.inspector.hidden = !on; els.chat.hidden = !on;
+    els.undoBtn.hidden = !on;
+    if (on) renderInspector();
+  }
+  function clearAll() {
+    state.circuit = null; state.original = null; state.title = ''; state.sel = null; state.wiring = null; state.tags = null; state.scans = 0;
+    state.src = {}; state.layout = null; state.chat = []; renderChat();
+    els.tags.innerHTML = '';
+    LV.scanned = null; clearDesc(); state.confidence = 0;
+    renderPaper(); renderMeta(); renderHud();
+  }
+  // ---------- the conversation under the schematic: a question gets an answer, a request for a change changes the schematic
+  function askAI() {
+    var text = els.askInput.value.trim();
+    if (!text || !state.frozen || !state.capture) return;
+    if (state.busy) { toast('Still reading the picture, one moment'); return; }
+    els.askInput.value = '';
+    state.chat.push({ q: text, a: '', changed: false, pending: true, error: false });
+    renderChat();
+    els.askbar.classList.add('busy'); els.askBtn.disabled = true;
+    scan({ chat: text }).then(function () {
+      els.askbar.classList.remove('busy'); els.askBtn.disabled = false;
+      els.askInput.focus();
+    });
+  }
+  function renderChat() {
+    var log = els.chatLog, list = state.chat;
+    log.hidden = !list.length;
+    if (!list.length) { log.innerHTML = ''; return; }
+    log.innerHTML = list.map(function (t) {
+      var ai = t.a ? escapeHtml(t.a) : t.pending ? '<span class="spin"></span>Thinking…' : '';
+      return '<div class="msg user">' + escapeHtml(t.q) + '</div><div class="msg ai' + (t.error ? ' bad' : '') + (t.pending && !t.a ? ' busy' : '') + '">' + ai + (t.changed ? '<span class="chg">schematic changed</span>' : '') + '</div>';
+    }).join('');
+    log.scrollTop = log.scrollHeight;
+  }
+
+  // ---------- the words switch: copy the page's other writing (titles, notes, equations) into the schematic
+  function setWordsChip() { els.wordsChip.classList.toggle('on', state.words); }
+  function setWords(on) {
+    state.words = on;
+    try { localStorage.setItem(WORDS_KEY, on ? '1' : '0'); } catch (e) {}
+    setWordsChip();
+    if (!on && state.circuit) { state.circuit.labels = []; if (state.original) state.original.labels = []; renderPaper(); }
+    LV.scanned = null;   // read the view again, with or without the words
+    if (on && state.frozen && state.capture) scan({ frozen: true, thumb: thumbOf() }).then(function () { if (state.frozen && comps().length) describe(); });
+    toast(on ? 'Reading the words on the page too' : 'Words off');
+  }
+
+  // ---------- notes: written once the picture is frozen and the circuit is complete: a paragraph about the picture,
+  // and the worked answer to whatever the page asks. They stream in; with `again` (after a change) the old text
+  // stays on screen until the new one starts.
+  var descCtrl = null, NOTE_FIELDS = { description: 1, question: 1, answer: 1 };
+  function describe(again) {
+    if (!state.frozen || !state.capture || !comps().length) return;
+    if (descCtrl) descCtrl.abort();
+    var ctrl = descCtrl = new AbortController(), timer = setTimeout(function () { ctrl.abort(); }, 240000);
+    state.describing = true; state.descError = ''; state.descFresh = {};
+    if (again !== true) { state.description = ''; state.question = ''; state.answer = ''; }
+    renderDesc(); renderHud();
+    hudLog('… writing the notes');
+    var body = { image: state.capture.dataUrl, mode: 'schematic', want: 'describe', hint: '', circuit: plainCircuit(state.capture.crop), words: state.words, stream: true };
+    readStream('/api/analyze', body, ctrl.signal, function (ev) {
+      if (ctrl !== descCtrl || ev.type !== 'text' || !NOTE_FIELDS[ev.field]) return;
+      if (!state.descFresh[ev.field]) { state.descFresh[ev.field] = true; state[ev.field] = ''; }
+      state[ev.field] += ev.delta;
+      renderDesc();
+    }).then(function (last) {
+      if (ctrl !== descCtrl) return;
+      state.description = last.description || ''; state.question = last.question || ''; state.answer = last.answer || '';
+      hudLog(state.answer ? '✓ notes ready · question answered' : '✓ notes ready', 'ok');
+    }).catch(function (err) { if (ctrl === descCtrl) state.descError = err && err.name === 'AbortError' ? 'The notes timed out. Try Refresh.' : (err && err.message) || 'Could not write the notes.'; })
+      .then(function () { clearTimeout(timer); if (ctrl !== descCtrl) return; descCtrl = null; state.describing = false; state.descFresh = null; renderDesc(); renderHud(); });
+  }
+  function notesText() { return state.description + (state.question ? '\n\nQuestion: ' + state.question : '') + (state.answer ? '\n\nAnswer: ' + state.answer : ''); }
+  function clearDesc() {
+    if (descCtrl) { descCtrl.abort(); descCtrl = null; }
+    state.description = ''; state.question = ''; state.answer = ''; state.descError = ''; state.describing = false; state.descFresh = null;
+    renderDesc();
+  }
+  function renderDesc() {
+    var show = state.frozen && (state.describing || state.description || state.descError);
+    els.descBox.hidden = !show; if (!show) return;
+    var writing = state.describing && !state.descError;
+    els.descText.classList.toggle('busy', writing && !state.description);
+    if (state.descError) els.descText.textContent = state.descError;
+    else if (!state.description) els.descText.innerHTML = '<span class="spin"></span>Describing the picture…';
+    else els.descText.textContent = state.description;
+    var qa = !!(state.question || state.answer);
+    els.descQa.hidden = !qa;
+    if (qa) {
+      els.descQ.textContent = state.question;
+      els.descA.classList.toggle('busy', writing && !state.answer);
+      if (state.answer) els.descA.textContent = state.answer;
+      else els.descA.innerHTML = writing ? '<span class="spin"></span>Working it out…' : '';
+    }
+    els.descRefresh.disabled = writing;
+  }
+
+  // ---------- the editable schematic
+  var GRID_MAX = 300;   // the grid grows with the drawing; the renderer fits the picture to what is drawn
+  function comps() { return state.circuit ? state.circuit.components : []; }
+  function wires() { return state.circuit ? state.circuit.wires : []; }
+  function labels() { return state.circuit ? (state.circuit.labels || (state.circuit.labels = [])) : []; }
+  function findComp(id) { return comps().find(function (c) { return c.id === id; }) || null; }
+  function typeLabel(t) { var e = TYPES.find(function (x) { return x.type === t; }); return e ? e.label : (EXTRA_TYPES[t] || t); }
+  function nextId(type) {
+    var e = TYPES.find(function (x) { return x.type === type; }), prefix = e ? e.id : 'X', n = 1;
+    while (comps().some(function (c) { return c.id === prefix + n; })) n++;
+    return prefix + n;
+  }
+  function freeSpot() {   // an empty place near the drawing for a new part
+    var list = comps(); if (!list.length) return { x: 20, y: 20 };
+    var minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+    list.forEach(function (c) { minX = Math.min(minX, c.x); maxX = Math.max(maxX, c.x); minY = Math.min(minY, c.y); maxY = Math.max(maxY, c.y); });
+    for (var y = Math.max(8, snap(minY)); y <= maxY + 40; y += 16) for (var x = Math.max(8, snap(minX)); x <= maxX + 40; x += 16) {
+      var ok = list.every(function (c) { return Math.hypot(c.x - x, c.y - y) >= 14; });
+      if (ok) return { x: x, y: y };
+    }
+    return { x: snap(maxX) + 20, y: snap(minY) };
+  }
+  function normRot(r) { var n = Math.round((Number(r) || 0) / 90) * 90; return ((n % 360) + 360) % 360; }
+  function rotPt(p, r) {
+    if (r === 90) return { x: -p.y, y: p.x };
+    if (r === 180) return { x: -p.x, y: -p.y };
+    if (r === 270) return { x: p.y, y: -p.x };
+    return { x: p.x, y: p.y };
+  }
+  function pinsOf(c) {
+    var table = Schematic.PINS[c.type] || Schematic.PINS.other, r = normRot(c.rotation), out = [];
+    Object.keys(table).forEach(function (pin) { var p = rotPt(table[pin], r); out.push({ key: c.id + '.' + pin, x: c.x + p.x, y: c.y + p.y }); });
+    return out;
+  }
+
+  function renderPaper() {
+    var d = null, shown = shownCircuit(), inc = state.incoming, now = performance.now();
+    if (shown && shown.components.length) { try { d = Schematic.render(shown); } catch (e) { d = null; } }
+    state.drawn = d;
+    els.title.textContent = state.title || 'Schematic';
+    if (d) els.paper.innerHTML = d.svg;
+    if (d) {   // hovering a part on the schematic shows its readout
+      var gs = {}; $$('g.comp', els.paper).forEach(function (g) { gs[g.getAttribute('data-id')] = g; });
+      shown.components.forEach(function (c) { var g = gs[c.id]; if (!g) return; var t = document.createElementNS('http://www.w3.org/2000/svg', 'title'); t.textContent = c.id + ' · ' + typeLabel(c.type) + (c.value ? ' · ' + c.value : '') + (c.role ? '\n' + c.role : ''); g.insertBefore(t, g.firstChild); });
+    }
+    else if (state.busy && TR.tracer && TR.tracer.count) { els.paper.innerHTML = ''; els.paper.appendChild(TR.paperGhost); TR.pctx.putImageData(TR.tracer.image([37, 99, 235], 1, null), 0, 0); }   // the ink skeleton while the first read is in flight
+    else els.paper.innerHTML = '<div class="empty">' + (state.busy ? 'Reading the drawing…' : state.circuit ? 'Nothing to draw. Add a part to start.' : state.live ? 'Waiting for the first read.' : 'Live reading is paused.') + '</div>';
+    if (d && inc) {
+      var cls = function (t) { var age = now - t; return age < GHOST_MS ? 'ghost' : age < GHOST_MS + 700 ? 'settle' : ''; };
+      shown.components.forEach(function (c) {
+        var k = inc.at[c.id] && !inc.known[c.id] ? cls(inc.at[c.id]) : '';
+        if (k) $$('g[data-id]', els.paper).forEach(function (g) { if (g.getAttribute('data-id') === c.id) g.classList.add(k); });
+      });
+      shown.wires.forEach(function (w, i) {
+        if (!w._key) return;
+        var p = $('polyline.wire[data-w="' + i + '"]', els.paper), k = cls(inc.at[w._key]);
+        if (p) { p.setAttribute('data-key', w._key); if (k) p.classList.add(k); }
+      });
+      (shown.labels || []).forEach(function (l, i) {
+        if (!l._key) return;
+        var g = $('g.free[data-l="' + i + '"]', els.paper), k = cls(inc.at[l._key]);
+        if (g) { g.setAttribute('data-key', l._key); if (k) g.classList.add(k); }
+      });
+    }
+    var problems = d ? d.problems : [];
+    els.problems.hidden = !problems.length || !!inc;   // half-arrived wires are not problems yet
+    els.problems.textContent = problems.join(' · ');
+    els.undoBtn.disabled = !state.original || JSON.stringify(state.circuit) === JSON.stringify(state.original);
+    var svg = $('svg', els.paper);
+    if (svg && state.frozen) {
+      var layer = document.createElementNS('http://www.w3.org/2000/svg', 'g');
+      layer.setAttribute('class', 'pins');
+      comps().forEach(function (comp) {
+        pinsOf(comp).forEach(function (p) {
+          var c = document.createElementNS('http://www.w3.org/2000/svg', 'circle');
+          c.setAttribute('cx', p.x * 10); c.setAttribute('cy', p.y * 10); c.setAttribute('r', 7);
+          c.setAttribute('data-pin', p.key);
+          if (state.wiring && state.wiring.first === p.key) c.setAttribute('class', 'first');
+          layer.appendChild(c);
+        });
+      });
+      svg.appendChild(layer);
+    }
+    els.paper.classList.toggle('wiring', !!state.wiring);
+    applySelection();
+    if (state.frozen) renderInspector();
+  }
+  function applySelection() {
+    $$('.sel', els.paper).forEach(function (el) { el.classList.remove('sel'); });
+    var s = state.sel; if (!s) return;
+    if (s.kind === 'comp') $$('g.comp, g.lbl', els.paper).forEach(function (g) { if (g.getAttribute('data-id') === s.id) g.classList.add('sel'); });
+    else if (s.kind === 'label') $$('g.free', els.paper).forEach(function (g) { if (Number(g.getAttribute('data-l')) === s.i) g.classList.add('sel'); });
+    else $$('polyline.wire', els.paper).forEach(function (p) { if (Number(p.getAttribute('data-w')) === s.i) p.classList.add('sel'); });
+  }
+  function select(sel) { state.sel = sel; applySelection(); renderInspector(); }
+  function renderInspector() {
+    var s = state.sel, comp = s && s.kind === 'comp' ? findComp(s.id) : null, wire = s && s.kind === 'wire' ? wires()[s.i] : null, label = s && s.kind === 'label' ? labels()[s.i] : null;
+    els.inspLabel.hidden = !label;
+    if (state.wiring) {
+      els.inspHint.textContent = state.wiring.first ? 'Now click the second pin. Esc cancels.' : 'Click the first pin of the new wire. Esc cancels.';
+      els.inspHint.hidden = false; els.inspComp.hidden = true; els.inspWire.hidden = true;
+      return;
+    }
+    els.inspHint.hidden = !!(comp || wire || label);
+    els.inspComp.hidden = !comp; els.inspWire.hidden = !wire;
+    if (comp) {
+      fillTypeOptions(els.popType, comp.type);
+      els.popType.value = comp.type;
+      if (document.activeElement !== els.popId) els.popId.value = comp.id;
+      if (document.activeElement !== els.popValue) els.popValue.value = comp.value || '';
+      els.popRole.textContent = comp.role || ''; els.popRole.hidden = !comp.role;
+    } else if (wire) {
+      els.wireLabel.textContent = wire.from + ' → ' + wire.to;
+    } else if (label) {
+      if (document.activeElement !== els.popText) els.popText.value = label.text || '';
+      els.popSize.value = Number(label.size) >= 1.5 ? '2' : Number(label.size) > 0 && Number(label.size) < 0.85 ? '0.7' : '1';
+    } else {
+      els.inspHint.textContent = comps().length ? 'Nothing selected.' : 'Add a part to start.';
+    }
+  }
+  function fillTypeOptions(sel, current) {
+    var types = TYPES.map(function (t) { return t.type; });
+    if (current && types.indexOf(current) < 0) types.push(current);
+    var html = types.map(function (t) { return '<option value="' + t + '">' + typeLabel(t) + '</option>'; }).join('');
+    if (sel.innerHTML !== html) sel.innerHTML = html;
+  }
+  function changed() { renderPaper(); renderMeta(); }
+
+  function addPart(type) {
+    if (!state.circuit) state.circuit = { components: [], wires: [], labels: [] };
+    if (type === 'wire') { state.wiring = { first: null }; state.sel = null; renderPaper(); return; }
+    if (type === 'text') { var sp = freeSpot(); labels().push({ text: 'Text', x: sp.x, y: sp.y, size: 1 }); state.sel = { kind: 'label', i: labels().length - 1 }; changed(); els.popText.focus(); els.popText.select(); return; }
+    var e = TYPES.find(function (x) { return x.type === type; }), spot = freeSpot(), id = nextId(type);
+    comps().push({ id: id, type: type, value: e ? e.value : '', x: spot.x, y: spot.y, rotation: 0, notes: '' });
+    state.sel = { kind: 'comp', id: id };
+    changed();
+  }
+  function deleteSelection() {
+    var s = state.sel; if (!s || !state.circuit) return;
+    if (s.kind === 'comp') {
+      state.circuit.components = comps().filter(function (c) { return c.id !== s.id; });
+      state.circuit.wires = wires().filter(function (w) { return !touches(w, s.id); });
+    } else if (s.kind === 'label') state.circuit.labels = labels().filter(function (l, i) { return i !== s.i; });
+    else state.circuit.wires = wires().filter(function (w, i) { return i !== s.i; });
+    state.sel = null;
+    changed();
+  }
+  function touches(w, id) { return String(w.from).split('.')[0] === id || String(w.to).split('.')[0] === id; }
+  function renameComp(comp, newId) {
+    newId = String(newId || '').trim();
+    if (!newId || newId === comp.id) return;
+    if (findComp(newId)) { toast(newId + ' is already used'); els.popId.value = comp.id; return; }
+    var old = comp.id;
+    comp.id = newId;
+    wires().forEach(function (w) {
+      ['from', 'to'].forEach(function (k) { var parts = String(w[k]).split('.'); if (parts[0] === old) { parts[0] = newId; w[k] = parts.join('.'); } });
+    });
+    state.sel = { kind: 'comp', id: newId };
+    changed();
+  }
+  function rotateSelected() { var c = state.sel && state.sel.kind === 'comp' && findComp(state.sel.id); if (c) { c.rotation = (normRot(c.rotation) + 90) % 360; changed(); } }
+  function moveSelected(dx, dy) {
+    var s = state.sel, l = s && s.kind === 'label' ? labels()[s.i] : null;
+    if (l) { l.x = clamp(l.x + dx, 2, GRID_MAX); l.y = clamp(l.y + dy, 2, GRID_MAX); changed(); return; }
+    var c = s && s.kind === 'comp' && findComp(s.id); if (c) { c.x = clamp(c.x + dx, 4, GRID_MAX); c.y = clamp(c.y + dy, 4, GRID_MAX); changed(); }
+  }
+  function unitsPerPx() {
+    var svg = $('svg', els.paper); if (!svg) return 0.1;
+    var vb = svg.viewBox.baseVal, box = svg.getBoundingClientRect();
+    return (vb.width / 10) / Math.max(1, box.width);
+  }
+
+  function initEditor() {
+    fillTypeOptions(els.addType, null);
+    var wireOpt = document.createElement('option'); wireOpt.value = 'wire'; wireOpt.textContent = 'Wire'; els.addType.appendChild(wireOpt);
+    var textOpt = document.createElement('option'); textOpt.value = 'text'; textOpt.textContent = 'Text'; els.addType.appendChild(textOpt);
+    els.addType.value = 'resistor';
+    els.addBtn.addEventListener('click', function () { addPart(els.addType.value); });
+    els.undoBtn.addEventListener('click', function () { if (!state.original) return; state.circuit = copy(state.original); state.sel = null; state.wiring = null; changed(); toast('Back to what was read'); });
+    els.pngBtn.addEventListener('click', savePng);
+    els.clearBtn.addEventListener('click', function () { clearAll(); toast('Cleared'); });
+    els.askbar.addEventListener('submit', function (e) { e.preventDefault(); askAI(); });
+
+    // inspector
+    els.popType.addEventListener('change', function () { var c = state.sel && findComp(state.sel.id); if (c) { c.type = els.popType.value; changed(); } });
+    els.popValue.addEventListener('input', function () { var c = state.sel && findComp(state.sel.id); if (c) { c.value = els.popValue.value; changed(); } });
+    els.popId.addEventListener('change', function () { var c = state.sel && findComp(state.sel.id); if (c) renameComp(c, els.popId.value); });
+    els.popId.addEventListener('keydown', function (e) { if (e.key === 'Enter') { e.preventDefault(); els.popId.blur(); } });
+    els.popRotate.addEventListener('click', rotateSelected);
+    els.popDelete.addEventListener('click', deleteSelection);
+    els.wireDelete.addEventListener('click', deleteSelection);
+    els.popText.addEventListener('input', function () { var l = state.sel && state.sel.kind === 'label' && labels()[state.sel.i]; if (l) { l.text = els.popText.value; changed(); } });
+    els.popText.addEventListener('keydown', function (e) { if (e.key === 'Enter') { e.preventDefault(); els.popText.blur(); } });
+    els.popSize.addEventListener('change', function () { var l = state.sel && state.sel.kind === 'label' && labels()[state.sel.i]; if (l) { l.size = Number(els.popSize.value) || 1; changed(); } });
+    els.labelDelete.addEventListener('click', deleteSelection);
+
+    // click, drag and wire placement on the drawing (only while frozen)
+    var drag = null;
+    els.paper.addEventListener('pointerdown', function (e) {
+      if (!state.circuit || !state.frozen) return;
+      if (state.wiring) {
+        var pin = e.target.closest('circle[data-pin]'); if (!pin) return;
+        var key = pin.getAttribute('data-pin');
+        if (!state.wiring.first) { state.wiring.first = key; renderPaper(); return; }
+        if (key !== state.wiring.first) {
+          wires().push({ from: state.wiring.first, to: key, via: [] });
+          state.wiring = null;
+          state.sel = { kind: 'wire', i: wires().length - 1 };
+          changed();
+        }
+        return;
+      }
+      var f = e.target.closest('g.free');
+      if (f) {   // a line of words: select and drag
+        var li = Number(f.getAttribute('data-l')), lb = labels()[li]; if (!lb) return;
+        select({ kind: 'label', i: li });
+        drag = { label: li, x0: lb.x, y0: lb.y, px: e.clientX, py: e.clientY, upp: unitsPerPx() };
+        els.paper.setPointerCapture(e.pointerId); e.preventDefault();
+        return;
+      }
+      var g = e.target.closest('g.comp, g.lbl');
+      if (!g) {
+        var w = e.target.closest('polyline[data-w]');
+        select(w ? { kind: 'wire', i: Number(w.getAttribute('data-w')) } : null);
+        return;
+      }
+      var id = g.getAttribute('data-id'), c = findComp(id); if (!c) return;
+      select({ kind: 'comp', id: id });
+      drag = { id: id, x0: c.x, y0: c.y, px: e.clientX, py: e.clientY, upp: unitsPerPx() };
+      els.paper.setPointerCapture(e.pointerId);
+      e.preventDefault();
+    });
+    els.paper.addEventListener('pointermove', function (e) {
+      if (!drag) return;
+      var c = drag.label != null ? labels()[drag.label] : findComp(drag.id); if (!c) return;
+      var lo = drag.label != null ? 2 : 4;
+      var nx = clamp(Math.round((drag.x0 + (e.clientX - drag.px) * drag.upp) / 2) * 2, lo, GRID_MAX);
+      var ny = clamp(Math.round((drag.y0 + (e.clientY - drag.py) * drag.upp) / 2) * 2, lo, GRID_MAX);
+      if (nx !== c.x || ny !== c.y) { c.x = nx; c.y = ny; renderPaper(); }
+    });
+    var endDrag = function () { if (drag) { drag = null; renderMeta(); } };
+    els.paper.addEventListener('pointerup', endDrag); els.paper.addEventListener('pointercancel', endDrag);
+
+    document.addEventListener('keydown', function (e) {
+      if (!state.frozen) return;
+      var tag = (e.target.tagName || '').toLowerCase();
+      if (tag === 'input' || tag === 'select' || tag === 'textarea') return;
+      if (e.key === 'Escape') { if (state.wiring) { state.wiring = null; renderPaper(); } else select(null); return; }
+      if (!state.sel) return;
+      if (e.key === 'Delete' || e.key === 'Backspace') { e.preventDefault(); deleteSelection(); }
+      else if (e.key === 'r' || e.key === 'R') rotateSelected();
+      else if (e.key === 'ArrowLeft') { e.preventDefault(); moveSelected(-2, 0); }
+      else if (e.key === 'ArrowRight') { e.preventDefault(); moveSelected(2, 0); }
+      else if (e.key === 'ArrowUp') { e.preventDefault(); moveSelected(0, -2); }
+      else if (e.key === 'ArrowDown') { e.preventDefault(); moveSelected(0, 2); }
+    });
+  }
+  function savePng() {
+    if (!state.circuit || !comps().length) { toast('Nothing to save yet'); return; }
+    var d = Schematic.render(state.circuit);
+    var scale = Math.min(4, Math.max(2, 2400 / Math.max(d.width, d.height)));
+    svgToPng(d.svg, d.width, d.height, scale, state.description && els.descInPng.checked ? notesText() : '')
+      .then(function (b) { download(b, slug(state.title) + '.png'); toast('PNG saved'); })
+      .catch(function (e) { toast(e.message); });
+  }
+
+  // ---------- settings sheet (desktop app)
+  var sheet = null;
+  function renderSettings(st, note) {
+    $('#setModel').value = st.model;
+    $('#setEffort').value = st.effort;
+    $('#setLive').value = st.liveFast ? '1' : '0';
+    $('#setCapture').value = st.capture || 'camera';
+    $('#setAssist').value = st.assist === false ? '0' : '1';
+    var sel = $('#setCamera'); sel.innerHTML = '';
+    [{ uid: '', name: 'Automatic (the Mac\'s Desk View camera)' }].concat(st.cameras || []).forEach(function (c) {
+      var o = document.createElement('option'); o.value = c.uid; o.textContent = c.name + (c.width ? ' · ' + c.width + '×' + c.height : ''); sel.appendChild(o);
+    });
+    sel.value = st.camera || ''; if (sel.value !== (st.camera || '')) sel.value = '';
+    $('#setCameraField').hidden = $('#setCapture').value !== 'camera';
+    $('#setKey').value = '';
+    $('#setKey').placeholder = st.hasKey ? 'Leave blank to keep the saved key' : 'sk-ant-…';
+    $('#keyStatus').textContent = st.hasKey ? 'Saved key ending in ' + st.keyHint.slice(-4) + (st.keyFromConfig ? '' : ' (from the environment)') : 'No key saved yet';
+    $('#setRemove').hidden = !st.keyFromConfig;
+    var n = $('#settingsNote'); n.hidden = !note; n.textContent = note || '';
+  }
+  function openSettings(note) {
+    if (!desktop) return;
+    desktop.getSettings().then(function (st) { renderSettings(st, note); sheet.hidden = false; $('#setKey').focus(); }).catch(function (e) { toast(e.message); });
+  }
+  function closeSettings() { sheet.hidden = true; }
+  function saveSettings() {
+    var patch = { model: $('#setModel').value, effort: $('#setEffort').value, liveFast: $('#setLive').value === '1', capture: $('#setCapture').value, camera: $('#setCamera').value, assist: $('#setAssist').value === '1' };
+    var key = $('#setKey').value.trim();
+    if (key) patch.key = key;
+    desktop.saveSettings(patch).then(function (st) {
+      renderSettings(st, null); closeSettings(); showError(null);
+      toast(st.hasKey ? 'Settings saved' : 'Saved, but no API key yet');
+      if (st.hasKey && !state.live) setLive(true);
+      if (st.assist) { try { localStorage.removeItem(ASSIST_KEY); } catch (e) {} ASSIST.at = 0; runAssist(); } else assistNote('');
+      if (st.capture !== state.source || (st.camera || '') !== CAM.device) {   // a new picture source: switch over now
+        state.source = st.capture; CAM.device = st.camera || '';
+        if (!state.frozen) startSource(); else state.running = false;
+      }
+    }).catch(function (e) { toast((e && e.message || 'Could not save').replace(/^Error invoking remote method '[^']+': Error: /, '')); });
+  }
+  function initDesktop() {
+    if (!desktop) return;
+    sheet = $('#settingsSheet');
+    els.settingsBtn.hidden = false;
+    els.settingsBtn.addEventListener('click', function () { openSettings(null); });
+    sheet.addEventListener('click', function (e) { if (e.target === sheet || e.target.closest('[data-close]')) closeSettings(); });
+    $('#setSave').addEventListener('click', saveSettings);
+    $('#setKey').addEventListener('keydown', function (e) { if (e.key === 'Enter') saveSettings(); });
+    $('#setCapture').addEventListener('change', function () { $('#setCameraField').hidden = $('#setCapture').value !== 'camera'; });
+    els.privacyBtn.addEventListener('click', function () { desktop.openPrivacy(state.source === 'camera' ? 'camera' : 'screen'); });
+    $('#setRemove').addEventListener('click', function () {
+      desktop.saveSettings({ key: '' }).then(function (st) { renderSettings(st, null); toast('Key removed'); });
+    });
+    document.addEventListener('keydown', function (e) { if (e.key === 'Escape' && !sheet.hidden) closeSettings(); });
+    desktop.getSettings().then(function (st) { if (!st.hasKey) openSettings('Add your Anthropic API key to read circuits.'); }).catch(function () {});
+  }
+
+  // ---------- wiring
+  function init() {
+    bindEls();
+    initZoom();
+    initEditor();
+    initDesktop();
+    initDbg();
+    initSetup();
+    initAssist();
+    els.shutterBtn.addEventListener('click', freeze);
+    els.retakeBtn.addEventListener('click', retake);
+    els.errRetry.addEventListener('click', function () { if (state.frozen) scan({ frozen: true, thumb: thumbOf() }).then(function () { if (state.frozen && comps().length) describe(); }); else { LV.failedAt = 0; LV.scanned = null; } showError(null); });
+    els.liveChip.addEventListener('click', function () { if (!state.frozen) setLive(!state.live); });
+    els.wordsChip.addEventListener('click', function () { setWords(!state.words); });
+    els.descRefresh.addEventListener('click', function () { describe(true); });
+    try { state.words = localStorage.getItem(WORDS_KEY) === '1'; els.descInPng.checked = localStorage.getItem(DESC_PNG_KEY) !== '0'; } catch (e) {}
+    setWordsChip();
+    els.descInPng.addEventListener('change', function () { try { localStorage.setItem(DESC_PNG_KEY, els.descInPng.checked ? '1' : '0'); } catch (e) {} });
+    var remembered = true; try { remembered = localStorage.getItem(LIVE_KEY) !== '0'; } catch (e) {}
+    state.live = remembered;
+    document.addEventListener('keydown', function (e) {
+      var tag = (e.target.tagName || '').toLowerCase();
+      if (e.key === ' ' && tag !== 'input' && tag !== 'select' && tag !== 'button' && tag !== 'textarea' && !(sheet && !sheet.hidden) && !SETUP.open) { e.preventDefault(); if (state.frozen) retake(); else freeze(); }
+      if (e.altKey && e.code === 'KeyD' && !e.metaKey && !e.ctrlKey && tag !== 'input' && tag !== 'textarea') { e.preventDefault(); toggleDbg(); }
+    });
+    renderPaper(); renderMeta(); setChip();
+    requestAnimationFrame(traceLoop);
+    setInterval(liveTick, 250);
+    setInterval(function () { if (!state.busy) renderMeta(); }, 5000);
+    // The picture source comes from the settings (the desktop app); in a browser the test hook below feeds frames.
+    if (desktop) desktop.getSettings().then(function (st) { state.source = st.capture || 'camera'; CAM.device = st.camera || ''; startSource(); }).catch(function () { startSource(); });
+    else startSource();
+    // Test hook: feed frames from a canvas or image when there is no Desk View (dev server in a browser).
+    window.__cs = { feed: function (src) { state.running = true; takeFrame(src); }, state: state, cam: CAM, setFit: setFit, SETUP: SETUP, openSetup: openSetup, closeSetup: closeSetup, status: function (s) { CAM.status = s; renderSetup(s); liveHints(s); }, scanNow: function () { return scan({ live: true, thumb: thumbOf() }); }, LV: LV, TR: TR, describe: describe, setWords: setWords, renderPng: function () { var d = Schematic.render(state.circuit); return svgToPng(d.svg, d.width, d.height, 2, state.description && els.descInPng.checked ? notesText() : ''); }, ask: function (t) { els.askInput.value = t; askAI(); } };
+  }
+
+  document.addEventListener('DOMContentLoaded', init);
+})();

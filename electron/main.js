@@ -1,0 +1,309 @@
+'use strict';
+// Desktop shell: runs the local server in-process on a random localhost port and
+// shows the web UI in a window. The API key lives in the app's config file.
+const { app, BrowserWindow, ipcMain, session, shell, systemPreferences, desktopCapturer } = require('electron');
+const path = require('path');
+const fs = require('fs');
+const { listen, loadEnvFile, ROOT } = require('../lib/server');
+
+const MODELS = ['claude-opus-5-5', 'claude-sonnet-5-5'];
+const EFFORTS = ['low', 'medium', 'high', 'xhigh'];
+const DEFAULTS = { CLAUDE_MODEL: 'claude-opus-5-5', CLAUDE_EFFORT: 'low' };
+// Where the picture comes from: 'camera' = the helper runs the Desk View camera and flattens the page (the default);
+// 'window' = the Desk View app's own window, captured like a screen share (the old way, kept as the fallback).
+const CAPTURES = ['camera', 'window'];
+const SMOKE = !!process.env.SCHEMATA_SMOKE; // automated launch check: load the page, probe, quit
+
+app.setName('Schemata');
+if (process.env.SCHEMATA_SMOKE) {
+  // the automated launch check may run while the real app is open: keep it out of its way
+  app.setPath('userData', require('os').tmpdir() + '/schemata-smoke-' + process.pid);
+} else if (!app.requestSingleInstanceLock()) app.quit();
+else {
+  // the app used to be called Circuit Scanner: bring its saved settings (the API key) along, once
+  try {
+    const here = path.join(app.getPath('userData'), 'config.json');
+    const before = path.join(app.getPath('appData'), 'Circuit Scanner', 'config.json');
+    if (!fs.existsSync(here) && fs.existsSync(before)) { fs.mkdirSync(path.dirname(here), { recursive: true }); fs.copyFileSync(before, here); fs.chmodSync(here, 0o600); }
+  } catch {}
+}
+
+const configPath = () => path.join(app.getPath('userData'), 'config.json');
+function readConfig() {
+  try { return JSON.parse(fs.readFileSync(configPath(), 'utf8')) || {}; } catch { return {}; }
+}
+function writeConfig(cfg) {
+  fs.mkdirSync(path.dirname(configPath()), { recursive: true });
+  fs.writeFileSync(configPath(), JSON.stringify(cfg, null, 2), { mode: 0o600 });
+}
+// Config values win over whatever the environment started with.
+function applyConfig(cfg) {
+  // A shell that launched the packaged app may export CLAUDE_MODEL / CLAUDE_EFFORT for other tools: only the settings file counts there.
+  if (app.isPackaged) for (const k of ['CLAUDE_MODEL', 'CLAUDE_EFFORT', 'LIVE_FAST']) delete process.env[k];
+  for (const k of ['ANTHROPIC_API_KEY', 'CLAUDE_MODEL', 'CLAUDE_EFFORT', 'LIVE_FAST']) if (cfg[k]) process.env[k] = cfg[k];
+}
+function settingsView() {
+  const cfg = readConfig();
+  const key = process.env.ANTHROPIC_API_KEY || '';
+  return {
+    hasKey: !!key,
+    keyHint: key ? '••••' + key.slice(-4) : '',
+    keyFromConfig: !!cfg.ANTHROPIC_API_KEY,
+    model: process.env.CLAUDE_MODEL || DEFAULTS.CLAUDE_MODEL,
+    effort: process.env.CLAUDE_EFFORT || DEFAULTS.CLAUDE_EFFORT,
+    liveFast: process.env.LIVE_FAST === '1',
+    capture: captureSource(),
+    assist: assistOn(),
+    camera: cfg.CAMERA_DEVICE || '',
+    cameras: cameraList(),
+    models: MODELS,
+    efforts: EFFORTS,
+    configPath: configPath(),
+  };
+}
+
+let win = null;
+let serverUrl = null;
+
+function createWindow() {
+  win = new BrowserWindow({
+    width: 1100, height: 840, minWidth: 420, minHeight: 640,
+    title: 'Schemata', backgroundColor: '#0b1120', show: false,
+    webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, nodeIntegration: false, sandbox: true },
+  });
+  win.once('ready-to-show', () => { if (!process.env.SCHEMATA_SMOKE) win.show(); });   // the launch check stays out of sight
+  win.loadURL(serverUrl);
+  win.webContents.setWindowOpenHandler(({ url }) => { shell.openExternal(url); return { action: 'deny' }; });
+  win.on('closed', () => { win = null; cameraStop(); });
+}
+
+app.whenReady().then(async () => {
+  if (!app.isPackaged) loadEnvFile(path.join(ROOT, '.env.local'));
+  applyConfig(readConfig());
+
+  const ses = session.defaultSession;
+  const allowed = new Set(['media', 'display-capture', 'clipboard-read', 'clipboard-sanitized-write']);
+  installDisplayMediaHandler(ses);
+  ses.setPermissionRequestHandler((wc, permission, callback) => callback(allowed.has(permission)));
+  ses.setPermissionCheckHandler((wc, permission) => allowed.has(permission));
+  // "Save PNG/SVG" in the page triggers a download; put up a save dialog that starts in Pictures.
+  ses.on('will-download', (event, item) => {
+    item.setSaveDialogOptions({ title: 'Save schematic', defaultPath: path.join(app.getPath('pictures'), item.getFilename()) });
+  });
+  const started = await listen({ host: '127.0.0.1', port: 0 });
+  serverUrl = started.url;
+  createWindow();
+  if (SMOKE) {
+    win.webContents.on('did-finish-load', async () => {
+      try {
+        const probe = await win.webContents.executeJavaScript(`(async () => {
+          const r = await fetch('/api/analyze', { method: 'GET' });
+          const st = window.schemata ? await window.schemata.getSettings() : {};
+          const deskStream = window.schemata ? await window.schemata.deskView.check() : null;
+          return { title: document.title, bridge: typeof window.schemata, gear: !document.getElementById('settingsBtn').hidden,
+                   schematic: typeof window.Schematic, apiStatus: r.status, deskStream, hasKey: !!st.hasKey, keyFromConfig: !!st.keyFromConfig, model: st.model, effort: st.effort };
+        })()`);
+        console.log('SMOKE ' + JSON.stringify({ url: serverUrl, packaged: app.isPackaged, ax: axTrusted(false), ...probe }));
+        if (process.env.SCHEMATA_SMOKE === 'assist') console.log('SMOKE_ASSIST ' + JSON.stringify(await deskAssist({ dump: true })));
+        if (process.env.SCHEMATA_SMOKE === 'desk') {
+          await new Promise((r) => setTimeout(r, Number(process.env.SCHEMATA_SMOKE_WAIT || 7000)));
+          const d = await win.webContents.executeJavaScript(`(() => { const c = document.getElementById('frame'), m = document.getElementById('cameraMsg');
+            return { w: c.width, h: c.height, hidden: c.hidden, msg: m.textContent, msgHidden: m.hidden, data: c.width ? c.toDataURL('image/jpeg', 0.8) : '' }; })()`);
+          const out = process.env.SCHEMATA_SMOKE_OUT;
+          if (out && d.data) fs.writeFileSync(out, Buffer.from(d.data.split(',')[1], 'base64'));
+          console.log('SMOKE_DESK ' + JSON.stringify({ w: d.w, h: d.h, hidden: d.hidden, msg: d.msg, msgHidden: d.msgHidden, saved: !!(out && d.data),
+                                                     capture: captureSource(), cam: camSmoke ? camSmoke.type : null, camFrames: cam ? cam.frames : 0, camStills, camStatus: camLast }));
+        }
+        cameraStop();
+        app.exit(probe.bridge === 'object' && probe.gear && probe.apiStatus === 405 ? 0 : 3);
+      } catch (e) { console.error('SMOKE failed: ' + (e && e.message)); app.exit(2); }
+    });
+    setTimeout(() => { console.error('SMOKE timeout'); app.exit(4); }, 20000 + Number(process.env.SCHEMATA_SMOKE_WAIT || 0)).unref();
+  }
+  app.on('activate', () => { if (BrowserWindow.getAllWindows().length === 0) createWindow(); });
+});
+app.on('second-instance', () => { if (win) { if (win.isMinimized()) win.restore(); win.focus(); } });
+app.on('window-all-closed', () => { if (process.platform !== 'darwin') app.quit(); });
+app.on('before-quit', () => cameraStop());
+
+ipcMain.handle('settings:get', () => settingsView());
+ipcMain.handle('settings:save', (event, patch) => {
+  patch = patch && typeof patch === 'object' ? patch : {};
+  const cfg = readConfig();
+  if (typeof patch.key === 'string') {
+    const key = patch.key.trim();
+    if (key) {
+      if (!/^sk-ant-[A-Za-z0-9_-]{20,}$/.test(key)) throw new Error('That does not look like an Anthropic API key (they start with sk-ant-).');
+      cfg.ANTHROPIC_API_KEY = key;
+    } else {
+      delete cfg.ANTHROPIC_API_KEY;
+      delete process.env.ANTHROPIC_API_KEY;
+    }
+  }
+  if (MODELS.includes(patch.model)) cfg.CLAUDE_MODEL = patch.model;
+  if (EFFORTS.includes(patch.effort)) cfg.CLAUDE_EFFORT = patch.effort;
+  if (typeof patch.liveFast === 'boolean') cfg.LIVE_FAST = patch.liveFast ? '1' : '0';
+  if (CAPTURES.includes(patch.capture)) cfg.CAPTURE_SOURCE = patch.capture;
+  if (typeof patch.assist === 'boolean') cfg.DESK_ASSIST = patch.assist ? '1' : '0';
+  if (typeof patch.camera === 'string') { if (patch.camera) cfg.CAMERA_DEVICE = patch.camera.slice(0, 200); else delete cfg.CAMERA_DEVICE; }
+  writeConfig(cfg);
+  applyConfig(cfg);
+  return settingsView();
+});
+// Desk View window path (the fallback): the feed is the Desk View app's own window. The native helper
+// (native/deskview.swift) only *finds* that window; the capture runs inside this app through Chromium's window
+// capture (getDisplayMedia), because macOS grants Screen Recording to the app and refuses a helper process
+// that asks on its own.
+const { execFileSync, execFile, spawn } = require('child_process');
+const DESKVIEW = app.isPackaged ? path.join(path.dirname(process.execPath), 'deskview') : path.join(ROOT, 'build', 'deskview');
+const DESK_VIEW_APP = '/System/Library/CoreServices/Applications/Desk View.app';
+function deskviewFind() {
+  if (process.platform !== 'darwin' || !fs.existsSync(DESKVIEW)) return { supported: false, running: false };
+  try { return { supported: true, ...JSON.parse(execFileSync(DESKVIEW, ['find'], { timeout: 8000 }).toString()) }; }
+  catch (e) { console.error('deskview find failed: ' + e.message); return { supported: true, running: false }; }
+}
+const screenPermission = () => (process.platform === 'darwin' ? systemPreferences.getMediaAccessStatus('screen') : 'granted');
+function deskviewCheck() {
+  const f = deskviewFind();
+  return { ...f, permission: screenPermission() === 'granted', permissionStatus: screenPermission() };
+}
+// The page asks for display media; this picks the Desk View window for it (never a picker, never the screen).
+let lastDeskError = '';
+function installDisplayMediaHandler(ses) {
+  ses.setDisplayMediaRequestHandler((request, callback) => {
+    const f = deskviewFind();
+    if (!f.windowId) { lastDeskError = f.running ? 'no-window' : 'not-running'; return callback(null); }
+    desktopCapturer.getSources({ types: ['window'], thumbnailSize: { width: 0, height: 0 } }).then((sources) => {
+      const src = sources.find((s) => s.id.startsWith('window:' + f.windowId + ':'));
+      if (!src) { lastDeskError = 'no-window'; return callback(null); }
+      lastDeskError = '';
+      if (process.env.SCHEMATA_SMOKE) console.log('deskview: capturing ' + src.id + ' "' + src.name + '" ' + f.width + 'x' + f.height + 'pt');
+      callback({ video: src });
+    }).catch((e) => { lastDeskError = 'capture: ' + e.message; callback(null); });
+  }, { useSystemPicker: false });
+}
+// Camera path (the default): the same helper runs the Desk View camera itself, finds the page in the frames with
+// Vision, flattens and sharpens it on the GPU and streams JPEG frames over its stdout (1 byte type, 4-byte length,
+// payload). Frames go straight to the page as `cam:frame`, status lines as `cam:status`; tuning commands from the
+// page's hidden debug panel go back as JSON lines on its stdin. macOS attributes the helper's camera use to this
+// app (it is this app's child), so the app asks for the camera itself first; the grant is keyed to the signing
+// identity like Screen Recording, so it survives rebuilds.
+let cam = null;        // { proc, buf, stopping, frames } while the helper runs
+let camSmoke = null;   // the last ready/error/exit status, for the launch check
+let camLast = null;    // the last running status (timings, lock state), for the launch check
+let camStills = 0;     // stacked stills received, for the launch check
+const captureSource = () => { const c = readConfig().CAPTURE_SOURCE; return CAPTURES.includes(c) ? c : 'camera'; };
+const cameraPermission = () => (process.platform === 'darwin' ? systemPreferences.getMediaAccessStatus('camera') : 'granted');
+function cameraList() {
+  if (process.platform !== 'darwin' || !fs.existsSync(DESKVIEW)) return [];
+  try { return JSON.parse(execFileSync(DESKVIEW, ['list'], { timeout: 8000 }).toString()); }
+  catch (e) { console.error('deskview list failed: ' + e.message); return []; }
+}
+function camEmit(status) {
+  if (SMOKE) { if (status.type === 'status') camLast = status; else { camSmoke = status; console.log('camera: ' + JSON.stringify(status)); } }
+  if (win && !win.isDestroyed()) win.webContents.send('cam:status', status);
+}
+function camSend(obj) {
+  if (!cam || !cam.proc.stdin.writable) return false;
+  try { cam.proc.stdin.write(JSON.stringify(obj) + '\n'); return true; } catch { return false; }
+}
+function cameraStop() {
+  const c = cam; if (!c) return;
+  cam = null; c.stopping = true;
+  try { c.proc.stdin.write('{"cmd":"quit"}\n'); } catch {}
+  setTimeout(() => { try { c.proc.kill('SIGKILL'); } catch {} }, 1500).unref();
+}
+async function cameraStart(opts) {
+  opts = opts && typeof opts === 'object' ? opts : {};
+  cameraStop();
+  if (process.platform !== 'darwin' || !fs.existsSync(DESKVIEW)) return { ok: false, code: 'nohelper' };
+  let perm = cameraPermission();
+  if (perm === 'not-determined') perm = (await systemPreferences.askForMediaAccess('camera')) ? 'granted' : 'denied';
+  if (perm !== 'granted') return { ok: false, code: 'permission', status: perm };
+  const args = ['capture'];
+  const device = readConfig().CAMERA_DEVICE;
+  if (device) args.push('--device', device);
+  const proc = spawn(DESKVIEW, args, { stdio: ['pipe', 'pipe', 'pipe'] });
+  const c = { proc, buf: Buffer.alloc(0), stopping: false, frames: 0 };
+  cam = c;
+  proc.stdout.on('data', (chunk) => { c.buf = c.buf.length ? Buffer.concat([c.buf, chunk]) : chunk; camDrain(c); });
+  proc.stderr.on('data', (d) => console.error('deskview: ' + String(d).trim()));
+  proc.stdin.on('error', () => {});
+  proc.on('error', (e) => { if (cam === c) cam = null; camEmit({ type: 'error', code: 'spawn', message: e.message }); });
+  proc.on('exit', (code, sig) => { if (cam === c) cam = null; camEmit({ type: 'exit', code: code == null ? String(sig) : code, stopped: c.stopping, frames: c.frames }); });
+  if (opts.params && typeof opts.params === 'object') camSend({ cmd: 'set', ...opts.params });
+  return { ok: true };
+}
+function camDrain(c) {
+  while (c.buf.length >= 5) {
+    const type = c.buf[0], len = c.buf.readUInt32BE(1);
+    if (len > 64 * 1024 * 1024) { c.buf = Buffer.alloc(0); return; }   // not our framing: drop it
+    if (c.buf.length < 5 + len) return;
+    const payload = c.buf.subarray(5, 5 + len);
+    c.buf = c.buf.subarray(5 + len);
+    if (cam !== c) continue;
+    if (type === 0x4A) { c.frames++; if (win && !win.isDestroyed()) win.webContents.send('cam:frame', payload); }
+    else if (type === 0x4B && len >= 2) {   // a stacked still: 2-byte header length, JSON header, JPEG
+      const hl = payload.readUInt16BE(0);
+      let meta = {};
+      try { meta = JSON.parse(payload.subarray(2, 2 + hl).toString()); } catch {}
+      camStills++;
+      if (win && !win.isDestroyed()) win.webContents.send('cam:still', meta, payload.subarray(2 + hl));
+    }
+    else if (type === 0x53) { try { camEmit(JSON.parse(payload.toString())); } catch {} }
+  }
+}
+ipcMain.handle('camera:start', (event, opts) => cameraStart(opts));
+ipcMain.handle('camera:stop', () => { cameraStop(); });
+ipcMain.handle('camera:send', (event, obj) => (obj && typeof obj === 'object' && ['set', 'reset', 'still', 'corners'].includes(obj.cmd) ? camSend(obj) : false));
+ipcMain.handle('camera:list', () => cameraList());
+ipcMain.handle('camera:permission', () => cameraPermission());
+ipcMain.handle('app:openPrivacy', (event, pane) => shell.openExternal('x-apple.systempreferences:com.apple.preference.security?Privacy_' + ({ screen: 'ScreenCapture', accessibility: 'Accessibility' }[pane] || 'Camera')));
+ipcMain.handle('app:info', () => ({ version: app.getVersion(), platform: process.platform, packaged: app.isPackaged, capture: captureSource(), deskView: deskviewCheck() }));
+ipcMain.handle('deskview:check', () => deskviewCheck());
+ipcMain.handle('deskview:lastError', () => lastDeskError);
+// Opens Apple's Desk View app (the same as the menu-bar camera menu → Desk View…) without stealing focus.
+ipcMain.handle('deskview:open', () => new Promise((resolve) => {
+  if (process.platform !== 'darwin') return resolve({ ok: false });
+  execFile('open', ['-g', '-a', DESK_VIEW_APP], (err) => resolve({ ok: !err, reason: err ? err.message : '' }));
+}));
+// Apple's Desk View app, set up for the user (Settings → Apple's Desk View): the helper opens it in the background,
+// zooms its viewing area all the way out and presses Start Desk View, through the Accessibility API. macOS lets only
+// an app the user has switched on under Privacy & Security → Accessibility do that; the helper is this app's child,
+// so the app's grant covers it. Not allowed yet: the helper touches nothing and the page asks once.
+const axTrusted = (prompt) => (process.platform === 'darwin' ? systemPreferences.isTrustedAccessibilityClient(!!prompt) : false);
+const assistOn = () => !SMOKE && readConfig().DESK_ASSIST !== '0';
+let assistBusy = null;
+function deskAssist(opts) {
+  if (process.platform !== 'darwin' || !fs.existsSync(DESKVIEW)) return Promise.resolve({ ok: false, supported: false });
+  if (assistBusy) return assistBusy;
+  const args = ['deskapp', '--launch', '--start', '--zoom', 'out'].concat(opts && opts.dump ? ['--dump'] : []);
+  assistBusy = new Promise((resolve) => {
+    execFile(DESKVIEW, args, { timeout: 25000 }, (err, stdout) => {
+      assistBusy = null;
+      let r = null;
+      try { r = JSON.parse(String(stdout).trim().split('\n').pop()); } catch {}
+      resolve(r ? { ok: !err, supported: true, ...r } : { ok: false, supported: true, error: err ? err.message : 'no answer' });
+    });
+  });
+  return assistBusy;
+}
+ipcMain.handle('desk:assist', () => deskAssist());
+ipcMain.handle('desk:assistAllowed', () => ({ on: assistOn(), trusted: axTrusted(false) }));
+// The macOS question (it adds this app to the Accessibility list), and the list itself for when the question was answered before.
+ipcMain.handle('desk:assistAsk', () => {
+  const trusted = axTrusted(true);
+  if (!trusted) shell.openExternal('x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility');
+  return { trusted };
+});
+// macOS applies a fresh Screen Recording grant only to a newly started app.
+ipcMain.handle('app:relaunch', () => { cameraStop(); app.relaunch(); app.exit(0); });
+// Live scan auto-save: write the PNG straight into Pictures/Schemata without a dialog per scan.
+ipcMain.handle('files:savePng', async (event, name, bytes) => {
+  const safe = String(name || 'circuit').replace(/[^a-z0-9_-]/gi, '-').slice(0, 80) || 'circuit';
+  const dir = path.join(app.getPath('pictures'), 'Schemata');
+  fs.mkdirSync(dir, { recursive: true });
+  const file = path.join(dir, safe + '.png');
+  fs.writeFileSync(file, Buffer.from(bytes));
+  return { path: file, folder: 'Pictures/Schemata' };
+});

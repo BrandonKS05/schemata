@@ -1,0 +1,403 @@
+/* Schemata - schematic renderer.
+   Turns the `circuit` object from the analysis into an SVG string.
+   Coordinates are a 100 x 100 grid, y down; 1 unit = 10 px. Exposed as window.Schematic. */
+(function (global) {
+  'use strict';
+
+  var U = 10;
+  var INK = '#111827';
+  var MUTED = '#4b5563';
+  var STROKE = 2.2;
+  var FONT = '"Helvetica Neue", Helvetica, Arial, sans-serif';
+
+  function u(v) { return Math.round(v * U * 100) / 100; }
+  function esc(s) {
+    return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) {
+      return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
+    });
+  }
+  function num(v, d) { var n = Number(v); return isFinite(n) ? n : d; }
+
+  // ---- pin geometry (local units at rotation 0; d = direction the lead points)
+  var TWO = { 1: { x: -6, y: 0, d: 'w' }, 2: { x: 6, y: 0, d: 'e' } };
+  var BJT = { b: { x: -6, y: 0, d: 'w' }, c: { x: 0, y: -6, d: 'n' }, e: { x: 0, y: 6, d: 's' } };
+  var FET = { g: { x: -6, y: 0, d: 'w' }, d: { x: 0, y: -6, d: 'n' }, s: { x: 0, y: 6, d: 's' } };
+  var ONE = { 1: { x: 0, y: 0, d: '' } };
+  var PINS = {
+    resistor: TWO, capacitor: TWO, capacitor_polarized: TWO, inductor: TWO, diode: TWO, led: TWO, zener: TWO,
+    battery: TWO, voltage_source: TWO, ac_source: TWO, current_source: TWO, switch: TWO, lamp: TWO, fuse: TWO,
+    voltmeter: TWO, ammeter: TWO, other: TWO,
+    potentiometer: { 1: TWO[1], 2: TWO[2], w: { x: 0, y: -6, d: 'n' } },
+    ground: { 1: { x: 0, y: 0, d: 'n' } },
+    opamp: { inn: { x: -6, y: -2.5, d: 'w' }, inp: { x: -6, y: 2.5, d: 'w' }, out: { x: 6, y: 0, d: 'e' }, vp: { x: 0, y: -6, d: 'n' }, vn: { x: 0, y: 6, d: 's' } },
+    npn: BJT, pnp: BJT, nmos: FET, pmos: FET,
+    junction: ONE, node: ONE, terminal: ONE,
+    supply: { 1: { x: 0, y: 0, d: 's' } }, supply_bar: { 1: { x: 0, y: 0, d: 's' } }, supply_circle: { 1: { x: 0, y: 0, d: 's' } }, supply_arrow: { 1: { x: 0, y: 0, d: 's' } },
+  };
+  var TYPE_ALIASES = {
+    opamp: { '1': 'inn', '2': 'inp', '3': 'out', '4': 'vp', '5': 'vn', '+': 'inp', '-': 'inn', '−': 'inn', 'in+': 'inp', 'in-': 'inn', 'in−': 'inn', plus: 'inp', minus: 'inn', noninverting: 'inp', inverting: 'inn', output: 'out', o: 'out', 'v+': 'vp', 'v-': 'vn', vcc: 'vp', vee: 'vn', vdd: 'vp', vss: 'vn' },
+    npn: { '1': 'b', '2': 'c', '3': 'e', base: 'b', collector: 'c', emitter: 'e' },
+    pnp: { '1': 'b', '2': 'c', '3': 'e', base: 'b', collector: 'c', emitter: 'e' },
+    nmos: { '1': 'g', '2': 'd', '3': 's', gate: 'g', drain: 'd', source: 's' },
+    pmos: { '1': 'g', '2': 'd', '3': 's', gate: 'g', drain: 'd', source: 's' },
+    potentiometer: { '3': 'w', wiper: 'w', tap: 'w' },
+  };
+  var GENERIC_ALIASES = { '+': '1', '-': '2', '−': '2', a: '1', k: '2', anode: '1', cathode: '2', pos: '1', neg: '2', positive: '1', negative: '2', left: '1', right: '2', in: '1', out: '2', p: '1', n: '2' };
+
+  function resolvePin(type, raw) {
+    var pins = PINS[type] || TWO;
+    var name = String(raw == null || raw === '' ? '1' : raw).trim().toLowerCase();
+    if (pins[name]) return name;
+    var t = TYPE_ALIASES[type];
+    if (t && t[name]) name = t[name];
+    else if (GENERIC_ALIASES[name]) name = GENERIC_ALIASES[name];
+    if (pins[name]) return name;
+    var keys = Object.keys(pins);
+    return keys.length === 1 ? keys[0] : null;
+  }
+
+  function normRot(r) { var n = Math.round(num(r, 0) / 90) * 90; return ((n % 360) + 360) % 360; }
+  function rot(p, r) {
+    if (r === 90) return { x: -p.y, y: p.x };
+    if (r === 180) return { x: -p.x, y: -p.y };
+    if (r === 270) return { x: p.y, y: -p.x };
+    return { x: p.x, y: p.y };
+  }
+  var DIRS = ['e', 's', 'w', 'n'];
+  function rotDir(d, r) { if (!d) return ''; return DIRS[(DIRS.indexOf(d) + r / 90) % 4]; }
+
+  // ---- drawing helpers (arguments in grid units)
+  function attrs(o) { var s = ''; for (var k in o) if (o[k] !== undefined && o[k] !== null) s += ' ' + k + '="' + o[k] + '"'; return s; }
+  function line(x1, y1, x2, y2, o) { return '<line x1="' + u(x1) + '" y1="' + u(y1) + '" x2="' + u(x2) + '" y2="' + u(y2) + '"' + attrs(o || {}) + '/>'; }
+  function pts(list) { return list.map(function (p) { return u(p[0]) + ',' + u(p[1]); }).join(' '); }
+  function poly(list, o) { return '<polyline points="' + pts(list) + '"' + attrs(o || {}) + '/>'; }
+  function polygon(list, o) { return '<polygon points="' + pts(list) + '"' + attrs(Object.assign({ fill: INK }, o || {})) + '/>'; }
+  function circle(cx, cy, r, o) { return '<circle cx="' + u(cx) + '" cy="' + u(cy) + '" r="' + u(r) + '"' + attrs(o || {}) + '/>'; }
+  function rect(x, y, w, h, o) { return '<rect x="' + u(x) + '" y="' + u(y) + '" width="' + u(w) + '" height="' + u(h) + '"' + attrs(o || {}) + '/>'; }
+  function path(d, o) { return '<path d="' + d + '"' + attrs(o || {}) + '/>'; }
+  function text(x, y, s, o) {
+    if (s === '' || s == null) return '';
+    return '<text x="' + u(x) + '" y="' + u(y) + '"' + attrs(Object.assign({ 'font-size': u(2.4), 'text-anchor': 'middle', fill: INK, stroke: 'none' }, o || {})) + '>' + esc(s) + '</text>';
+  }
+  function arrow(x1, y1, x2, y2) {
+    var dx = x2 - x1, dy = y2 - y1, len = Math.hypot(dx, dy) || 1, ux = dx / len, uy = dy / len;
+    var hl = 1.1, hw = 0.6, bx = x2 - ux * hl, by = y2 - uy * hl;
+    return line(x1, y1, bx, by) + polygon([[x2, y2], [bx - uy * hw, by + ux * hw], [bx + uy * hw, by - ux * hw]]);
+  }
+  function plus(x, y) { return line(x - 0.7, y, x + 0.7, y) + line(x, y - 0.7, x, y + 0.7); }
+  // Polarity marks sit inside the rotated symbol group, so counter-rotate them to stay upright.
+  function minus(x, y, rot) { return '<g transform="translate(' + u(x) + ' ' + u(y) + ') rotate(' + (-(rot || 0)) + ')">' + line(-0.7, 0, 0.7, 0) + '</g>'; }
+  function leads(inner) { return line(-6, 0, -inner, 0) + line(inner, 0, 6, 0); }
+  var WHITE = { fill: '#fff' };
+
+  // ---- symbols (local coordinates, rotation 0, pins at x = ±6)
+  var SYM = {};
+  SYM.resistor = function () {
+    return leads(4) + poly([[-4, 0], [-3.33, -1.3], [-2, 1.3], [-0.67, -1.3], [0.67, 1.3], [2, -1.3], [3.33, 1.3], [4, 0]]);
+  };
+  SYM.potentiometer = function () { return SYM.resistor() + arrow(0, -6, 0, -1.9); };
+  SYM.capacitor = function () { return leads(0.9) + line(-0.9, -2.6, -0.9, 2.6) + line(0.9, -2.6, 0.9, 2.6); };
+  SYM.capacitor_polarized = function () {
+    return line(-6, 0, -0.9, 0) + line(-0.9, -2.6, -0.9, 2.6) +
+      path('M' + u(0.9) + ' ' + u(-2.6) + ' Q' + u(2.4) + ' 0 ' + u(0.9) + ' ' + u(2.6)) +
+      line(1.6, 0, 6, 0) + plus(-3.2, -2.4);
+  };
+  SYM.inductor = function () {
+    var r = u(1), d = 'M' + u(-4) + ' 0';
+    for (var x = -4; x < 4; x += 2) d += ' A' + r + ' ' + r + ' 0 0 1 ' + u(x + 2) + ' 0';
+    return leads(4) + path(d);
+  };
+  SYM.diode = function () { return leads(2) + polygon([[-2, -2.2], [-2, 2.2], [2, 0]]) + line(2, -2.2, 2, 2.2); };
+  SYM.zener = function () { return leads(2) + polygon([[-2, -2.2], [-2, 2.2], [2, 0]]) + poly([[1.2, -2.2], [2, -2.2], [2, 2.2], [2.8, 2.2]]); };
+  SYM.led = function () { return SYM.diode() + arrow(0.4, -2.6, 2.0, -4.8) + arrow(2.0, -1.9, 3.6, -4.1); };
+  SYM.battery = function () {
+    var thick = { 'stroke-width': STROKE * 2.4 };
+    return line(-6, 0, -2.4, 0) + line(-2.4, -3, -2.4, 3) + line(-0.8, -1.5, -0.8, 1.5, thick) +
+      line(0.8, -3, 0.8, 3) + line(2.4, -1.5, 2.4, 1.5, thick) + line(2.4, 0, 6, 0) + plus(-4.4, -2.8);
+  };
+  SYM.voltage_source = function (c) { return leads(3) + circle(0, 0, 3, WHITE) + plus(-1.3, 0) + minus(1.3, 0, c.rotation); };
+  SYM.ac_source = function () {
+    return leads(3) + circle(0, 0, 3, WHITE) +
+      path('M' + u(-1.9) + ' 0 Q' + u(-0.95) + ' ' + u(-2.6) + ' 0 0 T' + u(1.9) + ' 0');
+  };
+  SYM.current_source = function () { return leads(3) + circle(0, 0, 3, WHITE) + arrow(-1.9, 0, 1.9, 0); };
+  SYM.ground = function () { return line(0, 0, 0, 2) + line(-2.6, 2, 2.6, 2) + line(-1.7, 3.1, 1.7, 3.1) + line(-0.8, 4.2, 0.8, 4.2); };
+  SYM.switch = function () { return leads(3) + line(-2.6, -0.4, 2.7, -2.9) + circle(-3, 0, 0.55, WHITE) + circle(3, 0, 0.55, WHITE); };
+  SYM.lamp = function () { return leads(3) + circle(0, 0, 3, WHITE) + line(-2.1, -2.1, 2.1, 2.1) + line(-2.1, 2.1, 2.1, -2.1); };
+  SYM.fuse = function () { return rect(-3, -1.2, 6, 2.4, WHITE) + line(-6, 0, 6, 0); };
+  SYM.voltmeter = function () { return leads(3) + circle(0, 0, 3, WHITE) + text(0, 1.1, 'V', { 'font-size': u(3), 'font-weight': '700' }); };
+  SYM.ammeter = function () { return leads(3) + circle(0, 0, 3, WHITE) + text(0, 1.1, 'A', { 'font-size': u(3), 'font-weight': '700' }); };
+  SYM.opamp = function (c, used) {
+    return line(-6, -2.5, -4, -2.5) + line(-6, 2.5, -4, 2.5) +
+      polygon([[-4, -5], [-4, 5], [5, 0]], WHITE) + line(5, 0, 6, 0) +
+      minus(-2.8, -2.5, c.rotation) + plus(-2.8, 2.5) +
+      (used.vp ? line(0, -6, 0, -2.8) : '') + (used.vn ? line(0, 6, 0, 2.8) : '');
+  };
+  function bjt(pnp) {
+    var body = line(-6, 0, -2, 0) + line(-2, -2.4, -2, 2.4, { 'stroke-width': STROKE * 1.8 }) +
+      line(-2, -1, 0, -3) + line(0, -3, 0, -6) + line(0, 3, 0, 6) + circle(-0.5, 0, 3.6, { fill: 'none' });
+    body += pnp ? arrow(0, 3, -1.6, 1.4) : arrow(-2, 1, 0, 3);
+    return body;
+  }
+  SYM.npn = function () { return bjt(false); };
+  SYM.pnp = function () { return bjt(true); };
+  function fet(p) {
+    var body = line(-6, 0, p ? -3.4 : -2.2, 0) + (p ? circle(-2.8, 0, 0.55, WHITE) : '') +
+      line(-2.2, -2.2, -2.2, 2.2) +
+      line(-1.2, -2.6, -1.2, -1.2) + line(-1.2, -0.7, -1.2, 0.7) + line(-1.2, 1.2, -1.2, 2.6) +
+      line(-1.2, -1.9, 0, -1.9) + line(0, -1.9, 0, -6) + line(0, 1.9, 0, 6);
+    body += p ? arrow(0, 1.9, -1.2, 1.9) : arrow(-1.2, 1.9, 0, 1.9);
+    return body;
+  }
+  SYM.nmos = function () { return fet(false); };
+  SYM.pmos = function () { return fet(true); };
+  SYM.junction = function () { return circle(0, 0, 0.7, { fill: INK }); };
+  SYM.node = function () { return ''; };   // a named point: just the name beside the wire; a dot only where wires meet
+  SYM.terminal = function () { return circle(0, 0, 0.9, WHITE); };
+  // Power terminals, pin at the bottom, the symbol standing above it: one for each way a drawing marks a rail.
+  SYM.supply = function () { return line(0, 0, 0, -4) + line(-1.6, -2.6, 1.6, -5.4); };          // short slash across the end of the line
+  SYM.supply_bar = function () { return line(0, 0, 0, -4) + line(-2.2, -4, 2.2, -4); };          // short horizontal bar
+  SYM.supply_circle = function () { return line(0, 0, 0, -3.1) + circle(0, -4, 0.9, WHITE); };   // open circle
+  SYM.supply_arrow = function () { return arrow(0, 0, 0, -4.8); };                               // arrowhead
+  SYM.other = function (c) {
+    var label = String(c.id || '').slice(0, 7);
+    return leads(4) + rect(-4, -2.5, 8, 5, WHITE) + text(0, 0.85, label, { 'font-size': u(2.2), 'font-weight': '700' });
+  };
+
+  function labelSize(l) { return Math.max(1.6, Math.min(6, 2.4 * (num(l.size, 1) || 1))); }
+
+  // ---- labels (global coordinates, never rotated)
+  function labelsFor(c) {
+    var r = c.rotation, vertical = r === 90 || r === 270;
+    var id = c.id, val = c.value ? String(c.value) : '';
+    var idStyle = { 'font-weight': '700', 'font-size': u(2.6) };
+    var valStyle = { 'font-size': u(2.4), fill: MUTED };
+    var start = { 'text-anchor': 'start' }, end = { 'text-anchor': 'end' };
+    switch (c.type) {
+      case 'junction': case 'ground': return '';
+      case 'node': return text(c.x + 1.4, c.y - 1.3, val || id, Object.assign({}, idStyle, start));
+      case 'terminal':
+        return r === 180 ? text(c.x - 2, c.y + 0.9, val || id, Object.assign({}, idStyle, end)) : text(c.x + 2, c.y + 0.9, val || id, Object.assign({}, idStyle, start));
+      case 'supply': case 'supply_bar': case 'supply_circle': case 'supply_arrow':
+        return r === 180 ? text(c.x + 2.2, c.y + 5.4, val || id, Object.assign({}, idStyle, start)) : text(c.x + 2.2, c.y - 3.4, val || id, Object.assign({}, idStyle, start));
+      case 'opamp':
+        return text(c.x + 1.6, c.y - 5.6, id, Object.assign({}, idStyle, start)) + text(c.x + 1.6, c.y + 7.4, val, Object.assign({}, valStyle, start));
+      case 'npn': case 'pnp': case 'nmos': case 'pmos':
+        return text(c.x + 4.4, c.y - 1.2, id, Object.assign({}, idStyle, start)) + text(c.x + 4.4, c.y + 2.2, val, Object.assign({}, valStyle, start));
+      case 'potentiometer':
+        if (r === 0) return text(c.x, c.y + 4.8, id, idStyle) + text(c.x, c.y + 7.4, val, valStyle);
+        if (r === 180) return text(c.x, c.y - 6.4, id, idStyle) + text(c.x, c.y - 3.8, val, valStyle);
+        if (r === 90) return text(c.x - 4.4, c.y - 0.8, id, Object.assign({}, idStyle, end)) + text(c.x - 4.4, c.y + 2.4, val, Object.assign({}, valStyle, end));
+        return text(c.x + 4.4, c.y - 0.8, id, Object.assign({}, idStyle, start)) + text(c.x + 4.4, c.y + 2.4, val, Object.assign({}, valStyle, start));
+      case 'other':
+        return vertical ? text(c.x + 4.4, c.y + 0.8, val, Object.assign({}, valStyle, start)) : text(c.x, c.y + 5.2, val, valStyle);
+      case 'led':
+        // The light arrows sit top-right at rotation 0, so keep the text away from them.
+        if (vertical) return text(c.x + 6.6, c.y - 0.8, id, Object.assign({}, idStyle, start)) + text(c.x + 6.6, c.y + 2.4, val, Object.assign({}, valStyle, start));
+        if (r === 180) return text(c.x, c.y - 6.2, id, idStyle) + text(c.x, c.y - 3.6, val, valStyle);
+        return text(c.x, c.y + 5.4, id, idStyle) + text(c.x, c.y + 8, val, valStyle);
+      default:
+        if (vertical) return text(c.x + 4.4, c.y - 0.8, id, Object.assign({}, idStyle, start)) + text(c.x + 4.4, c.y + 2.4, val, Object.assign({}, valStyle, start));
+        return text(c.x, c.y - 3.4, id, idStyle) + text(c.x, c.y + 5.2, val, valStyle);
+    }
+  }
+
+  // Approximate box covered by a component's text labels (grid units), for the bounding box.
+  function labelExtent(c) {
+    var w = Math.max(String(c.id).length, String(c.value).length) * 1.5;
+    var vertical = c.rotation === 90 || c.rotation === 270;
+    switch (c.type) {
+      case 'junction': case 'ground': return null;
+      case 'node': return { x1: c.x + 1.4, y1: c.y - 3.6, x2: c.x + 1.4 + String(c.value || c.id).length * 1.6, y2: c.y + 0.5 };
+      case 'terminal':
+        return c.rotation === 180 ? { x1: c.x - 2 - String(c.value || c.id).length * 1.6, y1: c.y - 2, x2: c.x - 2, y2: c.y + 2 } : { x1: c.x + 2, y1: c.y - 2, x2: c.x + 2 + String(c.value || c.id).length * 1.6, y2: c.y + 2 };
+      case 'supply': case 'supply_bar': case 'supply_circle': case 'supply_arrow':
+        return { x1: c.x + 2.2, y1: c.y - 6.5, x2: c.x + 2.2 + String(c.value || c.id).length * 1.6, y2: c.y + 7 };
+      case 'opamp': return { x1: c.x + 1.6, y1: c.y - 8, x2: c.x + 1.6 + w, y2: c.y + 8 };
+      case 'npn': case 'pnp': case 'nmos': case 'pmos': return { x1: c.x + 4.4, y1: c.y - 3.5, x2: c.x + 4.4 + w, y2: c.y + 3 };
+      case 'potentiometer':
+        if (c.rotation === 0) return { x1: c.x - w / 2, y1: c.y - 7, x2: c.x + w / 2, y2: c.y + 8 };
+        if (c.rotation === 180) return { x1: c.x - w / 2, y1: c.y - 8.5, x2: c.x + w / 2, y2: c.y + 7 };
+        if (c.rotation === 90) return { x1: c.x - 4.4 - w, y1: c.y - 3.5, x2: c.x - 4.4, y2: c.y + 3 };
+        return { x1: c.x + 4.4, y1: c.y - 3.5, x2: c.x + 4.4 + w, y2: c.y + 3 };
+      case 'led':
+        if (vertical) return { x1: c.x + 6.6, y1: c.y - 3.5, x2: c.x + 6.6 + w, y2: c.y + 3 };
+        return c.rotation === 180 ? { x1: c.x - w / 2, y1: c.y - 8.5, x2: c.x + w / 2, y2: c.y + 6 } : { x1: c.x - w / 2, y1: c.y - 6, x2: c.x + w / 2, y2: c.y + 9 };
+      default:
+        return vertical ? { x1: c.x + 4.4, y1: c.y - 3.5, x2: c.x + 4.4 + w, y2: c.y + 3 } : { x1: c.x - w / 2, y1: c.y - 6, x2: c.x + w / 2, y2: c.y + 6 };
+    }
+  }
+
+  // ---- wire routing: orthogonal path from pin a to pin b through optional via points
+  function isH(d) { return d === 'e' || d === 'w'; }
+  function isV(d) { return d === 'n' || d === 's'; }
+  function route(a, b, via) {
+    var points = [{ x: a.x, y: a.y }];
+    via.forEach(function (p) { if (p && isFinite(+p.x) && isFinite(+p.y)) points.push({ x: +p.x, y: +p.y }); });
+    points.push({ x: b.x, y: b.y });
+    var out = [points[0]];
+    for (var i = 1; i < points.length; i++) {
+      var p = out[out.length - 1], q = points[i];
+      if (Math.abs(p.x - q.x) < 0.3 || Math.abs(p.y - q.y) < 0.3) { out.push(q); continue; }
+      var first = i === 1, last = i === points.length - 1, hFirst;
+      if (first && last) {
+        if (isH(a.d) && isH(b.d)) { var mx = (p.x + q.x) / 2; out.push({ x: mx, y: p.y }, { x: mx, y: q.y }, q); continue; }
+        if (isV(a.d) && isV(b.d)) { var my = (p.y + q.y) / 2; out.push({ x: p.x, y: my }, { x: q.x, y: my }, q); continue; }
+        hFirst = isH(a.d) ? true : isV(a.d) ? false : isV(b.d) ? true : isH(b.d) ? false : true;
+      } else if (first) {
+        hFirst = isV(a.d) ? false : true;
+      } else if (last) {
+        hFirst = isH(b.d) ? false : true;
+      } else {
+        hFirst = true;
+      }
+      out.push(hFirst ? { x: q.x, y: p.y } : { x: p.x, y: q.y }, q);
+    }
+    return out.filter(function (p, i) { return i === 0 || Math.abs(p.x - out[i - 1].x) > 0.01 || Math.abs(p.y - out[i - 1].y) > 0.01; });
+  }
+
+  // ---- main
+  function render(circuit, opts) {
+    opts = opts || {};
+    var comps = circuit && Array.isArray(circuit.components) ? circuit.components : [];
+    var wires = circuit && Array.isArray(circuit.wires) ? circuit.wires : [];
+    var labels = circuit && Array.isArray(circuit.labels) ? circuit.labels : [];
+    var problems = [];
+    var byId = {};
+    var list = [];
+    comps.forEach(function (raw, i) {
+      if (!raw || typeof raw !== 'object') return;
+      var id = String(raw.id || ('X' + (i + 1)));
+      var c = { id: id, type: PINS[raw.type] ? raw.type : 'other', value: raw.value == null ? '' : String(raw.value), x: num(raw.x, 50), y: num(raw.y, 50), rotation: normRot(raw.rotation), notes: raw.notes || '' };
+      if (!PINS[raw.type] && raw.type) c.value = c.value || String(raw.type);
+      byId[id.toLowerCase()] = c;
+      list.push(c);
+    });
+
+    var used = {};      // id -> { pin: true }
+    var counts = {};    // "id.pin" -> wire ends
+    var pinAt = {};     // "id.pin" -> { x, y, comp }
+    function endpoint(ref) {
+      if (typeof ref !== 'string') return null;
+      var m = ref.trim().match(/^([^.]+?)(?:\.(.+))?$/);
+      if (!m) return null;
+      var comp = byId[m[1].trim().toLowerCase()];
+      if (!comp) return null;
+      var pin = resolvePin(comp.type, m[2]);
+      if (!pin) return null;
+      var local = PINS[comp.type][pin], r = rot(local, comp.rotation);
+      return { comp: comp, pin: pin, key: comp.id + '.' + pin, x: comp.x + r.x, y: comp.y + r.y, d: rotDir(local.d, comp.rotation) };
+    }
+
+    var polylines = [], wireEnds = [];
+    wires.forEach(function (w, i) {
+      var a = endpoint(w && w.from), b = endpoint(w && w.to);
+      if (!a || !b) {
+        problems.push('Wire ' + (i + 1) + ' skipped: unknown pin ' + JSON.stringify(!a ? (w && w.from) : (w && w.to)));
+        return;
+      }
+      if (a.key === b.key) return;
+      [a, b].forEach(function (e) {
+        (used[e.comp.id] = used[e.comp.id] || {})[e.pin] = true;
+        counts[e.key] = (counts[e.key] || 0) + 1;
+        pinAt[e.key] = e;
+      });
+      wireEnds.push([a, b]);
+      polylines.push({ pts: route(a, b, Array.isArray(w.via) ? w.via : []), i: i });
+    });
+
+    // nets: union-find over the wire endpoints
+    var parent = {};
+    function find(k) { while (parent[k] !== k) { parent[k] = parent[parent[k]]; k = parent[k]; } return k; }
+    function union(a, b) { parent[a] = parent[a] || a; parent[b] = parent[b] || b; parent[find(a)] = find(b); }
+    wireEnds.forEach(function (pair) { union(pair[0].key, pair[1].key); });
+    var groups = {};
+    Object.keys(parent).forEach(function (k) { var r = find(k); (groups[r] = groups[r] || []).push(pinAt[k]); });
+    var nets = [], n = 0;
+    Object.keys(groups).forEach(function (r) {
+      var ends = groups[r], name = '';
+      ends.forEach(function (e) { if (!name && e.comp.type === 'ground') name = 'GND'; });
+      ends.forEach(function (e) { if (!name && (e.comp.type === 'node' || e.comp.type === 'terminal' || /^supply/.test(e.comp.type)) && e.comp.value) name = e.comp.value; });
+      if (!name) name = 'N' + (++n);
+      var pins = ends.filter(function (e) { return e.comp.type !== 'junction' && e.comp.type !== 'node'; }).map(function (e) { return e.key; }).sort();
+      if (pins.length) nets.push({ name: name, pins: pins });
+    });
+    nets.sort(function (a, b) { return a.name === 'GND' ? 1 : b.name === 'GND' ? -1 : a.name < b.name ? -1 : 1; });
+
+    // bounding box
+    var minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+    function grow(x, y, pad) { pad = pad || 0; minX = Math.min(minX, x - pad); maxX = Math.max(maxX, x + pad); minY = Math.min(minY, y - pad); maxY = Math.max(maxY, y + pad); }
+    list.forEach(function (c) {
+      grow(c.x, c.y, c.type === 'junction' ? 1 : c.type === 'node' || c.type === 'terminal' ? 1.5 : c.type === 'ground' ? 3.5 : /^supply/.test(c.type) ? 5.5 : 7);
+      var lb = labelExtent(c);
+      if (lb) { grow(lb.x1, lb.y1); grow(lb.x2, lb.y2); }
+    });
+    polylines.forEach(function (pl) { pl.pts.forEach(function (p) { grow(p.x, p.y, 1); }); });
+    labels.forEach(function (l) { if (l && isFinite(+l.x) && isFinite(+l.y)) { var fs = labelSize(l), hw = String(l.text || '').length * fs * 0.3; grow(+l.x - hw, +l.y - fs, 1); grow(+l.x + hw, +l.y + fs * 0.6, 1); } });
+    if (!isFinite(minX)) { minX = 0; minY = 0; maxX = 40; maxY = 20; }
+    var margin = 5;
+    var vx = u(minX - margin), vy = u(minY - margin), vw = u(maxX - minX + 2 * margin), vh = u(maxY - minY + 2 * margin);
+    if (opts.caption) vh += u(6);
+
+    var out = [];
+    out.push('<rect x="' + vx + '" y="' + vy + '" width="' + vw + '" height="' + vh + '" fill="#ffffff" stroke="none"/>');
+    // Each wire twice: the drawn line, and a wide transparent twin so it is easy to click in the editor.
+    polylines.forEach(function (pl) {
+      var p = pts(pl.pts.map(function (q) { return [q.x, q.y]; }));
+      out.push('<polyline class="wire" data-w="' + pl.i + '" points="' + p + '"/>');
+      out.push('<polyline class="wire-hit" data-w="' + pl.i + '" points="' + p + '" stroke="transparent" stroke-width="14"/>');
+    });
+    list.forEach(function (c) {
+      var draw = SYM[c.type] || SYM.other;
+      var hit = c.type === 'junction' || c.type === 'node' || c.type === 'terminal' ? 2 : /^supply/.test(c.type) ? 4 : 7;   // transparent click target for the editor
+      out.push('<g class="comp" data-id="' + esc(c.id) + '" transform="translate(' + u(c.x) + ' ' + u(c.y) + ') rotate(' + c.rotation + ')">' +
+        rect(-hit, -hit, 2 * hit, 2 * hit, { 'class': 'hit', fill: 'transparent', stroke: 'none' }) + draw(c, used[c.id] || {}) + '</g>');
+      out.push('<g class="lbl" data-id="' + esc(c.id) + '">' + labelsFor(c) + '</g>');
+    });
+    Object.keys(counts).forEach(function (key) {
+      var e = pinAt[key], n = counts[key];
+      var dot = e.comp.type === 'junction' || e.comp.type === 'node' ? n >= 3 : n >= 2;
+      if (dot) out.push(circle(e.x, e.y, 0.7, { fill: INK, stroke: 'none' }));
+    });
+    // The page's other writing (titles, notes, equations): plain text where it sits, a group per line for the editor.
+    labels.forEach(function (l, i) {
+      if (!l || !isFinite(+l.x) || !isFinite(+l.y) || !l.text) return;
+      var fs = labelSize(l), s = String(l.text), hw = s.length * fs * 0.3 + 1;
+      out.push('<g class="free" data-l="' + i + '">' + rect(+l.x - hw, +l.y - fs * 0.85, 2 * hw, fs * 1.4, { 'class': 'hit', fill: 'transparent', stroke: 'none' }) +
+        text(+l.x, +l.y + fs * 0.35, s, { 'font-size': u(fs), fill: '#1f2937', 'font-weight': num(l.size, 1) >= 1.5 ? '600' : '400' }) + '</g>');
+    });
+    if (opts.caption) out.push(text((vx + 2 * U) / U, (vy + vh - 2 * U) / U, String(opts.caption), { 'text-anchor': 'start', 'font-size': u(2.6), fill: MUTED }));
+
+    var svg = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="' + vx + ' ' + vy + ' ' + vw + ' ' + vh + '" width="' + vw + '" height="' + vh + '" font-family=\'' + FONT + '\'>' +
+      '<g fill="none" stroke="' + INK + '" stroke-width="' + STROKE + '" stroke-linecap="round" stroke-linejoin="round">' + out.join('') + '</g></svg>';
+    return { svg: svg, width: vw, height: vh, problems: problems, nets: nets, componentCount: list.length, wireCount: polylines.length };
+  }
+
+  // ---- resistor colour bands
+  var BAND_COLORS = {
+    black: '#141414', brown: '#6b3a1e', red: '#d62828', orange: '#f4811f', yellow: '#f5d20c', green: '#2b9348',
+    blue: '#1f5fd1', violet: '#7a3cc9', purple: '#7a3cc9', gray: '#8a8f98', grey: '#8a8f98', white: '#f7f7f5',
+    gold: '#d4a62a', silver: '#c3c6cc', pink: '#ef9bbd',
+  };
+  function renderResistorBands(res) {
+    var bands = (res && Array.isArray(res.bands) ? res.bands : []).map(function (b) { return String(b).toLowerCase().trim(); });
+    var n = bands.length;
+    var W = 360, H = 112, bodyX = 68, bodyW = 224, bodyY = 30, bodyH = 52, bw = 17;
+    var xs = n <= 4 ? [100, 126, 152, 238] : n === 5 ? [94, 118, 142, 166, 238] : [90, 112, 134, 156, 214, 250];
+    var s = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ' + W + ' ' + H + '" role="img" aria-label="Resistor colour bands">';
+    s += '<defs><clipPath id="rbody"><rect x="' + bodyX + '" y="' + bodyY + '" width="' + bodyW + '" height="' + bodyH + '" rx="24"/></clipPath></defs>';
+    s += '<line x1="10" y1="56" x2="' + bodyX + '" y2="56" stroke="#9ca3af" stroke-width="5" stroke-linecap="round"/>';
+    s += '<line x1="' + (bodyX + bodyW) + '" y1="56" x2="' + (W - 10) + '" y2="56" stroke="#9ca3af" stroke-width="5" stroke-linecap="round"/>';
+    s += '<rect x="' + bodyX + '" y="' + bodyY + '" width="' + bodyW + '" height="' + bodyH + '" rx="24" fill="#e9d7b3" stroke="#b89a66" stroke-width="2"/>';
+    s += '<g clip-path="url(#rbody)">';
+    bands.forEach(function (b, i) {
+      var col = BAND_COLORS[b];
+      if (!col) return;
+      s += '<rect x="' + xs[Math.min(i, xs.length - 1)] + '" y="' + bodyY + '" width="' + bw + '" height="' + bodyH + '" fill="' + col + '"' + (b === 'white' ? ' stroke="#cfcfcf" stroke-width="1"' : '') + '/>';
+    });
+    s += '</g></svg>';
+    return s;
+  }
+
+  global.Schematic = { render: render, renderResistorBands: renderResistorBands, PINS: PINS };
+})(typeof window !== 'undefined' ? window : globalThis);

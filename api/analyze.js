@@ -1,0 +1,360 @@
+'use strict';
+// POST /api/analyze  { image: dataURL, mode: auto|schematic|resistor|board, hint?: string, want?: circuit|analysis|full|describe|chat,
+//                      live?: bool, prior?: circuit (live scan: merge into it), circuit?: circuit (ground truth),
+//                      instruction?: string (with circuit: the change the user asks for),
+//                      message?: string, history?: [{q, a}], notes?: { description, question, answer } (want: chat) }
+// Sends the photo to Claude with a structured-output schema and returns the
+// parsed result. Runs as a Vercel function; scripts/dev.js hosts it locally.
+const Anthropic = require('@anthropic-ai/sdk');
+const { RESULT_SCHEMA, CIRCUIT_SCHEMA, DESCRIBE_SCHEMA, CHAT_SCHEMA } = require('../lib/schema');
+const { SYSTEM_PROMPT, userPrompt } = require('../lib/prompt');
+
+// Read per request so the desktop app's settings panel can change them while running.
+const model = () => process.env.CLAUDE_MODEL || 'claude-opus-5-5';
+// Live scans fire on their own every time the page under the camera changes, so analysis-style live scans run at medium effort with a compact answer (drawing-only scans use the normal effort); LIVE_FAST=1 swaps in Sonnet for speed over accuracy.
+const liveModel = () => process.env.LIVE_FAST === '1' ? (process.env.LIVE_MODEL || 'claude-sonnet-5-5') : model();
+const liveEffort = () => process.env.LIVE_EFFORT || 'medium';
+const effort = () => process.env.CLAUDE_EFFORT || 'low';
+// The description and the conversation may have to work an exam problem out, so they think harder than a read.
+const answerEffort = () => process.env.ANSWER_EFFORT || 'high';
+const MAX_IMAGE_BYTES = 5 * 1024 * 1024;
+const MODES = new Set(['auto', 'schematic', 'resistor', 'board']);
+// Live frames arrive every few seconds, so ask for a compact answer: the schematic matters, long prose does not.
+const DRAWING_NOTE = '\n\nDrawing only: the user just wants the schematic. Fill `kind`, a short `title`, `confidence`, a one-sentence `summary` and the complete `circuit` (every component with its value and its `px`/`py` position in the photo, every wire). Nothing else is needed. Put all your effort into reading the topology and values right, and copy every label and value exactly as written on the paper, with the same symbol conventions as the drawing (supply slash, bar, circle or arrow; terminal circles; dots only where drawn).';
+// A live scan that already has a result from earlier frames: this frame refines it instead of replacing it.
+const MERGE_NOTE = '\n\nLive scan with a running result. The JSON below is the circuit found so far from earlier frames of the same drawing. This frame may show only part of it, from another position or zoom level, so: keep every known component and wire that this frame does not contradict (same ids, positions, values), add the parts and wires that are new, and correct a value, type or connection only where this frame shows it more clearly than before; a label or value that is legible in this frame always replaces the known one, character for character. Keep the layout consistent with the known parts and place new ones next to what they connect to. Set `px`/`py` for the parts visible in this frame and 0,0 for the rest. If this frame shows no circuit at all, return the known circuit unchanged.\n';
+// The user typed a change to make; the circuit below is theirs and only that change is applied.
+const FIX_NOTE = '\n\nThe JSON below is the user\'s current schematic of this drawing. Apply exactly the change the user asks for, using the photo to resolve what they mean, and return the complete circuit with everything else unchanged (same ids, types, values, positions and wires). Give new parts ids in the same style, keep the grid layout tidy, and do not re-read parts the user did not mention.\nChange requested by the user: '
+const CORRECTION_NOTE = '\n\nThe user has corrected the circuit by hand. The JSON below is the ground truth: copy it into `circuit` exactly (same ids, types, values, positions and wires), do not re-read those from the photo, and redo the title, summary, parts list and analysis for this corrected circuit. Use the photo only for context that the JSON does not carry.\n';
+const LIVE_NOTE = '\n\nLive scan: this frame came from a continuously running camera, so answer compactly. One-sentence summary, at most 4 facts with one-line workings, at most 2 observations, at most 2 warnings, and keep component notes to a few words. Spend your effort on getting the circuit topology and values right.';
+const WORDS_NOTE = '\n\nAlso read the words: transcribe every piece of text on the page that is not a part\'s own name or value (title, captions, annotations, equations, notes, text on arrows) into `circuit.labels`, each exactly as written, at its grid position relative to the parts, with `size` 2 for a heading, 1 for normal text and 0.7 for small print. Keep the labels already in a running result and add the new ones.';
+const NO_WORDS_NOTE = ' Leave `circuit.labels` empty.';
+// After the shutter: notes on the picture for the user, with the circuit as read as ground truth: a paragraph about it
+// and, when the page asks something, the question and its worked answer.
+const PLAIN_TEXT = 'Plain text only: no markdown, no LaTeX, no code; write math inline with unicode symbols (Ω, µ, ×, ², √, ≈, ∥, ⁻¹) and put one line break between steps.';
+const DESCRIBE_NOTE = '\n\nNotes on the picture: the user froze this picture and wants written notes on it. Reply with {"description": "...", "question": "...", "answer": "..."}. `description`: one paragraph of three to six sentences of plain prose (no lists) saying what the picture shows, what kind of circuit it is and how it works (signal path, biasing, what each main part does), its key values, and what the other text on the page says. `question`: when the page asks something (a problem statement, an exercise, a question, an instruction such as calculate, find, determine, derive, sketch or explain), that task copied here shortened to its essentials (what is asked, with the given values and conditions); "" when the page asks nothing. `answer`: the complete worked answer to that question, written as a careful ECE teaching assistant would for the student: the method, the key steps with the numbers substituted, the intermediate results, and the final result stated clearly with units and to the precision the question asks for. Where the page does not give a value you need (device parameters, thresholds, diode drops), say what you assume and give the result symbolically and then numerically under that assumption; if the question asks for a drawing, describe it in words. "" when there is no question. ' + PLAIN_TEXT + ' The JSON below is the circuit as read from this picture; treat it as correct.\n';
+// The conversation under the schematic: the user asks about the picture or asks for a change to the schematic.
+const CHAT_NOTE = '\n\nConversation: the user froze this picture and is talking with you about it under the schematic. Reply with {"reply": "...", "changed": true|false, "circuit": {...}}. If the latest message asks you to change the schematic (a value, a type, a connection, a name, adding or removing a part), set `changed` to true, return the complete circuit with exactly that change applied, using the photo to resolve what they mean, and everything else unchanged (same ids, types, values, positions, px/py and wires; a new part gets an id in the same style and the px/py where it would sit in the photo, or 0 for both), and say in one or two sentences in `reply` what you changed. Otherwise (a question, a request to explain, check, calculate, derive or solve something, or any other remark) answer it fully in `reply` as a careful ECE teaching assistant: work problems out with the numbers substituted and state the final result with units; say what you assume where the page gives no value; set `changed` to false and return `circuit` with empty `components`, `wires` and `labels`. ' + PLAIN_TEXT + ' The JSON below is the user\'s current schematic of this drawing (correct unless they say otherwise), then the notes already written about the picture, then the conversation so far.\n';
+let schemaSupported = true; // flipped off for this process once the API rejects the schema's grammar
+
+// Pulls completed objects out of one JSON array (`"<key>": [ {...}, {...} ]`) while the text is still
+// arriving, so the page can show each part the moment the model has written it.
+class JsonArrayTap {
+  constructor(key) { this.key = '"' + key + '"'; this.buf = ''; this.pos = 0; this.phase = 'find'; this.depth = 0; this.inStr = false; this.esc = false; this.start = -1; }
+  feed(delta) {
+    this.buf += delta;
+    const out = [];
+    while (this.phase === 'find') {
+      const k = this.buf.indexOf(this.key, this.pos);
+      if (k < 0) { this.pos = Math.max(0, this.buf.length - this.key.length); return out; }
+      const rest = this.buf.slice(k + this.key.length);
+      const m = /^\s*:\s*\[/.exec(rest);
+      if (m) { this.phase = 'array'; this.pos = k + this.key.length + m[0].length; break; }
+      if (/^\s*(:\s*)?$/.test(rest)) return out;   // the "[" has not arrived yet
+      this.pos = k + this.key.length;                 // the word inside some string: keep looking
+    }
+    if (this.phase !== 'array') return out;
+    const b = this.buf;
+    for (let i = this.pos; i < b.length; i++) {
+      const ch = b[i];
+      if (this.start < 0) {
+        if (ch === '{') { this.start = i; this.depth = 1; this.inStr = false; this.esc = false; }
+        else if (ch === ']') { this.phase = 'done'; this.pos = i + 1; return out; }
+        continue;
+      }
+      if (this.inStr) { if (this.esc) this.esc = false; else if (ch === '\\') this.esc = true; else if (ch === '"') this.inStr = false; continue; }
+      if (ch === '"') this.inStr = true;
+      else if (ch === '{' || ch === '[') this.depth++;
+      else if (ch === '}' || ch === ']') { if (--this.depth === 0) { try { out.push(JSON.parse(b.slice(this.start, i + 1))); } catch {} this.start = -1; } }
+    }
+    this.pos = b.length;
+    return out;
+  }
+}
+
+// Pulls one JSON string value (`"<key>": "..."`) out of the text as it streams, decoding escapes, so the page can
+// show a paragraph being written. feed() returns the text added since the last call.
+class JsonStringTap {
+  constructor(key) { this.key = '"' + key + '"'; this.buf = ''; this.pos = 0; this.phase = 'find'; this.esc = ''; this.text = ''; }
+  feed(delta) {
+    this.buf += delta;
+    while (this.phase === 'find') {
+      const k = this.buf.indexOf(this.key, this.pos);
+      if (k < 0) { this.pos = Math.max(0, this.buf.length - this.key.length); return ''; }
+      const rest = this.buf.slice(k + this.key.length);
+      const m = /^\s*:\s*"/.exec(rest);
+      if (m) { this.phase = 'str'; this.pos = k + this.key.length + m[0].length; break; }
+      if (/^\s*(:\s*)?$/.test(rest)) return '';   // the opening quote has not arrived yet
+      this.pos = k + this.key.length;              // the word inside some string: keep looking
+    }
+    if (this.phase !== 'str') return '';
+    const b = this.buf;
+    let out = '', i = this.pos;
+    for (; i < b.length; i++) {
+      const ch = b[i];
+      if (this.esc) {
+        this.esc += ch;
+        if (this.esc[1] === 'u' && this.esc.length < 6) continue;
+        try { out += JSON.parse('"' + this.esc + '"'); } catch {}
+        this.esc = '';
+      } else if (ch === '\\') this.esc = '\\';
+      else if (ch === '"') { this.phase = 'done'; this.pos = i + 1; this.text += out; return out; }
+      else out += ch;
+    }
+    this.pos = i;
+    this.text += out;
+    return out;
+  }
+}
+
+function send(res, status, body) {
+  res.statusCode = status;
+  res.setHeader('Content-Type', 'application/json');
+  res.setHeader('Cache-Control', 'no-store');
+  res.end(JSON.stringify(body));
+}
+
+function parseImage(image) {
+  if (typeof image !== 'string') return null;
+  const m = image.match(/^data:(image\/(?:jpeg|png|webp|gif));base64,([A-Za-z0-9+/=\s]+)$/);
+  if (!m) return null;
+  return { media_type: m[1], data: m[2].replace(/\s+/g, '') };
+}
+
+function readBody(req) {
+  let body = req.body;
+  if (body === undefined) return null;
+  if (Buffer.isBuffer(body)) body = body.toString('utf8');
+  if (typeof body === 'string') {
+    try { body = JSON.parse(body); } catch { return null; }
+  }
+  return body && typeof body === 'object' ? body : null;
+}
+
+const asArray = (v) => (Array.isArray(v) ? v : []);
+const asString = (v) => (typeof v === 'string' ? v : v == null ? '' : String(v));
+function hasContent(o, keys) {
+  if (!o || typeof o !== 'object') return false;
+  return keys.some((k) => Array.isArray(o[k]) ? o[k].length > 0 : typeof o[k] === 'number' ? o[k] > 0 : !!o[k]);
+}
+// Pull the JSON object out of a text reply, tolerating code fences or stray prose.
+function extractJson(text) {
+  try { return JSON.parse(text); } catch {}
+  const start = text.indexOf('{'), end = text.lastIndexOf('}');
+  if (start === -1 || end <= start) return null;
+  try { return JSON.parse(text.slice(start, end + 1)); } catch { return null; }
+}
+
+// First present key among alternatives the model might have used instead of the documented one.
+const pick = (o, keys, fallback) => {
+  for (const k of keys) if (o && o[k] !== undefined && o[k] !== null && o[k] !== '') return o[k];
+  return fallback;
+};
+const normFact = (f) => (f && typeof f === 'object'
+  ? { label: asString(pick(f, ['label', 'name', 'quantity', 'title'], '')), value: asString(pick(f, ['value', 'result', 'answer'], '')), how: asString(pick(f, ['how', 'formula', 'working', 'derivation', 'explanation', 'method'], '')) }
+  : { label: asString(f), value: '', how: '' });
+const normPart = (p) => (p && typeof p === 'object'
+  ? { ref: asString(pick(p, ['ref', 'refs', 'designator', 'id'], '')), name: asString(pick(p, ['name', 'part', 'type', 'description'], '')), value: asString(pick(p, ['value', 'rating'], '')), qty: Number(pick(p, ['qty', 'quantity', 'count'], 1)) || 1, notes: asString(pick(p, ['notes', 'note'], '')) }
+  : { ref: '', name: asString(p), value: '', qty: 1, notes: '' });
+const normNode = (n) => (n && typeof n === 'object'
+  ? { name: asString(pick(n, ['name', 'net', 'label'], '')), pins: asArray(pick(n, ['pins', 'members', 'connections'], [])).map(asString) }
+  : { name: asString(n), pins: [] });
+function deriveTitle(out) {
+  const t = asString(out.title).trim();
+  if (t) return t;
+  const summary = asString(out.summary).trim();
+  if (summary) { const first = summary.split(/(?<=[.!?])\s/)[0]; return first.length > 70 ? first.slice(0, 67).trimEnd() + '…' : first; }
+  return { schematic: 'Circuit scan', resistor: 'Resistor scan', board: 'Board scan' }[out.kind] || 'Untitled scan';
+}
+
+// Fill in anything the model left out so the client can render without guards.
+function normalize(r) {
+  const out = r && typeof r === 'object' ? r : {};
+  const circuit = out.circuit && typeof out.circuit === 'object' ? out.circuit : {};
+  const analysis = out.analysis && typeof out.analysis === 'object' ? out.analysis : {};
+  return {
+    kind: ['schematic', 'resistor', 'board', 'unclear'].includes(out.kind) ? out.kind : 'unclear',
+    title: deriveTitle(out),
+    summary: asString(out.summary),
+    confidence: typeof out.confidence === 'number' ? Math.max(0, Math.min(1, out.confidence)) : 0,
+    circuit: {
+      components: asArray(circuit.components),
+      wires: asArray(circuit.wires),
+      labels: asArray(circuit.labels),
+    },
+    parts: asArray(out.parts).map(normPart),
+    analysis: {
+      facts: asArray(pick(analysis, ['facts', 'calculations', 'computed'], [])).map(normFact),
+      nodes: asArray(pick(analysis, ['nodes', 'nets'], [])).map(normNode),
+      observations: asArray(analysis.observations).map(asString),
+      warnings: asArray(analysis.warnings).map(asString),
+    },
+    resistor: hasContent(out.resistor, ['bands', 'value_text', 'value_ohms']) ? out.resistor : null,
+    board: hasContent(out.board, ['board_type', 'likely_function', 'identified']) ? out.board : null,
+  };
+}
+
+module.exports = async (req, res) => {
+  if (req.method !== 'POST') return send(res, 405, { error: 'Use POST.' });
+  const body = readBody(req);
+  if (!body) return send(res, 400, { error: 'Expected a JSON body.' });
+
+  const img = parseImage(body.image);
+  if (!img) return send(res, 400, { error: 'image must be a data URL (jpeg, png, webp or gif).' });
+  if (img.data.length * 0.75 > MAX_IMAGE_BYTES) return send(res, 413, { error: 'Image is too large. Keep it under 5 MB.' });
+  const mode = MODES.has(body.mode) ? body.mode : 'auto';
+  const hint = typeof body.hint === 'string' ? body.hint.trim().slice(0, 500) : '';
+  const instruction = typeof body.instruction === 'string' ? body.instruction.trim().slice(0, 600) : '';
+  // stream: true → newline-delimited events: {type:'status'|'component'|'wire'|'done'|'error'} as the model writes.
+  const streaming = body.stream === true;
+  const live = body.live === true;
+  const want = ['analysis', 'full', 'circuit', 'describe', 'chat'].includes(body.want) ? body.want : 'full';
+  // The conversation under the schematic (want: chat): the latest message, the turns before it, and the notes written so far.
+  const message = typeof body.message === 'string' ? body.message.trim().slice(0, 2000) : '';
+  const history = asArray(body.history).slice(-8).map((t) => ({ q: asString(t && t.q).slice(0, 1500), a: asString(t && t.a).slice(0, 2500) })).filter((t) => t.q);
+  const notes = body.notes && typeof body.notes === 'object' ? { description: asString(body.notes.description).slice(0, 4000), question: asString(body.notes.question).slice(0, 2000), answer: asString(body.notes.answer).slice(0, 6000) } : null;
+  if (want === 'chat' && !message) return send(res, 400, { error: 'message is required for a chat request.' });
+  const words = body.words === true;   // also transcribe the page's other text into circuit.labels
+  // A circuit the user fixed by hand: the model keeps it as is and redoes the words and numbers.
+  const circuitText = (c) => {
+    if (!c || typeof c !== 'object' || !Array.isArray(c.components)) return null;
+    const text = JSON.stringify({ components: c.components.slice(0, 80).map(({ id, type, value, x, y, rotation, notes, role, px, py }) => ({ id, type, value, x, y, rotation, notes: notes || '', role: role || '', px: px || 0, py: py || 0 })), wires: Array.isArray(c.wires) ? c.wires.slice(0, 200) : [], labels: Array.isArray(c.labels) ? c.labels.slice(0, 60).map(({ text, x, y, size, px, py }) => ({ text: String(text || ''), x, y, size: size || 1, px: px || 0, py: py || 0 })) : [] });
+    return text.length <= 60000 ? text : null;
+  };
+  const known = circuitText(body.circuit);
+  const corrected = known && !instruction && want !== 'describe' && want !== 'chat' ? known : null;   // verbatim ground truth
+  const fixing = known && instruction && want !== 'chat' ? known : null;       // the user's circuit plus a change to make
+  // The conversation: the schematic, the notes so far and the earlier turns go in front of the latest message.
+  const chatText = want !== 'chat' ? '' : CHAT_NOTE + (known || '{"components":[],"wires":[],"labels":[]}') +
+    (notes && (notes.description || notes.answer) ? '\n\nNotes already written about the picture:\n' + (notes.description ? notes.description + '\n' : '') + (notes.question ? 'Question on the page: ' + notes.question + '\n' : '') + (notes.answer ? 'Answer written: ' + notes.answer + '\n' : '') : '') +
+    (history.length ? '\n\nConversation so far:\n' + history.map((t) => 'User: ' + t.q + '\nAssistant: ' + (t.a || '(no reply)')).join('\n') : '') +
+    '\n\nThe user\'s latest message: ' + JSON.stringify(message);
+  const prior = !known ? circuitText(body.prior) : null;    // live scan: merge this frame into it
+
+  if (process.env.MOCK_ANALYSIS) {
+    // Local development without an API key: return the bundled sample.
+    const mock = normalize(require('../public/sample.json'));
+    if (want === 'describe') { await new Promise((r) => setTimeout(r, 800)); return send(res, 200, { description: 'A mock description: a small circuit read from the sample drawing.', question: 'Find the current through R1.', answer: 'I = V / R = 9 V / 1 kΩ = 9 mA (mock).', model: 'mock', mock: true, ms: 800 }); }
+    if (want === 'chat') { await new Promise((r) => setTimeout(r, 800)); return send(res, 200, { reply: 'A mock reply to: ' + message, changed: false, result: null, model: 'mock', mock: true, ms: 800 }); }
+    if (streaming) {
+      res.writeHead(200, { 'Content-Type': 'application/x-ndjson; charset=utf-8', 'Cache-Control': 'no-store' });
+      res.write(JSON.stringify({ type: 'status', phase: 'thinking' }) + '\n');
+      await new Promise((r) => setTimeout(r, 1200));
+      for (const c of mock.circuit.components) { res.write(JSON.stringify({ type: 'component', component: c }) + '\n'); await new Promise((r) => setTimeout(r, 350)); }
+      for (const w of mock.circuit.wires) { res.write(JSON.stringify({ type: 'wire', wire: w }) + '\n'); await new Promise((r) => setTimeout(r, 120)); }
+      res.end(JSON.stringify({ type: 'done', result: mock, model: 'mock', mock: true, ms: 1500 }) + '\n');
+      return;
+    }
+    await new Promise((r) => setTimeout(r, 1500));
+    return send(res, 200, { result: mock, model: 'mock', mock: true, ms: 1500 });
+  }
+  if (!process.env.ANTHROPIC_API_KEY) {
+    return send(res, 500, { error: 'ANTHROPIC_API_KEY is not set. Add it to .env.local for local use, or to the Vercel project environment variables.' });
+  }
+
+  const client = new Anthropic();
+  const started = Date.now();
+  let taps = null, wroteStatus = false;
+  const emit = (ev) => { if (streaming && !res.writableEnded) res.write(JSON.stringify(ev) + '\n'); };
+  // Replies either as one JSON body or, when streaming, as the final event of the stream.
+  const finish = (status, out) => {
+    if (!streaming) return send(res, status, out);
+    emit(status === 200 ? { type: 'done', ...out } : { type: 'error', status, error: out.error });
+    res.end();
+  };
+  if (streaming) {
+    res.writeHead(200, { 'Content-Type': 'application/x-ndjson; charset=utf-8', 'Cache-Control': 'no-store', 'X-Accel-Buffering': 'no' });
+    emit({ type: 'status', phase: 'thinking' });
+  }
+  const onText = (delta) => {
+    if (!taps) return;
+    if (!wroteStatus) { wroteStatus = true; emit({ type: 'status', phase: 'writing' }); }
+    for (const f of taps.strings) { const t = f.tap.feed(delta); if (t) emit({ type: 'text', field: f.field, delta: t }); }
+    if (!taps.components) return;
+    for (const c of taps.components.feed(delta)) emit({ type: 'component', component: c });
+    for (const w of taps.wires.feed(delta)) emit({ type: 'wire', wire: w });
+    for (const l of taps.labels.feed(delta)) emit({ type: 'label', label: l });
+  };
+  const request = (withSchema) => {
+    // what to pull out of the text as it streams: the parts and wires of a drawing, the paragraphs of the notes or a reply
+    const strings = (want === 'describe' ? ['description', 'question', 'answer'] : want === 'chat' ? ['reply'] : []).map((field) => ({ field, tap: new JsonStringTap(field) }));
+    taps = streaming ? { strings, components: want === 'describe' ? null : new JsonArrayTap('components'), wires: new JsonArrayTap('wires'), labels: new JsonArrayTap('labels') } : null;
+    const stream = client.beta.messages.stream(params(withSchema));
+    if (streaming) stream.on('text', onText);
+    return stream.finalMessage();
+  };
+  const thinks = want === 'describe' || want === 'chat';   // the notes and the conversation may have a problem to work out
+  const useEffort = thinks ? answerEffort() : live && want !== 'circuit' ? liveEffort() : effort();
+  const schema = want === 'describe' ? DESCRIBE_SCHEMA : want === 'chat' ? CHAT_SCHEMA : want === 'circuit' ? CIRCUIT_SCHEMA : RESULT_SCHEMA;
+  const params = (withSchema) => ({
+    model: live ? liveModel() : model(),
+    max_tokens: 16000,
+    betas: ['server-side-fallback-2026-07-01'],
+    fallbacks: 'default',
+    system: [{ type: 'text', text: SYSTEM_PROMPT, cache_control: { type: 'ephemeral' } }],
+    ...(thinks ? { thinking: { type: 'adaptive' } } : {}),
+    output_config: withSchema ? { effort: useEffort, format: { type: 'json_schema', schema } } : { effort: useEffort },
+    messages: [{
+      role: 'user',
+      content: [
+        { type: 'image', source: { type: 'base64', media_type: img.media_type, data: img.data } },
+        { type: 'text', text: userPrompt(mode, hint) + (want === 'circuit' ? DRAWING_NOTE + (words ? WORDS_NOTE : NO_WORDS_NOTE) : '') + (want === 'describe' ? DESCRIBE_NOTE + (known || '{"components":[],"wires":[]}') : '') + chatText + (live && want !== 'circuit' && !thinks ? LIVE_NOTE : '') + (corrected ? CORRECTION_NOTE + corrected : '') + (fixing ? FIX_NOTE + JSON.stringify(instruction) + '\n' + fixing : '') + (prior ? MERGE_NOTE + prior : '') + (withSchema ? '' : '\n\nReply with only the JSON object, no prose and no code fence.') },
+      ],
+    }],
+  });
+  try {
+    let message;
+    if (!schemaSupported) {
+      message = await request(false);
+    } else {
+      try {
+        message = await request(true);
+      } catch (err) {
+        // The API caps the size of the grammar it compiles from a schema; fall back to plain JSON text.
+        if (err instanceof Anthropic.BadRequestError && /grammar/i.test(err.message)) {
+          console.warn('Structured output schema rejected; using plain JSON output from now on.');
+          schemaSupported = false;
+          message = await request(false);
+        } else {
+          throw err;
+        }
+      }
+    }
+
+    if (message.stop_reason === 'refusal') {
+      const detail = message.stop_details && message.stop_details.explanation;
+      return finish(422, { error: `The model declined to analyze this image.${detail ? ' ' + detail : ''}` });
+    }
+    if (message.stop_reason === 'max_tokens') {
+      return finish(502, { error: 'The analysis was cut off before it finished. Try a closer shot of a smaller part of the circuit.' });
+    }
+    const text = message.content.filter((b) => b.type === 'text').map((b) => b.text).join('').trim();
+    const result = extractJson(text);
+    if (!result) return finish(502, { error: 'The model returned something that was not valid JSON. Try again.' });
+    const iterations = (message.usage && message.usage.iterations) || [];
+    if (want === 'describe') return finish(200, { description: asString(result.description).trim(), question: asString(result.question).trim(), answer: asString(result.answer).trim(), model: message.model, ms: Date.now() - started });
+    if (want === 'chat') {
+      const changed = result.changed === true && result.circuit && Array.isArray(result.circuit.components) && result.circuit.components.length > 0;
+      return finish(200, { reply: asString(result.reply).trim(), changed, result: changed ? normalize({ kind: 'schematic', circuit: result.circuit }) : null, model: message.model, ms: Date.now() - started });
+    }
+    return finish(200, {
+      result: (() => { const r = normalize(result); if (corrected) r.circuit = JSON.parse(corrected); return r; })(),
+      model: message.model,
+      served_by_fallback: iterations.some((i) => i && i.type === 'fallback_message'),
+      ms: Date.now() - started,
+      usage: message.usage && {
+        input: message.usage.input_tokens,
+        output: message.usage.output_tokens,
+        cache_read: message.usage.cache_read_input_tokens || 0,
+      },
+    });
+  } catch (err) {
+    if (err instanceof Anthropic.AuthenticationError) return finish(401, { error: 'The Anthropic API key was rejected. Check ANTHROPIC_API_KEY.' });
+    if (err instanceof Anthropic.RateLimitError) return finish(429, { error: 'Rate limited by the Anthropic API. Wait a moment and try again.' });
+    if (err instanceof Anthropic.BadRequestError) return finish(400, { error: `The API rejected the request: ${err.message}` });
+    if (err instanceof Anthropic.APIConnectionError) return finish(502, { error: 'Could not reach the Anthropic API. Check the network and try again.' });
+    if (err instanceof Anthropic.APIError) return finish(502, { error: `Anthropic API error (${err.status}): ${err.message}` });
+    console.error(err);
+    return finish(500, { error: 'Unexpected server error.' });
+  }
+};

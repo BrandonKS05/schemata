@@ -1,0 +1,73 @@
+{
+  "name": "schemata",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Desktop app: point the camera at a circuit (paper sketch, breadboard, PCB, or a lone resistor) and get a clean schematic, a parts list and an analysis you can save.",
+  "scripts": {
+    "start": "env -u ELECTRON_RUN_AS_NODE electron .",
+    "dev": "node scripts/dev.js",
+    "build:mac": "npm run build:deskview && env -u ELECTRON_RUN_AS_NODE electron-builder --mac",
+    "install:mac": "npm run build:mac && node scripts/install-mac.js",
+    "pack": "env -u ELECTRON_RUN_AS_NODE electron-builder --mac --dir",
+    "build:deskview": "swiftc -O -target arm64-apple-macos14 -Xlinker -sectcreate -Xlinker __TEXT -Xlinker __info_plist -Xlinker native/deskview-Info.plist -o build/deskview native/deskview.swift"
+  },
+  "dependencies": {
+    "@anthropic-ai/sdk": "latest"
+  },
+  "license": "UNLICENSED",
+  "devDependencies": {
+    "electron": "29.4.6",
+    "electron-builder": "24.13.3"
+  },
+  "main": "electron/main.js",
+  "build": {
+    "appId": "com.brandonlee.circuitscanner",
+    "productName": "Schemata",
+    "directories": {
+      "output": "dist",
+      "buildResources": "build"
+    },
+    "files": [
+      "electron/**",
+      "lib/**",
+      "api/**",
+      "public/**",
+      "package.json"
+    ],
+    "afterPack": "build/afterPack.js",
+    "afterAllArtifactBuild": "build/afterAll.js",
+    "mac": {
+      "category": "public.app-category.education",
+      "target": [
+        {
+          "target": "dmg",
+          "arch": [
+            "arm64"
+          ]
+        },
+        {
+          "target": "zip",
+          "arch": [
+            "arm64"
+          ]
+        }
+      ],
+      "icon": "build/icon.icns",
+      "identity": null,
+      "darkModeSupport": true,
+      "extendInfo": {
+        "NSCameraUsageDescription": "Schemata reads the page under the Desk View camera."
+      }
+    },
+    "dmg": {
+      "artifactName": "${productName}-${version}-${arch}.${ext}"
+    },
+    "asar": false,
+    "extraFiles": [
+      {
+        "from": "build/deskview",
+        "to": "MacOS/deskview"
+      }
+    ]
+  }
+}

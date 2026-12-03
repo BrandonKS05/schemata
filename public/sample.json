@@ -1,0 +1,51 @@
+{
+  "kind": "schematic",
+  "title": "Switched LED with current-limiting resistor",
+  "summary": "A 9 V battery drives a red LED through a 330 Ω resistor, with a single-pole switch in series. The battery negative is tied to ground.",
+  "confidence": 0.92,
+  "circuit": {
+    "components": [
+      { "id": "V1", "type": "battery", "value": "9 V", "x": 14, "y": 32, "rotation": 90, "notes": "" },
+      { "id": "S1", "type": "switch", "value": "SPST", "x": 34, "y": 14, "rotation": 0, "notes": "Drawn open" },
+      { "id": "R1", "type": "resistor", "value": "330 Ω", "x": 54, "y": 14, "rotation": 0, "notes": "" },
+      { "id": "D1", "type": "led", "value": "red LED", "x": 74, "y": 32, "rotation": 90, "notes": "Anode toward R1" },
+      { "id": "J1", "type": "junction", "value": "", "x": 44, "y": 50, "rotation": 0, "notes": "" },
+      { "id": "GND1", "type": "ground", "value": "", "x": 44, "y": 54, "rotation": 0, "notes": "" }
+    ],
+    "wires": [
+      { "from": "V1.1", "to": "S1.1", "via": [] },
+      { "from": "S1.2", "to": "R1.1", "via": [] },
+      { "from": "R1.2", "to": "D1.1", "via": [] },
+      { "from": "D1.2", "to": "J1.1", "via": [] },
+      { "from": "V1.2", "to": "J1.1", "via": [] },
+      { "from": "J1.1", "to": "GND1.1", "via": [] }
+    ],
+    "labels": []
+  },
+  "parts": [
+    { "ref": "V1", "name": "Battery", "value": "9 V", "qty": 1, "notes": "PP3 style" },
+    { "ref": "S1", "name": "Switch", "value": "SPST", "qty": 1, "notes": "" },
+    { "ref": "R1", "name": "Resistor", "value": "330 Ω", "qty": 1, "notes": "" },
+    { "ref": "D1", "name": "LED", "value": "red, 5 mm", "qty": 1, "notes": "" }
+  ],
+  "analysis": {
+    "facts": [
+      { "label": "LED current (switch closed)", "value": "≈ 21 mA", "how": "I = (9 V − 2.0 V) / 330 Ω, assuming a red LED forward drop of about 2.0 V" },
+      { "label": "Resistor power", "value": "≈ 0.15 W", "how": "P = I²R = (0.021 A)² × 330 Ω; a ¼ W resistor is fine" },
+      { "label": "Voltage across R1", "value": "≈ 7.0 V", "how": "V_R = 9 V − 2.0 V (KVL around the single loop)" }
+    ],
+    "nodes": [
+      { "name": "N1 (battery +)", "pins": ["V1.1", "S1.1"] },
+      { "name": "N2", "pins": ["S1.2", "R1.1"] },
+      { "name": "N3", "pins": ["R1.2", "D1.1"] },
+      { "name": "GND", "pins": ["D1.2", "V1.2", "GND1.1"] }
+    ],
+    "observations": [
+      "Single series loop: the same current flows through every part.",
+      "21 mA is a typical brightness for a 5 mm indicator LED; 470 Ω would give a gentler 15 mA."
+    ],
+    "warnings": []
+  },
+  "resistor": null,
+  "board": null
+}

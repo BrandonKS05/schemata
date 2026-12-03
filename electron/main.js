@@ -53,7 +53,6 @@ function settingsView() {
     effort: process.env.CLAUDE_EFFORT || DEFAULTS.CLAUDE_EFFORT,
     liveFast: process.env.LIVE_FAST === '1',
     capture: captureSource(),
-    assist: assistOn(),
     camera: cfg.CAMERA_DEVICE || '',
     cameras: cameraList(),
     models: MODELS,
@@ -103,9 +102,17 @@ app.whenReady().then(async () => {
           return { title: document.title, bridge: typeof window.schemata, gear: !document.getElementById('settingsBtn').hidden,
                    schematic: typeof window.Schematic, apiStatus: r.status, deskStream, hasKey: !!st.hasKey, keyFromConfig: !!st.keyFromConfig, model: st.model, effort: st.effort };
         })()`);
-        console.log('SMOKE ' + JSON.stringify({ url: serverUrl, packaged: app.isPackaged, ax: axTrusted(false), ...probe }));
-        if (process.env.SCHEMATA_SMOKE === 'assist') console.log('SMOKE_ASSIST ' + JSON.stringify(await deskAssist({ dump: true })));
+        console.log('SMOKE ' + JSON.stringify({ url: serverUrl, packaged: app.isPackaged, ...probe }));
+        if (process.env.SCHEMATA_SMOKE === 'dvprobe') {   // the helper's measured test of the Desk View camera's own controls
+          console.log('SMOKE_DVPROBE ' + await new Promise((resolve) => execFile(DESKVIEW, ['dvprobe'].concat(String(process.env.SCHEMATA_SMOKE_ARGS || '').split(' ').filter(Boolean)),
+            { timeout: 100000, maxBuffer: 8 << 20 }, (err, stdout, stderr) => resolve(String(stdout).trim() + (err ? ' ERR ' + String(err.message).split('\n')[0] : '') + ' LOG ' + String(stderr).trim().slice(-3000)))));
+        }
         if (process.env.SCHEMATA_SMOKE === 'desk') {
+          if (process.env.SCHEMATA_SMOKE_KICK) {   // mid-run, put the camera on its set-up picture as Apple's Desk View app does: the helper should bring the desk back
+            await new Promise((r) => setTimeout(r, 4000));
+            console.log('SMOKE_KICK ' + await new Promise((resolve) => execFile(DESKVIEW, ['dvprobe', '--only', 'kick', '--alone'], { timeout: 30000 },
+              (err, stdout) => resolve(String(stdout).trim() + (err ? ' ERR ' + String(err.message).split('\n')[0] : '')))));
+          }
           await new Promise((r) => setTimeout(r, Number(process.env.SCHEMATA_SMOKE_WAIT || 7000)));
           const d = await win.webContents.executeJavaScript(`(() => { const c = document.getElementById('frame'), m = document.getElementById('cameraMsg');
             return { w: c.width, h: c.height, hidden: c.hidden, msg: m.textContent, msgHidden: m.hidden, data: c.width ? c.toDataURL('image/jpeg', 0.8) : '' }; })()`);
@@ -144,7 +151,6 @@ ipcMain.handle('settings:save', (event, patch) => {
   if (EFFORTS.includes(patch.effort)) cfg.CLAUDE_EFFORT = patch.effort;
   if (typeof patch.liveFast === 'boolean') cfg.LIVE_FAST = patch.liveFast ? '1' : '0';
   if (CAPTURES.includes(patch.capture)) cfg.CAPTURE_SOURCE = patch.capture;
-  if (typeof patch.assist === 'boolean') cfg.DESK_ASSIST = patch.assist ? '1' : '0';
   if (typeof patch.camera === 'string') { if (patch.camera) cfg.CAMERA_DEVICE = patch.camera.slice(0, 200); else delete cfg.CAMERA_DEVICE; }
   writeConfig(cfg);
   applyConfig(cfg);
@@ -216,6 +222,7 @@ function cameraStop() {
 async function cameraStart(opts) {
   opts = opts && typeof opts === 'object' ? opts : {};
   cameraStop();
+  if (process.env.SCHEMATA_SMOKE === 'dvprobe') return { ok: false, code: 'nohelper' };   // that check runs the camera itself
   if (process.platform !== 'darwin' || !fs.existsSync(DESKVIEW)) return { ok: false, code: 'nohelper' };
   let perm = cameraPermission();
   if (perm === 'not-determined') perm = (await systemPreferences.askForMediaAccess('camera')) ? 'granted' : 'denied';
@@ -258,7 +265,7 @@ ipcMain.handle('camera:stop', () => { cameraStop(); });
 ipcMain.handle('camera:send', (event, obj) => (obj && typeof obj === 'object' && ['set', 'reset', 'still', 'corners'].includes(obj.cmd) ? camSend(obj) : false));
 ipcMain.handle('camera:list', () => cameraList());
 ipcMain.handle('camera:permission', () => cameraPermission());
-ipcMain.handle('app:openPrivacy', (event, pane) => shell.openExternal('x-apple.systempreferences:com.apple.preference.security?Privacy_' + ({ screen: 'ScreenCapture', accessibility: 'Accessibility' }[pane] || 'Camera')));
+ipcMain.handle('app:openPrivacy', (event, pane) => shell.openExternal('x-apple.systempreferences:com.apple.preference.security?Privacy_' + (pane === 'screen' ? 'ScreenCapture' : 'Camera')));
 ipcMain.handle('app:info', () => ({ version: app.getVersion(), platform: process.platform, packaged: app.isPackaged, capture: captureSource(), deskView: deskviewCheck() }));
 ipcMain.handle('deskview:check', () => deskviewCheck());
 ipcMain.handle('deskview:lastError', () => lastDeskError);
@@ -267,35 +274,6 @@ ipcMain.handle('deskview:open', () => new Promise((resolve) => {
   if (process.platform !== 'darwin') return resolve({ ok: false });
   execFile('open', ['-g', '-a', DESK_VIEW_APP], (err) => resolve({ ok: !err, reason: err ? err.message : '' }));
 }));
-// Apple's Desk View app, set up for the user (Settings → Apple's Desk View): the helper opens it in the background,
-// zooms its viewing area all the way out and presses Start Desk View, through the Accessibility API. macOS lets only
-// an app the user has switched on under Privacy & Security → Accessibility do that; the helper is this app's child,
-// so the app's grant covers it. Not allowed yet: the helper touches nothing and the page asks once.
-const axTrusted = (prompt) => (process.platform === 'darwin' ? systemPreferences.isTrustedAccessibilityClient(!!prompt) : false);
-const assistOn = () => !SMOKE && readConfig().DESK_ASSIST !== '0';
-let assistBusy = null;
-function deskAssist(opts) {
-  if (process.platform !== 'darwin' || !fs.existsSync(DESKVIEW)) return Promise.resolve({ ok: false, supported: false });
-  if (assistBusy) return assistBusy;
-  const args = ['deskapp', '--launch', '--start', '--zoom', 'out'].concat(opts && opts.dump ? ['--dump'] : []);
-  assistBusy = new Promise((resolve) => {
-    execFile(DESKVIEW, args, { timeout: 25000 }, (err, stdout) => {
-      assistBusy = null;
-      let r = null;
-      try { r = JSON.parse(String(stdout).trim().split('\n').pop()); } catch {}
-      resolve(r ? { ok: !err, supported: true, ...r } : { ok: false, supported: true, error: err ? err.message : 'no answer' });
-    });
-  });
-  return assistBusy;
-}
-ipcMain.handle('desk:assist', () => deskAssist());
-ipcMain.handle('desk:assistAllowed', () => ({ on: assistOn(), trusted: axTrusted(false) }));
-// The macOS question (it adds this app to the Accessibility list), and the list itself for when the question was answered before.
-ipcMain.handle('desk:assistAsk', () => {
-  const trusted = axTrusted(true);
-  if (!trusted) shell.openExternal('x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility');
-  return { trusted };
-});
 // macOS applies a fresh Screen Recording grant only to a newly started app.
 ipcMain.handle('app:relaunch', () => { cameraStop(); app.relaunch(); app.exit(0); });
 // Live scan auto-save: write the PNG straight into Pictures/Schemata without a dialog per scan.

@@ -19,9 +19,6 @@ telling the AI what to change, and save it as a PNG.
 4. Allow the **Camera** when macOS asks (System Settings → Privacy & Security → Camera). macOS remembers
    it per signing certificate, not per build. The old way of getting the picture, capturing the Desk View
    app's window, is still there under Settings → Picture and needs **Screen Recording** instead.
-5. Optional: allow **Accessibility** when the note under the picture asks. It lets Schemata open Apple's
-   Desk View app, zoom it out and press Start Desk View for you. The code that uses it only ever talks
-   to the Desk View app.
 
 Click the ⚙️ button any time to change the key, the model (Opus 5.5 or Sonnet 5.5) or the effort.
 Low effort is the default: on a printed transistor stage Opus at low effort drew the whole circuit
@@ -32,13 +29,16 @@ with the right values in 10–16 s, medium took about 30 s, and Sonnet misread a
 1. **Live Desk View.** Put the paper on the desk in front of the Mac. Schemata runs the Mac's
    Desk View camera itself (the same top-down picture Apple's Desk View app shows, at its full 1920×1440),
    finds the sheet of paper in it and shows that sheet flattened, square-on and lightly sharpened, so the
-   reader gets the page and nothing else. It never uses the front camera on its own. Schemata also sets
-   up **Apple's Desk View app** for you (the one behind the menu bar's green camera icon → Desk View…):
-   it opens it in the background, zooms its viewing area all the way out and presses **Start Desk
-   View**, so there is nothing to click there. macOS allows that only after you switch Schemata on under
-   Privacy & Security → Accessibility; a note under the picture asks once, and Settings → Apple's Desk
-   View turns it off. Settings → Picture switches to the old way, capturing the **Desk View app's**
-   window, and Settings → Camera picks another Desk View camera (an iPhone's) if there is one. The page's corners are
+   reader gets the page and nothing else. It never uses the front camera on its own. Schemata **starts
+   Desk View itself**: there is nothing to open or press in Apple's Desk View app (the one behind the menu
+   bar's green camera icon → Desk View…), and no extra permission. What Apple's **Start Desk View** button
+   does is switch the camera from its set-up picture (everything the camera sees, you included) to the
+   desk; Schemata makes that switch when it starts and again within a frame whenever the camera lands back
+   on the set-up picture (opening Apple's app does that), and a set-up frame is never shown or read. The
+   zoom on Apple's set-up screen only magnifies the picture inside Apple's own window: Schemata always
+   gets the whole desk area, the same as that zoom all the way out. Settings → Picture switches to the
+   old way, capturing the **Desk View app's** window, and Settings → Camera picks another Desk View
+   camera (an iPhone's) if there is one. The page's corners are
    tracked between looks: small jitter is ignored, a hand over a corner or an edge does not move the
    page, a sheet that slides is followed smoothly, a sheet of another size has to stay put for a moment
    before it counts, and a page that disappears is held for a few seconds before the view goes back to
@@ -239,22 +239,31 @@ tried as a way to aim at the desk: it frames the face whenever one is in view an
 below it, so the picture was the person, not the desk. The Desk View camera is the only public top-down
 feed, and the helper picks it first.
 
-**Apple's Desk View app, set up by Schemata.** `deskview deskapp --launch --start --zoom out` drives the
-Desk View app (`com.apple.DeskCam`, in `/System/Library/CoreServices/Applications`) through the
-Accessibility API: it opens it with `open -g` (in the background), clicks through the first-run intro,
-presses the View menu's Zoom Out until it greys out and presses Start Desk View, once. Menu items are
-found by the identifiers in the app's own menu (`DCADeskViewSetupMenuItemIdentifier`,
-`DCAZoomOutMenuItemIdentifier`, …: the same in every language); the setup screen's button by its title,
-read in every language from the app's `DCAStrings.loctable`. That button is the proof of the setup
-screen; the menu item's title (Start Desk View / Return to Setup) is the second witness, and since that
-item toggles, it is pressed at most once a run. The answer is one JSON line (`trusted`, `state`: intro,
-setup, started or unknown, `pressed`, `zoomed`, what was found; `--dump` adds the controls it saw).
-Without the Accessibility grant it exits 6 and touches nothing. `electron/main.js` runs it as
-`desk:assist` when the camera comes up (at most once in 20 s), `desk:assistAsk` puts up the macOS
-question and opens the Accessibility list, and the page shows the note under the picture until the grant
-is there (`DESK_ASSIST` in the settings file turns the whole thing off). The helper is the app's child,
-so the app's grant covers it. `SCHEMATA_SMOKE=assist` runs it once with `--dump` and prints
-`SMOKE_ASSIST`.
+**Desk View, started by Schemata.** "Start Desk View" is not something Apple's Desk View app does to
+itself: it is a setting of the Desk View camera, which AVFoundation has but does not list.
+`deskViewCameraMode` is 1 for the set-up picture (the whole field of view) and 2 for the desk, flattened;
+any process may set it, it holds for every app reading the camera (Apple's app puts it back to 2 when it
+quits for that reason), and with `transportLayerAttachmentsDeliveryEnabled` on, every frame carries
+`OutputType` (1 or 2), `TransformIsValid` and `TransformMatrix` as attachments. So `capture` sets mode 2
+after the session starts, reads `OutputType` from each frame, and when one says 1 it drops the frame and
+sets mode 2 again (at most once a second); status carries `desk: {out, valid, starts}`, and the page logs
+"Desk View started by Schemata" when `starts` goes up. The camera works with the Desk View app closed.
+The helper also reads the display's hinge angle from the HID sensor some MacBooks have (`lid` in status,
+shown in the ⌥D readout; Apple's guidance for a MacBook is an upright screen), which needs no permission.
+The zoom is another matter: Apple's app scales its own preview layer by the zoom factor while the desk is
+showing, so its zoom is a magnifier, not a camera setting. The camera does have a
+`deskViewCameraZoomFactor` (1 to 2 on a Mac's own camera), but setting it changes nothing in the frames:
+a frame at 1 and a frame at 2 a second apart correlate at 0.92 to 0.999 with no change of scale, set in
+the desk picture or on the way through the set-up picture. All of that is what `deskview dvprobe`
+measures (numbers only: mean differences from the first frame, the best-fitting magnification, what a
+second reader of the camera sees meanwhile). It needs the camera, so it runs inside the app:
+`SCHEMATA_SMOKE=dvprobe` with `SCHEMATA_SMOKE_ARGS="--only zoomab --alone"` (or `mode`, `zoom`) prints
+`SMOKE_DVPROBE`. `SCHEMATA_SMOKE=desk SCHEMATA_SMOKE_KICK=1` is the end-to-end check: mid-run a second
+helper puts the camera on its set-up picture, and the answer lists the picture type it saw every quarter
+second afterwards (all 2 when the running capture brought the desk back at once) while `SMOKE_DESK`
+shows `desk.starts` at 1. Driving Apple's app through the Accessibility API (open it, press its buttons)
+was built first and removed: it needed a permission and a window, for the same camera setting.
+
 
 **Page setup.** While the setup is open the app sends `warp: false`, so the helper streams the whole
 desk, and draws the corners from each status as an SVG outline with four draggable handles over the
@@ -298,13 +307,13 @@ after which macOS asks for the camera once more.
 
 The app must be launched through LaunchServices (`open -a`, Finder, Dock): macOS attributes the
 helper's camera and screen-recording requests to the responsible process, and a binary started from a
-shell is denied without a prompt. `CIRCUIT_SCANNER_SMOKE=desk` (via `open -n --env …`) runs a hidden launch check
+shell is denied without a prompt. `SCHEMATA_SMOKE=desk` (via `open -n --env …`) runs a hidden launch check
 in a throwaway config directory, so it reports no key even when the real app has one.
 
 ## Layout
 
 - `electron/main.js` – window, settings storage, runs the camera helper and forwards its frames, or picks the Desk View window for the page's display-media request, starts the local server on a random port
-- `native/deskview.swift` – the camera helper: `capture` (Desk View camera → page found with Vision → corners tracked → flattened with Core Image → still frames averaged on the GPU → sharpened → JPEG stream plus stacked stills), `list`, `find` (the Desk View app's window), `warp` (file test), `selftest` (tracking scenes), `stacktest` (stacking on a file), `deskapp` (opens Apple's Desk View app, zooms it out and presses Start through the Accessibility API); needs the Swift toolchain, `npm run build:deskview`
+- `native/deskview.swift` – the camera helper: `capture` (Desk View camera → page found with Vision → corners tracked → flattened with Core Image → still frames averaged on the GPU → sharpened → JPEG stream plus stacked stills), `list`, `find` (the Desk View app's window), `warp` (file test), `selftest` (tracking scenes), `stacktest` (stacking on a file), `dvprobe` (a measured test of the Desk View camera's own settings); needs the Swift toolchain, `npm run build:deskview`
 - `native/probe-cameras.swift` – one-off probe of every camera and format on this Mac
 - `electron/preload.js` – exposes the settings, camera, Desk View and save-file bridges to the page
 - `lib/server.js` – static files + `/api/analyze`

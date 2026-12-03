@@ -55,10 +55,6 @@
         </div>
         <div class="setup-note">Drag a corner of the outline if it is off. A usable outline that holds still for a second is used on its own.</div>
       </div>
-      <div class="assist" id="assist" hidden>
-        <span id="assistText"></span>
-        <button class="btn small primary" id="assistAllow">Allow…</button><button class="btn small" id="assistLater">Not now</button>
-      </div>
       <div class="dbg" id="dbg" hidden>
         <div class="dbg-h"><span>Camera tuning</span><span class="dbg-stat" id="dbgStat">—</span><button class="btn small" id="dbgForget" title="Drop the page corners and find the page again">Forget page</button><button class="btn small" id="dbgDefaults">Defaults</button></div>
         <div class="dbg-grid" id="dbgGrid"></div>
@@ -170,12 +166,6 @@
           <select id="setCapture">
             <option value="camera">Desk View camera, page found and flattened by Schemata</option>
             <option value="window">Desk View app window (the old way)</option>
-          </select>
-        </label>
-        <label class="field">Apple's Desk View
-          <select id="setAssist">
-            <option value="1">Schemata opens it, zooms out and presses Start for me</option>
-            <option value="0">Leave it alone</option>
           </select>
         </label>
         <label class="field" id="setCameraField">Camera

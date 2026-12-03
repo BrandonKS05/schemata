@@ -13,13 +13,11 @@
 //                                      {"cmd":"corners","corners":[[x,y],…]} (the page's corners as the user dragged
 //                                      them: top-left, top-right, bottom-right, bottom-left, 0–1, origin top-left),
 //                                      {"cmd":"quit"}.
-//   deskview deskapp [--launch] [--start] [--zoom out] [--dump] [--prompt]
-//                                      sets up Apple's Desk View app for the user through the Accessibility API:
-//                                      opens it in the background (--launch), zooms its viewing area all the way out
-//                                      (--zoom out) and presses Start Desk View (--start); prints one JSON line with
-//                                      what it found and did (--dump adds the controls it saw). Exit 6: the app is
-//                                      not allowed under Privacy & Security → Accessibility (--prompt asks macOS to
-//                                      put the question up), 7: Desk View is not running, 8: not started.
+//   deskview dvprobe [--only zoom|mode|zoomab|kick] [--alone]
+//                                      a measured test of the Desk View camera's own settings (see "the Desk View
+//                                      camera's own controls" below): sets them in turn and prints, as numbers only,
+//                                      how the frames changed. Needs the camera, so it runs inside the app
+//                                      (SCHEMATA_SMOKE=dvprobe).
 //   deskview warp IN.jpg OUT.jpg       runs the same page detection and flattening once on a picture file (a test
 //                                      of the pipeline that needs no camera) and prints the status as JSON.
 //   deskview selftest                  runs the corner tracking through made-up scenes and prints what it decided.
@@ -29,6 +27,10 @@
 // on the GPU; regions that differ from the average (a moving hand, a pen) are left out; a change that persists (new
 // ink, the hand resting) restarts the average. A stacked still goes to the app after `stackMin` frames and again at
 // `stackMax` (type 'K': a 2-byte header length, a JSON header, the JPEG), or whenever the app asks ({"cmd":"still"}).
+// Desk View is started here: the Desk View camera has a set-up picture (everything it sees) and the desk picture, and
+// which one comes out is a setting of the camera that Apple's Desk View app flips with its Start Desk View button.
+// `capture` asks for the desk itself and again whenever a frame turns out to be the set-up picture (those frames are
+// dropped, never shown or read), so nobody has to open Apple's app or press anything.
 // Camera permission belongs to the app: the helper runs inside the app bundle, so macOS attributes its camera use to
 // Schemata. Listing windows and cameras needs no permission. Build: npm run build:deskview.
 import AppKit
@@ -36,6 +38,7 @@ import AVFoundation
 import CoreImage
 import CoreImage.CIFilterBuiltins
 import Foundation
+import IOKit.hid
 import Metal
 import Vision
 
@@ -352,6 +355,15 @@ final class Engine: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate {
     return l.outputImage?.cropped(to: CGRect(origin: .zero, size: size))
   }
   var sink: ((Data) -> Void)? = nil    // where finished JPEGs go when not to stdout (the `warp` test)
+  // Desk View, started here (see "the Desk View camera's own controls")
+  var device: AVCaptureDevice? = nil
+  var deskCam = false                  // a Desk View camera: it has the set-up / desk setting
+  var deskOut = 0                      // the picture the last frame was: 1 = set up, 2 = the desk, 0 = it did not say
+  var deskValid = true                 // the camera can place the desk in its view
+  var deskStarts = 0                   // how often the camera was found on its set-up picture and switched to the desk
+  var deskAsked = Date.distantPast
+  var lidAngle = -1                    // the screen's hinge angle in degrees, where the Mac has that sensor
+  var lidAt = Date.distantPast
   // state
   var frames = 0
   var lastFrameAt = Date.distantPast   // the Desk View camera ignores the frame-duration setting and sends 30 fps: thin it to `fps` here
@@ -397,9 +409,27 @@ final class Engine: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate {
     out.setSampleBufferDelegate(self, queue: queue)
     guard session.canAddOutput(out) else { throw NSError(domain: "deskview", code: 2, userInfo: [NSLocalizedDescriptionKey: "The video output could not be added."]) }
     session.addOutput(out)
+    device = d
+    deskCam = d.deviceType == .deskViewCamera
+    if deskCam { DeskCam.wantFrameInfo(d) }   // every frame then says which picture it is
     session.commitConfiguration()
     session.startRunning()
-    status(["type": "ready", "device": d.localizedName, "uid": d.uniqueID, "w": frameW, "h": frameH, "fps": fps, "params": params])
+    if deskCam { DeskCam.setMode(d, 2) }      // Start Desk View
+    status(["type": "ready", "device": d.localizedName, "uid": d.uniqueID, "w": frameW, "h": frameH, "fps": fps, "deskCam": deskCam, "params": params])
+  }
+  // Is this frame the desk? A set-up frame (the whole view: Apple's Desk View app is on its set-up screen, or was left
+  // there) is not: the camera is asked for the desk, at most once a second, and the frame is dropped.
+  func deskFrame(_ sb: CMSampleBuffer, _ now: Date) -> Bool {
+    let info = DeskCam.frameInfo(sb)
+    if let v = info["TransformIsValid"] as? NSNumber { deskValid = v.boolValue }
+    guard let t = (info["OutputType"] as? NSNumber)?.intValue else { return true }
+    deskOut = t
+    if t != 1 { return true }
+    if now.timeIntervalSince(deskAsked) >= 1.0, let d = device {
+      deskAsked = now
+      if DeskCam.setMode(d, 2) { deskStarts += 1; log("Desk View started: the camera was on its set-up picture") }
+    }
+    return false
   }
 
   func captureOutput(_ output: AVCaptureOutput, didOutput sb: CMSampleBuffer, from connection: AVCaptureConnection) {
@@ -407,6 +437,10 @@ final class Engine: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate {
     let arrived = Date()
     if arrived.timeIntervalSince(lastFrameAt) < 0.9 / fps { return }
     lastFrameAt = arrived
+    if deskCam && !deskFrame(sb, arrived) {
+      if arrived.timeIntervalSince(lastStatus) >= 0.2 { lastStatus = arrived; sendStatus() }
+      return
+    }
     frames += 1
     let w = CVPixelBufferGetWidth(pb), h = CVPixelBufferGetHeight(pb)
     if frameW != w || frameH != h { frameW = w; frameH = h }
@@ -499,6 +533,10 @@ final class Engine: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate {
                               "detectMs": (tDetect * 10).rounded() / 10, "renderMs": (tRender * 10).rounded() / 10, "stackMs": (tStack * 10).rounded() / 10, "out": [outW, outH], "frames": frames]
     for (k, v) in track.status(CGFloat(frameW), CGFloat(frameH)) { obj[k] = v }
     for (k, v) in stack.status() { obj[k] = v }
+    if deskCam { obj["desk"] = ["out": deskOut, "valid": deskValid, "starts": deskStarts] }
+    let now = Date()
+    if now.timeIntervalSince(lidAt) >= 0.5 { lidAt = now; lidAngle = Lid.shared.angle ?? -1 }
+    if lidAngle >= 0 { obj["lid"] = lidAngle }
     status(obj)
   }
 
@@ -539,179 +577,433 @@ final class Engine: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate {
   }
 }
 
-// ---- Apple's Desk View app, set up for the user
-// The Desk View app (the menu bar's camera menu → Desk View…) opens on a setup screen: a zoom control for the viewing
-// area and a Start Desk View button. `deskapp` does those steps for the user through the Accessibility API: it opens
-// the app in the background if it is not running, clicks through the first-run intro, zooms the viewing area all
-// the way out and presses Start Desk View. Menu items are found by the identifiers Apple gave them (the same in
-// every language), buttons by their titles, read in every language from the app's own string table. macOS allows
-// this only to an app the user has switched on under Privacy & Security → Accessibility (the helper is covered by
-// the app that runs it); without that nothing is touched and the answer says trusted: false.
-let deskBundleID = "com.apple.DeskCam"
-func deskRunning() -> NSRunningApplication? {
-  NSRunningApplication.runningApplications(withBundleIdentifier: deskBundleID).first { !$0.isTerminated }
-}
-func deskOpen() {   // in the background: the user's own window stays in front
-  let p = Process()
-  p.executableURL = URL(fileURLWithPath: "/usr/bin/open")
-  p.arguments = ["-g", "-b", deskBundleID]
-  try? p.run(); p.waitUntilExit()
-}
-func axGet(_ e: AXUIElement, _ attr: String) -> CFTypeRef? {
-  var v: CFTypeRef?
-  return AXUIElementCopyAttributeValue(e, attr as CFString, &v) == .success ? v : nil
-}
-func axStr(_ e: AXUIElement, _ attr: String) -> String { (axGet(e, attr) as? String) ?? "" }
-func axNum(_ e: AXUIElement, _ attr: String) -> Double? { (axGet(e, attr) as? NSNumber)?.doubleValue }
-func axKids(_ e: AXUIElement) -> [AXUIElement] { (axGet(e, "AXChildren") as? [AXUIElement]) ?? [] }
-func axPress(_ e: AXUIElement) -> Bool { AXUIElementPerformAction(e, "AXPress" as CFString) == .success }
-struct AXNode { let el: AXUIElement; let role, title, desc, ident: String; let depth: Int }
-func axWalk(_ root: AXUIElement, maxDepth: Int, limit: Int) -> [AXNode] {
-  var out: [AXNode] = [], todo: [(AXUIElement, Int)] = [(root, 0)]
-  while let top = todo.popLast(), out.count < limit {
-    let (e, d) = top
-    out.append(AXNode(el: e, role: axStr(e, "AXRole"), title: axStr(e, "AXTitle"), desc: axStr(e, "AXDescription"), ident: axStr(e, "AXIdentifier"), depth: d))
-    if d < maxDepth { for k in axKids(e).reversed() { todo.append((k, d + 1)) } }
+// ---- the Desk View camera's own controls
+// "Start Desk View" in Apple's Desk View app is a setting of the camera itself, which AVFoundation has but does not
+// list: deskViewCameraMode, 1 = set up (everything the camera sees, the person in front of it included), 2 = the
+// desk, flattened. It belongs to the camera, not to an app: every app reading the Desk View camera gets the picture
+// it selects (which is why Apple's app puts it back to 2 when it quits), and every frame says which picture it is.
+// So this helper starts Desk View itself: no Desk View app, no clicking, no extra permission. The zoom in Apple's
+// app is different: it magnifies the picture inside Apple's own window. The camera has a deskViewCameraZoomFactor
+// too, but changing it leaves the frames exactly as they were (measured with `dvprobe --only zoomab`), so the frames
+// here are always the whole desk area, the same as Apple's zoom all the way out. Everything is read and set by
+// name, so a macOS without these reports them as missing instead of failing.
+enum DeskCam {
+  static func responds(_ d: AVCaptureDevice, _ s: String) -> Bool { d.responds(to: NSSelectorFromString(s)) }
+  static func mode(_ d: AVCaptureDevice) -> Int? {
+    responds(d, "deskViewCameraMode") ? (d.value(forKey: "deskViewCameraMode") as? NSNumber)?.intValue : nil
   }
-  return out
-}
-// The titles of the buttons that matter, in every language the Desk View app ships.
-struct DeskTitles {
-  var start: Set<String> = ["Start Desk View", "Share Desk View"], back: Set<String> = ["Return to Setup"], cont: Set<String> = ["Continue"]
-}
-func deskTitles() -> DeskTitles {
-  var t = DeskTitles()
-  guard let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: deskBundleID)?.appendingPathComponent("Contents/Resources/DCAStrings.loctable"),
-        let data = try? Data(contentsOf: url),
-        let all = (try? PropertyListSerialization.propertyList(from: data, options: [], format: nil)) as? [String: Any] else { return t }
-  for (_, v) in all {
-    guard let lang = v as? [String: Any] else { continue }
-    for k in ["SETUP_BUTTON", "SETUP_SHARE_BUTTON", "SETUP_MENU_BUTTON_DESK_VIEW"] { if let s = lang[k] as? String { t.start.insert(s) } }
-    if let s = lang["SETUP_MENU_BUTTON_SETUP"] as? String { t.back.insert(s) }
-    if let s = lang["INTRO_CONTINUE"] as? String { t.cont.insert(s) }
+  static func modeSupported(_ d: AVCaptureDevice, _ m: Int) -> Bool {
+    let sel = NSSelectorFromString("isDeskViewCameraModeSupported:")
+    guard d.responds(to: sel), responds(d, "setDeskViewCameraMode:"), let meth = class_getInstanceMethod(type(of: d), sel) else { return false }
+    typealias Fn = @convention(c) (AnyObject, Selector, Int) -> Bool
+    return unsafeBitCast(method_getImplementation(meth), to: Fn.self)(d, sel, m)
   }
-  return t
-}
-struct DeskUI {
-  var windows = 0, nodes = 0, contentButtons = 0
-  var startButton: AXUIElement? = nil, continueButton: AXUIElement? = nil, slider: AXUIElement? = nil
-  var menuStart: AXUIElement? = nil, zoomOut: AXUIElement? = nil, zoomIn: AXUIElement? = nil
-  var menuStartTitle = ""
-  var marks: [String: Bool] = [:]   // the app's own options, as ticked in its View menu
-  var state = "unknown"             // intro | setup | started | unknown
-  var dump: [String] = []
-}
-func readDeskUI(_ app: AXUIElement, _ t: DeskTitles, dump: Bool) -> DeskUI {
-  var ui = DeskUI()
-  func line(_ n: AXNode) -> String {
-    String(repeating: " ", count: n.depth) + n.role + (n.title.isEmpty ? "" : " \"\(n.title)\"") + (n.desc.isEmpty ? "" : " (\(n.desc))") + (n.ident.isEmpty ? "" : " #\(n.ident)")
+  @discardableResult static func setMode(_ d: AVCaptureDevice, _ m: Int) -> Bool {
+    guard modeSupported(d, m) else { return false }
+    d.setValue(NSNumber(value: m), forKey: "deskViewCameraMode")
+    return true
   }
-  let wins = (axGet(app, "AXWindows") as? [AXUIElement]) ?? []
-  ui.windows = wins.count
-  for w in wins {
-    for n in axWalk(w, maxDepth: 14, limit: 400) {
-      ui.nodes += 1
-      if dump && ui.dump.count < 260 { ui.dump.append(line(n)) }
-      if n.role == "AXButton" {
-        let sub = axStr(n.el, "AXSubrole")   // the window's own close, minimise and zoom buttons do not count
-        if !["AXCloseButton", "AXMinimizeButton", "AXZoomButton", "AXFullScreenButton"].contains(sub) { ui.contentButtons += 1 }
-        if ui.startButton == nil && (t.start.contains(n.title) || t.start.contains(n.desc)) { ui.startButton = n.el }
-        if ui.continueButton == nil && (t.cont.contains(n.title) || t.cont.contains(n.desc)) { ui.continueButton = n.el }
-      }
-      if n.role == "AXSlider" && ui.slider == nil { ui.slider = n.el }
+  static func zoomSupported(_ d: AVCaptureDevice) -> Bool {
+    responds(d, "isDeskViewCameraZoomFactorSupported") && responds(d, "setDeskViewCameraZoomFactor:") && responds(d, "deskViewCameraZoomFactor")
+      && ((d.value(forKey: "isDeskViewCameraZoomFactorSupported") as? NSNumber)?.boolValue ?? false)
+  }
+  static func zoom(_ d: AVCaptureDevice) -> Double? {
+    responds(d, "deskViewCameraZoomFactor") ? (d.value(forKey: "deskViewCameraZoomFactor") as? NSNumber)?.doubleValue : nil
+  }
+  @discardableResult static func setZoom(_ d: AVCaptureDevice, _ z: Double) -> Bool {
+    guard zoomSupported(d) else { return false }
+    do { try d.lockForConfiguration() } catch { return false }
+    d.setValue(NSNumber(value: min(2.0, max(1.0, z))), forKey: "deskViewCameraZoomFactor")
+    d.unlockForConfiguration()
+    return true
+  }
+  // With this on, every frame carries what the camera knows about its own picture (see `frameInfo`).
+  @discardableResult static func wantFrameInfo(_ d: AVCaptureDevice) -> Bool {
+    guard responds(d, "setTransportLayerAttachmentsDeliveryEnabled:") else { return false }
+    d.setValue(NSNumber(value: true), forKey: "transportLayerAttachmentsDeliveryEnabled")
+    return true
+  }
+  // OutputType: which picture this frame is (1 = set up, 2 = the desk); TransformIsValid: the camera can place the
+  // desk; AutoZoomValue: the zoom Apple's "Auto Zoom" would pick; TransformMatrix: where the desk is in the set-up picture.
+  static func frameInfo(_ sb: CMSampleBuffer) -> [String: Any] {
+    var m: [String: Any] = [:]
+    for k in ["OutputType", "TransformIsValid", "IsFrontFacingCamera", "AutoZoomValue", "TransformMatrix"] {
+      guard let v = CMGetAttachment(sb, key: k as CFString, attachmentModeOut: nil) else { continue }
+      if let n = v as? NSNumber { m[k] = n } else if let a = v as? [NSNumber] { m[k] = a } else { m[k] = String(describing: v) }
+    }
+    return m
+  }
+}
+
+// ---- the display's hinge angle (degrees; about 90 is upright), on Macs that have the sensor. No permission involved.
+final class Lid {
+  static let shared = Lid()
+  private var mgr: IOHIDManager? = nil
+  private var dev: IOHIDDevice? = nil
+  init() {
+    let m = IOHIDManagerCreate(kCFAllocatorDefault, IOOptionBits(kIOHIDOptionsTypeNone))
+    IOHIDManagerSetDeviceMatching(m, ["VendorID": 0x05AC, "ProductID": 0x8104, "UsagePage": 0x0020, "Usage": 0x008A] as CFDictionary)
+    IOHIDManagerOpen(m, IOOptionBits(kIOHIDOptionsTypeNone))
+    mgr = m
+    for d in (IOHIDManagerCopyDevices(m) as? Set<IOHIDDevice>) ?? [] {
+      if IOHIDDeviceOpen(d, IOOptionBits(kIOHIDOptionsTypeNone)) == kIOReturnSuccess, Lid.read(d) != nil { dev = d; break }
+      IOHIDDeviceClose(d, IOOptionBits(kIOHIDOptionsTypeNone))
     }
   }
-  if let bar = axGet(app, "AXMenuBar"), CFGetTypeID(bar) == AXUIElementGetTypeID() {
-    for item in axKids(bar as! AXUIElement).dropFirst() {   // not the Apple menu
-      for n in axWalk(item, maxDepth: 3, limit: 120) where n.role == "AXMenuItem" {
-        ui.nodes += 1
-        let mark = !axStr(n.el, "AXMenuItemMarkChar").isEmpty
-        if dump && ui.dump.count < 260 && !n.title.isEmpty {
-          ui.dump.append("menu: \"\(n.title)\"" + (n.ident.isEmpty ? "" : " #\(n.ident)") + (mark ? " ✓" : "") + (axNum(n.el, "AXEnabled") == 0 ? " (greyed out)" : ""))
+  private static func read(_ d: IOHIDDevice) -> Int? {
+    var report = [UInt8](repeating: 0, count: 8)
+    var len = report.count
+    guard IOHIDDeviceGetReport(d, kIOHIDReportTypeFeature, 1, &report, &len) == kIOReturnSuccess, len >= 3 else { return nil }
+    let a = Int(report[2]) << 8 | Int(report[1])
+    return a <= 360 ? a : nil
+  }
+  var angle: Int? { dev.flatMap { Lid.read($0) } }
+}
+
+// `dvprobe`: a measured test of those controls. It runs the Desk View camera, sets the zoom and the mode in turn and
+// reports, in numbers only (no picture leaves the process), how the frames changed: the mean difference from the
+// first frame, and the magnification and anchor that best map the widest picture onto each other one. A second copy
+// of the helper (`dvprobe --watch`) reads the same camera meanwhile and reports the same differences, which shows
+// whether a setting made in one process changes the picture every other process gets.
+final class ProbeSampler: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate {
+  static let tw = 160, th = 120
+  let session = AVCaptureSession()
+  let queue = DispatchQueue(label: "schemata.probe")
+  let lock = NSLock()
+  var thumb: [Float] = []   // the latest frame as grey, tw × th, 0–255
+  var count = 0, w = 0, h = 0
+  var lastAt = 0.0
+  func start(_ d: AVCaptureDevice) throws {
+    session.beginConfiguration()
+    let input = try AVCaptureDeviceInput(device: d)
+    guard session.canAddInput(input) else { throw NSError(domain: "deskview", code: 1, userInfo: [NSLocalizedDescriptionKey: "The camera input could not be added."]) }
+    session.addInput(input)
+    let out = AVCaptureVideoDataOutput()
+    out.videoSettings = [kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA]
+    out.alwaysDiscardsLateVideoFrames = true
+    out.setSampleBufferDelegate(self, queue: queue)
+    guard session.canAddOutput(out) else { throw NSError(domain: "deskview", code: 2, userInfo: [NSLocalizedDescriptionKey: "The video output could not be added."]) }
+    session.addOutput(out)
+    if wantInfo { infoAsked = DeskCam.wantFrameInfo(d) }
+    session.commitConfiguration()
+    session.startRunning()
+  }
+  var wantInfo = true, infoAsked = false
+  var info: [String: Any] = [:]
+  func captureOutput(_ output: AVCaptureOutput, didOutput sb: CMSampleBuffer, from connection: AVCaptureConnection) {
+    let now = Date().timeIntervalSince1970
+    if now - lastAt < 0.12 { return }
+    guard let pb = CMSampleBufferGetImageBuffer(sb) else { return }
+    lastAt = now
+    let fi = DeskCam.frameInfo(sb)
+    lock.lock(); info = fi; lock.unlock()
+    CVPixelBufferLockBaseAddress(pb, .readOnly)
+    defer { CVPixelBufferUnlockBaseAddress(pb, .readOnly) }
+    // whatever layout the camera hands over: BGRA, a luma plane (420v / 420f), or packed 4:2:2
+    let fmt = CVPixelBufferGetPixelFormatType(pb), planar = CVPixelBufferIsPlanar(pb)
+    guard let base = planar ? CVPixelBufferGetBaseAddressOfPlane(pb, 0) : CVPixelBufferGetBaseAddress(pb) else { return }
+    let W = planar ? CVPixelBufferGetWidthOfPlane(pb, 0) : CVPixelBufferGetWidth(pb), H = planar ? CVPixelBufferGetHeightOfPlane(pb, 0) : CVPixelBufferGetHeight(pb)
+    let bpr = planar ? CVPixelBufferGetBytesPerRowOfPlane(pb, 0) : CVPixelBufferGetBytesPerRow(pb)
+    let kind = planar ? 1 : (fmt == kCVPixelFormatType_32BGRA || fmt == kCVPixelFormatType_32ARGB ? 0 : (fmt == kCVPixelFormatType_422YpCbCr8 ? 2 : (fmt == kCVPixelFormatType_422YpCbCr8_yuvs ? 3 : -1)))
+    let p = base.assumingMemoryBound(to: UInt8.self)
+    let tw = ProbeSampler.tw, th = ProbeSampler.th
+    var t = [Float](repeating: 0, count: tw * th)
+    if kind >= 0 && bpr > 0 {
+      for ty in 0..<th {
+        let y0 = ty * H / th, y1 = max(y0 + 1, (ty + 1) * H / th)
+        for tx in 0..<tw {
+          let x0 = tx * W / tw, x1 = max(x0 + 1, (tx + 1) * W / tw)
+          var sum = 0, n = 0, y = y0
+          while y < y1 {
+            var x = x0
+            while x < x1 {
+              switch kind {
+              case 0: let o = y * bpr + x * 4; sum += Int(p[o]) + 2 * Int(p[o + 1]) + Int(p[o + 2]); n += 4
+              case 1: sum += Int(p[y * bpr + x]); n += 1
+              case 2: sum += Int(p[y * bpr + x * 2 + 1]); n += 1
+              default: sum += Int(p[y * bpr + x * 2]); n += 1
+              }
+              x += 3
+            }
+            y += 3
+          }
+          t[ty * tw + tx] = Float(sum) / Float(max(1, n))
         }
-        switch n.ident {
-        case "DCADeskViewSetupMenuItemIdentifier": ui.menuStart = n.el; ui.menuStartTitle = n.title
-        case "DCAZoomOutMenuItemIdentifier": ui.zoomOut = n.el
-        case "DCAZoomInMenuItemIdentifier": ui.zoomIn = n.el
-        case "DCADeskViewAlwaysShowSetupMenuItemIdentifier": ui.marks["alwaysShowSetup"] = mark
-        case "DCAAutoZoomItemIdentifier": ui.marks["autoZoom"] = mark
-        case "DCAUseAutoZoomDuringSetupItemIdentifier": ui.marks["autoZoomDuringSetup"] = mark
-        default:   // a build of the app without those identifiers: by title
-          if ui.menuStart == nil && (t.start.contains(n.title) || t.back.contains(n.title)) { ui.menuStart = n.el; ui.menuStartTitle = n.title }
-          else if ui.zoomOut == nil && n.title == "Zoom Out" { ui.zoomOut = n.el }
-          else if ui.zoomIn == nil && n.title == "Zoom In" { ui.zoomIn = n.el }
-        }
       }
     }
+    lock.lock(); thumb = t; count += 1; w = W; h = H; format = fmt; rowBytes = bpr; layout = kind; lock.unlock()
   }
-  // The setup screen's own button is the proof of the setup; the menu item's title (Start Desk View / Return to Setup) is second.
-  if ui.startButton != nil { ui.state = "setup" }
-  else if ui.continueButton != nil { ui.state = "intro" }
-  else if t.back.contains(ui.menuStartTitle) { ui.state = "started" }
-  else if t.start.contains(ui.menuStartTitle) { ui.state = "setup" }
-  return ui
-}
-// The widest viewing area: Zoom Out until it greys out; the slider is the fallback where the menu item is missing.
-func deskZoomOut(_ ui: DeskUI) -> Int {
-  var n = 0
-  if let z = ui.zoomOut {
-    for _ in 0..<40 {
-      if axNum(z, "AXEnabled") == 0 { break }
-      if !axPress(z) { break }
-      n += 1; usleep(40_000)
-    }
-  } else if let s = ui.slider, let lo = axNum(s, "AXMinValue"), let v = axNum(s, "AXValue"), v > lo,
-            AXUIElementSetAttributeValue(s, "AXValue" as CFString, NSNumber(value: lo)) == .success { n = 1 }
-  return n
-}
-// deskview deskapp [--launch] [--start] [--zoom out] [--dump] [--prompt]: one JSON line with what was found and done.
-func deskApp(_ args: [String]) -> Int32 {
-  let wantStart = args.contains("--start"), wantLaunch = args.contains("--launch"), wantDump = args.contains("--dump")
-  var zoom = "keep"
-  if let i = args.firstIndex(of: "--zoom"), i + 1 < args.count { zoom = args[i + 1] }
-  var out: [String: Any] = ["type": "deskapp"]
-  let trusted = AXIsProcessTrustedWithOptions([kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: args.contains("--prompt")] as CFDictionary)
-  out["trusted"] = trusted
-  out["running"] = deskRunning() != nil
-  guard trusted else { printJSON(out); return 6 }   // not allowed: nothing is opened or pressed
-  var launched = false
-  if deskRunning() == nil {
-    guard wantLaunch else { printJSON(out); return 7 }
-    deskOpen(); launched = true
+  var format: OSType = 0, rowBytes = 0, layout = -1
+  func snap() -> (t: [Float], n: Int, w: Int, h: Int) { lock.lock(); defer { lock.unlock() }; return (thumb, count, w, h) }
+  func lastInfo() -> [String: Any] { lock.lock(); defer { lock.unlock() }; return info }
+  // the frame as a few numbers: the mean grey of each cell of an 8 × 6 grid (enough to tell black from dim from lit)
+  static func grid(_ t: [Float]) -> [Int] {
+    guard t.count == tw * th else { return [] }
+    var g: [Int] = []
+    for gy in 0..<6 { for gx in 0..<8 {
+      var s: Float = 0
+      for y in (gy * th / 6)..<((gy + 1) * th / 6) { for x in (gx * tw / 8)..<((gx + 1) * tw / 8) { s += t[y * tw + x] } }
+      g.append(Int((s / Float((th / 6) * (tw / 8))).rounded()))
+    } }
+    return g
   }
-  let titles = deskTitles()
-  let deadline = Date().addingTimeInterval(launched ? 14 : 6)
-  var ui = DeskUI(), pressed = false, zoomed = -1, reopened = launched
-  while Date() < deadline {
-    guard let app = deskRunning() else { usleep(300_000); continue }
-    let ax = AXUIElementCreateApplication(app.processIdentifier)
-    AXUIElementSetMessagingTimeout(ax, 1.5)
-    ui = readDeskUI(ax, titles, dump: wantDump)
-    if ui.windows == 0 {   // running with its window closed: opening it again brings the window back
-      if !reopened && wantLaunch { reopened = true; deskOpen() }
-      usleep(400_000); continue
+  var fourcc: String {
+    lock.lock(); defer { lock.unlock() }
+    let f = format
+    return String(bytes: [UInt8((f >> 24) & 255), UInt8((f >> 16) & 255), UInt8((f >> 8) & 255), UInt8(f & 255)], encoding: .ascii) ?? String(f)
+  }
+}
+func probeMean(_ a: [Float]) -> Double { a.isEmpty ? 0 : Double(a.reduce(0, +)) / Double(a.count) }
+func probeMAD(_ a: [Float], _ b: [Float]) -> Double {
+  guard a.count == b.count, !a.isEmpty else { return -1 }
+  var s: Float = 0
+  for i in 0..<a.count { s += abs(a[i] - b[i]) }
+  return Double(s) / Double(a.count)
+}
+func probeNCC(_ a: [Float], _ b: [Float]) -> Double {
+  guard a.count == b.count, !a.isEmpty else { return 0 }
+  let ma = Float(probeMean(a)), mb = Float(probeMean(b))
+  var sab: Float = 0, saa: Float = 0, sbb: Float = 0
+  for i in 0..<a.count { let x = a[i] - ma, y = b[i] - mb; sab += x * y; saa += x * x; sbb += y * y }
+  let den = (saa * sbb).squareRoot()
+  return den > 0 ? Double(sab / den) : 0
+}
+// The 1/s window of `a` anchored at (ax, ay) (0 = left / top edge shared, 1 = right / bottom edge shared), resampled to the full size.
+func probeCrop(_ a: [Float], _ s: Double, _ ax: Double, _ ay: Double) -> [Float] {
+  let tw = ProbeSampler.tw, th = ProbeSampler.th
+  let w = Double(tw) / s, h = Double(th) / s, x0 = ax * (Double(tw) - w), y0 = ay * (Double(th) - h)
+  var o = [Float](repeating: 0, count: tw * th)
+  for y in 0..<th {
+    let fy = min(Double(th - 1), max(0, y0 + (Double(y) + 0.5) * h / Double(th) - 0.5)), iy = Int(fy), ty = Float(fy - Double(iy)), iy1 = min(th - 1, iy + 1)
+    for x in 0..<tw {
+      let fx = min(Double(tw - 1), max(0, x0 + (Double(x) + 0.5) * w / Double(tw) - 0.5)), ix = Int(fx), tx = Float(fx - Double(ix)), ix1 = min(tw - 1, ix + 1)
+      let top = a[iy * tw + ix] * (1 - tx) + a[iy * tw + ix1] * tx, bot = a[iy1 * tw + ix] * (1 - tx) + a[iy1 * tw + ix1] * tx
+      o[y * tw + x] = top * (1 - ty) + bot * ty
     }
-    if ui.state == "intro", let b = ui.continueButton { _ = axPress(b); usleep(700_000); continue }
-    if ui.state == "setup" {
-      if zoom == "out" && zoomed < 0 { zoomed = deskZoomOut(ui) }
-      if wantStart && !pressed {   // one press only: the menu item toggles, so a second press would go back to the setup
-        if let b = ui.startButton { pressed = axPress(b) }
-        if !pressed, let m = ui.menuStart, ui.startButton != nil || ui.contentButtons == 0 { pressed = axPress(m) }
-        if pressed { usleep(800_000); continue }   // look again: it should be past the setup now
+  }
+  return o
+}
+// Which magnification and anchor turn the wide picture into the tight one (best correlation), and how well.
+func probeFit(_ wide: [Float], _ tight: [Float]) -> [String: Any] {
+  guard wide.count == tight.count, !wide.isEmpty else { return ["ok": false] }
+  var best = (s: 1.0, ax: 0.5, ay: 0.5, c: -2.0)
+  var s = 1.0
+  while s <= 2.6001 {
+    var ay = 0.0
+    while ay <= 1.0001 {
+      var ax = 0.0
+      while ax <= 1.0001 {
+        let c = probeNCC(probeCrop(wide, s, ax, ay), tight)
+        if c > best.c { best = (s, ax, ay, c) }
+        ax += 0.1
+        if s == 1.0 { break }   // at 1× the anchor does not matter
       }
-      break
+      ay += 0.1
+      if s == 1.0 { break }
     }
-    if ui.state == "started" { if zoom == "out" && zoomed < 0 { zoomed = deskZoomOut(ui) }; break }
-    usleep(400_000)   // nothing recognisable yet: the window may still be coming up
+    s += 0.05
   }
-  out["launched"] = launched; out["state"] = ui.state; out["pressed"] = pressed; out["zoomed"] = max(0, zoomed)
-  out["windows"] = ui.windows; out["nodes"] = ui.nodes; out["menuTitle"] = ui.menuStartTitle
-  out["found"] = ["startButton": ui.startButton != nil, "slider": ui.slider != nil, "menuStart": ui.menuStart != nil, "zoomOut": ui.zoomOut != nil, "zoomIn": ui.zoomIn != nil, "contentButtons": ui.contentButtons]
-  if !ui.marks.isEmpty { out["marks"] = ui.marks }
-  if let s = ui.slider { out["slider"] = ["min": axNum(s, "AXMinValue") ?? -1, "max": axNum(s, "AXMaxValue") ?? -1, "value": axNum(s, "AXValue") ?? -1] }
-  if wantDump { out["dump"] = ui.dump }
+  let r = { (v: Double) in (v * 1000).rounded() / 1000 }
+  return ["ok": true, "s": r(best.s), "ax": r(best.ax), "ay": r(best.ay), "ncc": r(best.c), "ncc1": r(probeNCC(wide, tight))]
+}
+func dvProbe(_ args: [String]) -> Int32 {
+  plainStatus = true
+  guard let dev = pickDevice(nil), dev.deviceType == .deskViewCamera else { printJSON(["type": "dvprobe", "error": "no Desk View camera"]); return 4 }
+  guard AVCaptureDevice.authorizationStatus(for: .video) == .authorized else { printJSON(["type": "dvprobe", "error": "camera not allowed", "status": AVCaptureDevice.authorizationStatus(for: .video).rawValue]); return 3 }
+  let sampler = ProbeSampler()
+  sampler.wantInfo = !args.contains("--noinfo")
+  let now = { Date().timeIntervalSince1970 }
+  let r3 = { (v: Double) in (v * 1000).rounded() / 1000 }
+  func vals() -> [String: Any] { ["mode": DeskCam.mode(dev) ?? -1, "zoom": DeskCam.zoom(dev) ?? -1] }
+  // --watch SECONDS: read the camera, change nothing, one line per sample
+  if let i = args.firstIndex(of: "--watch") {
+    let secs = i + 1 < args.count ? (Double(args[i + 1]) ?? 30) : 30
+    do { try sampler.start(dev) } catch { printJSON(["type": "watch", "error": error.localizedDescription]); return 5 }
+    let end = now() + secs
+    var first: [Float] = []
+    var lastN = 0
+    while now() < end {
+      Thread.sleep(forTimeInterval: 0.2)
+      let s = sampler.snap()
+      if s.t.isEmpty || s.n == lastN { continue }
+      lastN = s.n
+      if first.isEmpty && s.n >= 8 { first = s.t }
+      if first.isEmpty { continue }
+      var o: [String: Any] = ["t": r3(now()), "d": r3(probeMAD(first, s.t)), "mean": r3(probeMean(s.t)), "out": sampler.lastInfo()["OutputType"] ?? -1]
+      for (k, v) in vals() { o[k] = v }
+      printJSON(o)
+    }
+    sampler.session.stopRunning()
+    return 0
+  }
+  let startMode = DeskCam.mode(dev), startZoom = DeskCam.zoom(dev)
+  var out: [String: Any] = ["type": "dvprobe", "device": dev.localizedName,
+                            "start": ["mode": startMode ?? -1, "zoom": startZoom ?? -1, "zoomSupported": DeskCam.zoomSupported(dev),
+                                      "mode1": DeskCam.modeSupported(dev, 1), "mode2": DeskCam.modeSupported(dev, 2), "mode0": DeskCam.modeSupported(dev, 0)]]
+  // put things back however this ends (the app's timeout sends SIGTERM)
+  let restore = {
+    if let z = startZoom, DeskCam.zoomSupported(dev) { DeskCam.setZoom(dev, z) }
+    if DeskCam.mode(dev) != 2 { DeskCam.setMode(dev, 2) }
+  }
+  signal(SIGTERM, SIG_IGN); signal(SIGINT, SIG_IGN)
+  var sources: [DispatchSourceSignal] = []
+  for sig in [SIGTERM, SIGINT] {
+    let src = DispatchSource.makeSignalSource(signal: sig, queue: .global())
+    src.setEventHandler { restore(); exit(9) }
+    src.resume(); sources.append(src)
+  }
+  // the second reader
+  let watcher = Process()
+  let pipe = Pipe()
+  var watchOK = false
+  if !args.contains("--alone") {
+    watcher.executableURL = URL(fileURLWithPath: CommandLine.arguments[0])
+    watcher.arguments = ["dvprobe", "--watch", "40"]
+    watcher.standardOutput = pipe
+    watcher.standardError = FileHandle.nullDevice
+    do { try watcher.run(); watchOK = true } catch { log("watcher not started: \(error.localizedDescription)") }
+  }
+  do { try sampler.start(dev) } catch { printJSON(["type": "dvprobe", "error": error.localizedDescription]); if watchOK { watcher.terminate() }; return 5 }
+  let t0 = now()
+  while sampler.snap().n < 12 && now() - t0 < 8 { Thread.sleep(forTimeInterval: 0.1) }
+  guard sampler.snap().n >= 12 else { printJSON(["type": "dvprobe", "error": "no frames", "frames": sampler.snap().n]); if watchOK { watcher.terminate() }; return 5 }
+  Thread.sleep(forTimeInterval: 1.5)   // exposure settles
+  var phases: [[String: Any]] = []
+  var pics: [String: [Float]] = [:]
+  var windows: [(String, Double, Double)] = []
+  var first: [Float] = []
+  func phase(_ name: String, _ act: (() -> Bool)?) {
+    let ok = act?() ?? true
+    Thread.sleep(forTimeInterval: act == nil ? 0.6 : 1.8)
+    let a = now()
+    var prev: [Float] = [], noise = 0.0, k = 0
+    var last: [Float] = []
+    for _ in 0..<6 {
+      Thread.sleep(forTimeInterval: 0.2)
+      let s = sampler.snap()
+      if !prev.isEmpty { noise += probeMAD(prev, s.t); k += 1 }
+      prev = s.t; last = s.t
+    }
+    let b = now()
+    if first.isEmpty { first = last }
+    pics[name] = last
+    windows.append((name, a, b))
+    var p: [String: Any] = ["name": name, "ok": ok, "mean": r3(probeMean(last)), "noise": r3(k > 0 ? noise / Double(k) : 0), "d": r3(probeMAD(first, last)), "frames": sampler.snap().n,
+                            "max": Int(last.max() ?? 0), "grid": ProbeSampler.grid(last), "info": sampler.lastInfo(), "lid": Lid.shared.angle ?? -1]
+    for (key, v) in vals() { p[key] = v }
+    phases.append(p)
+    log("dvprobe \(name): \(p)")
+  }
+  let only = args.firstIndex(of: "--only").flatMap { $0 + 1 < args.count ? args[$0 + 1] : nil } ?? "all"
+  if only == "kick" {
+    // Puts the camera on its set-up picture, as Apple's Desk View app does when it opens, and watches what comes out.
+    // With Schemata's capture running in another process, the desk should be back within about a second.
+    var seen: [[String: Any]] = []
+    let t1 = now()
+    let ok = DeskCam.setMode(dev, 1)
+    while now() - t1 < 4 {
+      Thread.sleep(forTimeInterval: 0.25)
+      seen.append(["t": r3(now() - t1), "out": sampler.lastInfo()["OutputType"] ?? -1])
+    }
+    let left = (sampler.lastInfo()["OutputType"] as? NSNumber)?.intValue ?? -1
+    if left == 1 { DeskCam.setMode(dev, 2) }   // nobody brought the desk back: do not leave the camera like this
+    sampler.session.stopRunning()
+    if watchOK { watcher.terminate(); watcher.waitUntilExit() }
+    out["kick"] = ["set": ok, "seen": seen, "leftOnSetup": left == 1]
+    printJSON(out)
+    return 0
+  }
+  if only == "zoomab" {
+    // The zoom, measured so that a moving scene does not matter: frames a second apart, with and without a change.
+    var rows: [[String: Any]] = []
+    func pair(_ name: String, _ zoomIn: Bool, _ act: (() -> Bool)?) {
+      let a = sampler.snap().t
+      let ok = act?() ?? true
+      Thread.sleep(forTimeInterval: 1.0)
+      let b = sampler.snap().t
+      var f = zoomIn ? probeFit(a, b) : probeFit(b, a)
+      f["name"] = name; f["set"] = ok; f["mad"] = r3(probeMAD(a, b)); f["out"] = sampler.lastInfo()["OutputType"] ?? -1
+      for (k, v) in vals() { f[k] = v }
+      rows.append(f); log("dvprobe \(name): \(f)")
+    }
+    // A: in the desk picture, set and look again
+    DeskCam.setMode(dev, 2); DeskCam.setZoom(dev, 1.0); Thread.sleep(forTimeInterval: 1.5)
+    for i in 0..<3 {
+      pair("A\(i) none", true, nil)
+      pair("A\(i) 1to2", true, { DeskCam.setZoom(dev, 2.0) })
+      pair("A\(i) none@2", true, nil)
+      pair("A\(i) 2to1", false, { DeskCam.setZoom(dev, 1.0) })
+    }
+    // B: the way Apple's app gets there: the set-up picture, the zoom, then the desk
+    var desk: [(Double, [Float])] = []
+    for z in [1.0, 2.0, 1.0, 2.0, 1.0, 1.0] {
+      DeskCam.setMode(dev, 1); Thread.sleep(forTimeInterval: 0.9)
+      DeskCam.setZoom(dev, z); Thread.sleep(forTimeInterval: 0.6)
+      DeskCam.setMode(dev, 2); Thread.sleep(forTimeInterval: 1.6)
+      desk.append((z, sampler.snap().t))
+      if desk.count > 1 {
+        let p = desk[desk.count - 2], c = desk[desk.count - 1]
+        var f = c.0 >= p.0 ? probeFit(p.1, c.1) : probeFit(c.1, p.1)
+        f["name"] = "B \(p.0)to\(c.0)"; f["mad"] = r3(probeMAD(p.1, c.1)); f["out"] = sampler.lastInfo()["OutputType"] ?? -1
+        rows.append(f); log("dvprobe B: \(f)")
+      }
+    }
+    restore()
+    sampler.session.stopRunning()
+    if watchOK { watcher.terminate(); watcher.waitUntilExit() }
+    out["pairs"] = rows; out["lid"] = Lid.shared.angle ?? -1
+    printJSON(out)
+    return 0
+  }
+  phase("start", nil)
+  phase("again", nil)
+  if only == "all" || only == "zoom" {
+    phase("zoom2", { DeskCam.setZoom(dev, 2.0) })
+    phase("zoom1", { DeskCam.setZoom(dev, 1.0) })
+    phase("zoom1.5", { DeskCam.setZoom(dev, 1.5) })
+    phase("zoomBack", { DeskCam.setZoom(dev, startZoom ?? 1.0) })
+  }
+  if only == "all" || only == "mode" {
+    phase("mode1", { DeskCam.setMode(dev, 1) })
+    phase("mode1zoom2", { DeskCam.setZoom(dev, 2.0) })
+    phase("mode1zoom1", { DeskCam.setZoom(dev, 1.0) })
+    phase("mode2", { DeskCam.setMode(dev, 2) })
+  }
+  restore()
+  phase("end", nil)
+  sampler.session.stopRunning()
+  // what the second reader saw in the same stretches of time
+  if watchOK {
+    Thread.sleep(forTimeInterval: 0.3)
+    watcher.terminate()
+    let data = pipe.fileHandleForReading.readDataToEndOfFile()
+    watcher.waitUntilExit()
+    var rows: [[String: Any]] = []
+    for line in String(decoding: data, as: UTF8.self).split(separator: "\n") {
+      if let o = try? JSONSerialization.jsonObject(with: Data(line.utf8)) as? [String: Any] { rows.append(o) }
+    }
+    out["watcher"] = ["samples": rows.count, "error": rows.first?["error"] ?? ""]
+    for (i, w) in windows.enumerated() {
+      let inside = rows.filter { ($0["t"] as? Double ?? 0) >= w.1 && ($0["t"] as? Double ?? 0) <= w.2 }
+      let ds = inside.compactMap { $0["d"] as? Double }.sorted()
+      phases[i]["watchD"] = ds.isEmpty ? -1 : ds[ds.count / 2]
+      phases[i]["watchN"] = ds.count
+      if let l = inside.last { phases[i]["watchMode"] = l["mode"] ?? -1; phases[i]["watchZoom"] = l["zoom"] ?? -1; phases[i]["watchOut"] = l["out"] ?? -1 }
+    }
+  }
+  out["phases"] = phases
+  var fits: [String: Any] = [:]
+  if let wide = pics["zoom1"] {
+    for k in ["zoom2", "zoom1.5", "start", "zoomBack", "end"] { if let p = pics[k] { fits[k + "_from_zoom1"] = probeFit(wide, p) } }
+  }
+  if let desk = pics["mode2"], let setup = pics["mode1"] { fits["mode2_from_mode1"] = probeFit(setup, desk); fits["mode1_vs_mode2_ncc"] = r3(probeNCC(setup, desk)) }
+  if let a = pics["mode1zoom1"], let b = pics["mode1zoom2"] { fits["mode1zoom2_from_mode1zoom1"] = probeFit(a, b) }
+  out["infoAsked"] = sampler.infoAsked
+  out["fits"] = fits
+  out["size"] = [sampler.snap().w, sampler.snap().h]
+  out["format"] = ["fourcc": sampler.fourcc, "rowBytes": sampler.rowBytes, "layout": sampler.layout]
   printJSON(out)
-  return ui.state == "started" || (ui.state == "setup" && !wantStart) ? 0 : 8
+  return 0
 }
 
 // ---- the tracking self-test: made-up detections through the same decisions the camera feed goes through
@@ -844,8 +1136,8 @@ case "stacktest":
   }
   printJSON(out)
   exit(0)
-case "deskapp":
-  exit(deskApp(args))
+case "dvprobe":
+  exit(dvProbe(args))
 case "capture":
   var uid: String? = nil
   if let i = args.firstIndex(of: "--device"), i + 1 < args.count { uid = args[i + 1] }

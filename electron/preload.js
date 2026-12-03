@@ -11,12 +11,6 @@ contextBridge.exposeInMainWorld('schemata', {
     open: () => ipcRenderer.invoke('deskview:open'),
     relaunch: () => ipcRenderer.invoke('app:relaunch'),
   },
-  // Apple's Desk View app set up for the user: run (open, zoom out, press Start), whether it is switched on and allowed, and the question.
-  deskAssist: {
-    run: () => ipcRenderer.invoke('desk:assist'),
-    allowed: () => ipcRenderer.invoke('desk:assistAllowed'),
-    ask: () => ipcRenderer.invoke('desk:assistAsk'),
-  },
   // The camera path: frames (JPEG bytes) and status objects from the helper, commands back to it.
   camera: {
     start: (opts) => ipcRenderer.invoke('camera:start', opts),

@@ -71,7 +71,7 @@
   var els = {};
 
   function bindEls() {
-    ['frame', 'overlay', 'viewfinder', 'tags', 'cameraMsg', 'cameraMsgText', 'openDeskBtn', 'restartBtn', 'privacyBtn', 'dbg', 'dbgStat', 'dbgGrid', 'dbgForget', 'dbgDefaults', 'setup', 'setupCard', 'setupOutline', 'setupPoly', 'setupHint', 'setupBar', 'setupScore', 'setupUse', 'setupSkip', 'liveHint', 'liveHintText', 'liveHintBtn', 'setupBtn', 'assist', 'assistText', 'assistAllow', 'assistLater', 'hudStatus', 'hudMode', 'hudBar', 'hudInfo', 'hudStats', 'hudLog', 'zoomBar', 'zoomRange', 'zoomLabel', 'zoomReset',
+    ['frame', 'overlay', 'viewfinder', 'tags', 'cameraMsg', 'cameraMsgText', 'openDeskBtn', 'restartBtn', 'privacyBtn', 'dbg', 'dbgStat', 'dbgGrid', 'dbgForget', 'dbgDefaults', 'setup', 'setupCard', 'setupOutline', 'setupPoly', 'setupHint', 'setupBar', 'setupScore', 'setupUse', 'setupSkip', 'liveHint', 'liveHintText', 'liveHintBtn', 'setupBtn', 'hudStatus', 'hudMode', 'hudBar', 'hudInfo', 'hudStats', 'hudLog', 'zoomBar', 'zoomRange', 'zoomLabel', 'zoomReset',
       'liveChip', 'liveChipText', 'settingsBtn', 'liveControls', 'frozenControls', 'shutterBtn', 'retakeBtn',
       'resultCard', 'title', 'meta', 'clearBtn', 'undoBtn', 'pngBtn', 'editbar', 'addType', 'addBtn', 'paper', 'errorBox', 'errRetry',
       'inspector', 'inspHint', 'inspComp', 'inspWire', 'popType', 'popId', 'popValue', 'popRole', 'popRotate', 'popDelete', 'wireLabel', 'wireDelete',
@@ -244,14 +244,14 @@
         onDeskExit('3');
         return;
       }
-      if (!c.running || !c.windowId) { if (!c.running) openDeskViewApp(); onDeskExit('4'); assistSoon(); return; }
+      if (!c.running || !c.windowId) { if (!c.running) openDeskViewApp(); onDeskExit('4'); return; }
       if (!state.bitmap) cameraMessage('Starting Desk View…');
       return navigator.mediaDevices.getDisplayMedia({ video: { frameRate: { ideal: 15, max: 30 } }, audio: false }).then(function (stream) {
         deskStream = stream;
         deskVideo.srcObject = stream;
         stream.getVideoTracks()[0].addEventListener('ended', function () { if (deskStream === stream) onDeskExit('4'); });
         setChip();
-        return deskVideo.play().then(function () { pump(stream); assistSoon(); });
+        return deskVideo.play().then(function () { pump(stream); });
       }).catch(function (e) {
         dv.lastError().then(function (err) { onDeskExit(err === 'no-window' || err === 'not-running' ? '4' : ((e && e.name) || 'error') + (err ? ' ' + err : '')); });
       });
@@ -328,15 +328,23 @@
     if (s.type === 'ready') {
       CAM.status = s; hudLog('camera <b>' + s.device + '</b> <i>' + s.w + '×' + s.h + '</i>'); if (!state.bitmap) cameraMessage('Starting the camera…'); renderDbg();
       if (!SETUP.done && !state.frozen) openSetup();   // on launch: the page's outline first
-      assistSoon();
+      CAM.deskStarts = 0;
     }
     else if (s.type === 'status') {
-      CAM.status = s; renderDbg();
+      CAM.status = s; renderDbg(); deskNote(s);
       if (s.manual && SETUP.manual && SETUP.drag == null) SETUP.manual = null;   // the helper now holds the dragged corners
       renderSetup(s); liveHints(s);
     }
     else if (s.type === 'error') camFail(s.code, s.message);
     else if (s.type === 'exit' && !s.stopped) camFail('exit', 'The camera stopped (' + s.code + ').');
+  }
+  // Desk View is started by the helper: it switches the camera from its set-up picture (the whole view) to the desk,
+  // with no Desk View app and no clicking. Said once in the log each time it had to; set-up frames never get here.
+  function deskNote(s) {
+    var d = s.desk; if (!d) return;
+    if (d.starts > (CAM.deskStarts || 0)) hudLog('Desk View <b>started</b> <i>by Schemata</i>');
+    CAM.deskStarts = d.starts;
+    if (d.out === 1 && !state.bitmap) cameraMessage('Starting Desk View…');
   }
   function camFail(code, msg) {
     state.running = false; setChip(); clearTimeout(CAM.retry);
@@ -440,7 +448,13 @@
   // `flat`: the picture on screen is the flattened page itself (live use), so brightness is read from all of it.
   function judge(s, c, flat) {
     var out = { score: 0, ok: false, hint: 'Put the sheet of paper on the desk under the camera.', cut: [] };
-    if (!s || !c) { if (s && s.lock === 'holding') out.hint = 'The page went out of view. Slide it back under the camera.'; return out; }
+    if (!s || !c) {   // no page: say why, when the picture itself says why
+      var whole = s ? sampleLight(null) : null;
+      if (s && s.lock === 'holding') out.hint = 'The page went out of view. Slide it back under the camera.';
+      else if (s && s.desk && s.desk.valid === false) out.hint = 'The camera cannot place the desk at this screen angle' + (s.lid != null ? ' (' + s.lid + '°)' : '') + '. Tilt the screen upright.';
+      else if (whole && whole.mean < 25) out.hint = 'Too dark: the camera cannot see the desk. Add light over it.';
+      return out;
+    }
     var xs = c.map(function (p) { return p[0]; }), ys = c.map(function (p) { return p[1]; });
     var minX = Math.min.apply(null, xs), maxX = Math.max.apply(null, xs), minY = Math.min.apply(null, ys), maxY = Math.max.apply(null, ys);
     if (minX < 0.015) out.cut.push('right'); if (maxX > 0.985) out.cut.push('left'); if (minY < 0.015) out.cut.push('down'); if (maxY > 0.985) out.cut.push('up');
@@ -486,9 +500,10 @@
   function liveHints(s) {
     if (SETUP.open || state.source !== 'camera' || state.frozen || !s) { els.liveHint.hidden = true; return; }
     var msg = '', c = s.page && s.corners;
-    if (s.lock === 'holding' && s.held > 1.5) msg = 'The page went out of view. Slide it back under the camera.';
+    if (s.desk && s.desk.out === 1) msg = 'Starting Desk View…';   // only seen if the camera stays on its set-up picture
+    else if (s.lock === 'holding' && s.held > 1.5) msg = 'The page went out of view. Slide it back under the camera.';
     else if (c) { var q = judge(s, c, !!s.warp); SETUP.quality = q.score; if (q.bad) msg = q.hint; }
-    else if (s.warp) { SETUP.quality = 0; msg = 'Put the sheet of paper on the desk under the camera.'; }
+    else if (s.warp) { SETUP.quality = 0; msg = judge(s, null, false).hint; }
     if (msg === SETUP.liveHint) SETUP.liveCount++; else { SETUP.liveHint = msg; SETUP.liveCount = 1; }
     var show = !!msg && SETUP.liveCount >= 3;   // the same for 0.6 s, so it does not flicker
     els.liveHint.hidden = !show;
@@ -521,60 +536,6 @@
         hudLog('corners set <i>by hand</i>');
       }
       h.addEventListener('pointerup', done); h.addEventListener('pointercancel', done);
-    });
-  }
-
-  // ----- Apple's Desk View app, set up for the user (Settings → Apple's Desk View): opened in the background, its
-  // viewing area zoomed all the way out, Start Desk View pressed. The helper does it through the Accessibility API, which
-  // macOS allows only after the user switches Schemata on under Privacy & Security → Accessibility; until then a note
-  // under the picture asks once. Nothing here blocks the picture.
-  var ASSIST = { at: 0, busy: false, poll: 0, last: null };
-  var ASSIST_KEY = 'cs.assist.later';
-  function assistBridge() { return desktop && desktop.deskAssist ? desktop.deskAssist : null; }
-  function assistNote(msg, canAllow) {
-    els.assist.hidden = !msg; els.assistText.textContent = msg || '';
-    els.assistAllow.hidden = !canAllow; els.assistLater.textContent = canAllow ? 'Not now' : 'Close';
-  }
-  function assistLater() { try { return localStorage.getItem(ASSIST_KEY) === '1'; } catch (e) { return false; } }
-  function runAssist() {
-    var a = assistBridge(); if (!a || ASSIST.busy) return Promise.resolve(null);
-    ASSIST.at = Date.now();
-    return a.allowed().then(function (st) {
-      if (!st || !st.on) { assistNote(''); return null; }
-      if (!st.trusted) {
-        if (!assistLater() && !ASSIST.poll) assistNote('Schemata can set up Apple\'s Desk View for you: open it, zoom out and press Start. macOS asks you to allow that once.', true);
-        return null;
-      }
-      ASSIST.busy = true;
-      return a.run().then(function (r) {
-        ASSIST.busy = false; ASSIST.last = r;
-        if (r && r.trusted === false) { hudLog('Desk View setup <i>not allowed yet</i>'); return r; }
-        assistNote('');
-        if (r && r.state === 'started') hudLog('Desk View <b>' + (r.pressed ? 'started' : 'already started') + '</b>' + (r.launched ? ' · opened' : '') + (r.zoomed ? ' · zoomed out' : ''));
-        else hudLog('Desk View <i>not started</i>' + (r && r.state ? ' (' + r.state + ')' : ''));
-        return r;
-      });
-    }).catch(function () { ASSIST.busy = false; return null; });
-  }
-  function assistSoon() { if (Date.now() - ASSIST.at > 20000) runAssist(); }   // at most once in 20 s, however often the source restarts
-  function askAssist() {
-    var a = assistBridge(); if (!a) return;
-    a.ask();   // the macOS question, and the Accessibility list
-    assistNote('Switch Schemata on in the Accessibility list that opened (System Settings → Privacy & Security → Accessibility). This note closes itself when it is on.', false);
-    clearInterval(ASSIST.poll); var tries = 0;
-    ASSIST.poll = setInterval(function () {
-      if (++tries > 150) { clearInterval(ASSIST.poll); ASSIST.poll = 0; return; }
-      a.allowed().then(function (st) {
-        if (!st || !st.trusted) return;
-        clearInterval(ASSIST.poll); ASSIST.poll = 0; assistNote(''); toast('Desk View setup allowed'); runAssist();
-      });
-    }, 2000);
-  }
-  function initAssist() {
-    els.assistAllow.addEventListener('click', askAssist);
-    els.assistLater.addEventListener('click', function () {
-      if (!els.assistAllow.hidden) { try { localStorage.setItem(ASSIST_KEY, '1'); } catch (e) {} }   // "Not now" is remembered; Settings brings it back
-      clearInterval(ASSIST.poll); ASSIST.poll = 0; assistNote('');
     });
   }
 
@@ -613,7 +574,8 @@
     var s = CAM.status;
     els.dbgStat.textContent = state.source !== 'camera' ? 'the Desk View window path is on (Settings → Picture)' : !s ? 'waiting for the camera'
       : s.type === 'ready' ? s.device + ' ' + s.w + '×' + s.h
-      : s.fps + ' fps · find ' + s.detectMs + ' ms · flatten ' + s.renderMs + ' ms · page ' + (s.page ? Math.round(s.conf * 100) + '%' + (s.warp ? '' : ', not flattened') : 'none') + ' · ' + s.lock + (s.held != null ? ' ' + s.held + ' s' : '') + (s.cand ? ' · new page? ' + s.cand : '') + ' · stack ' + s.stack + (s.moving ? ' moving ' + Math.round(s.moving * 100) + '%' : '') + ' · stills ' + s.stills + ' · out ' + s.out[0] + '×' + s.out[1];
+      : s.fps + ' fps · find ' + s.detectMs + ' ms · flatten ' + s.renderMs + ' ms · page ' + (s.page ? Math.round(s.conf * 100) + '%' + (s.warp ? '' : ', not flattened') : 'none') + ' · ' + s.lock + (s.held != null ? ' ' + s.held + ' s' : '') + (s.cand ? ' · new page? ' + s.cand : '') + ' · stack ' + s.stack + (s.moving ? ' moving ' + Math.round(s.moving * 100) + '%' : '') + ' · stills ' + s.stills + ' · out ' + s.out[0] + '×' + s.out[1]
+        + (s.desk ? ' · Desk View ' + (s.desk.out === 2 ? 'on' : s.desk.out === 1 ? 'on its set-up picture' : 'not reported') + (s.desk.starts ? ' (started ' + s.desk.starts + '×)' : '') : '') + (s.lid != null ? ' · screen ' + s.lid + '°' : '');
   }
 
   // ----- zoom: a digital crop of the full-resolution picture
@@ -1623,7 +1585,6 @@
     $('#setEffort').value = st.effort;
     $('#setLive').value = st.liveFast ? '1' : '0';
     $('#setCapture').value = st.capture || 'camera';
-    $('#setAssist').value = st.assist === false ? '0' : '1';
     var sel = $('#setCamera'); sel.innerHTML = '';
     [{ uid: '', name: 'Automatic (the Mac\'s Desk View camera)' }].concat(st.cameras || []).forEach(function (c) {
       var o = document.createElement('option'); o.value = c.uid; o.textContent = c.name + (c.width ? ' · ' + c.width + '×' + c.height : ''); sel.appendChild(o);
@@ -1642,14 +1603,13 @@
   }
   function closeSettings() { sheet.hidden = true; }
   function saveSettings() {
-    var patch = { model: $('#setModel').value, effort: $('#setEffort').value, liveFast: $('#setLive').value === '1', capture: $('#setCapture').value, camera: $('#setCamera').value, assist: $('#setAssist').value === '1' };
+    var patch = { model: $('#setModel').value, effort: $('#setEffort').value, liveFast: $('#setLive').value === '1', capture: $('#setCapture').value, camera: $('#setCamera').value };
     var key = $('#setKey').value.trim();
     if (key) patch.key = key;
     desktop.saveSettings(patch).then(function (st) {
       renderSettings(st, null); closeSettings(); showError(null);
       toast(st.hasKey ? 'Settings saved' : 'Saved, but no API key yet');
       if (st.hasKey && !state.live) setLive(true);
-      if (st.assist) { try { localStorage.removeItem(ASSIST_KEY); } catch (e) {} ASSIST.at = 0; runAssist(); } else assistNote('');
       if (st.capture !== state.source || (st.camera || '') !== CAM.device) {   // a new picture source: switch over now
         state.source = st.capture; CAM.device = st.camera || '';
         if (!state.frozen) startSource(); else state.running = false;
@@ -1681,7 +1641,6 @@
     initDesktop();
     initDbg();
     initSetup();
-    initAssist();
     els.shutterBtn.addEventListener('click', freeze);
     els.retakeBtn.addEventListener('click', retake);
     els.errRetry.addEventListener('click', function () { if (state.frozen) scan({ frozen: true, thumb: thumbOf() }).then(function () { if (state.frozen && comps().length) describe(); }); else { LV.failedAt = 0; LV.scanned = null; } showError(null); });

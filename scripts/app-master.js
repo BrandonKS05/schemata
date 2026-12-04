@@ -15,8 +15,8 @@ const crypto = require('crypto');
 const fs = require('fs');
 const path = require('path');
 
-const HERE = path.join(__dirname, '..');
-const git = (cwd, a, opts) => execFileSync('git', a, Object.assign({ cwd, env: Object.assign({}, process.env, { SCHEMATA_MASTER_RUN: '1' }) }, opts || {})).toString().trim();
+const HERE = process.env.SCHEMATA_FROM || path.join(__dirname, '..');   // any checkout of the repository
+const git = (cwd, a, opts) => String(execFileSync('git', a, Object.assign({ cwd, env: Object.assign({}, process.env, { SCHEMATA_MASTER_RUN: '1' }) }, opts || {})) || '').trim();
 const COMMON = path.resolve(HERE, git(HERE, ['rev-parse', '--git-common-dir']));
 const REPO = path.dirname(COMMON);
 const MASTER = path.join(REPO, '.claude', 'worktrees', '_master');

@@ -473,6 +473,19 @@ main.phase-trace .result { animation: padIn .6s ease both; }
   .paper svg .pop, .paper svg polyline.wire.pop { animation: fadeQuick .15s ease both; }
 }
 @keyframes fadeQuick { from { opacity: 0; } }
+
+/* Parts you can point at (parts.js): an amber ring laid over the part (the paper is white in both themes: 4.2:1),
+   and a card under it. The ring is its own shape, so the part's own marks (selected, unsure, to check) still show. */
+.pp-wrap { position: relative; }
+.paper svg g.pp-part:focus { outline: none; }   /* the ring is the focus mark */
+.paper svg .pp-ring { fill: rgba(168,112,26,.07); stroke: #A8701A; stroke-width: 2; vector-effect: non-scaling-stroke; pointer-events: none; }
+.pp-card { position: absolute; z-index: 5; max-width: min(280px, calc(100% - 16px)); padding: 7px 10px; border-radius: 8px; background: #2B2119; color: #EDE5D9; border: 1px solid rgba(237,229,217,.14);
+  box-shadow: 0 8px 24px rgba(0,0,0,.28); font: 500 13px/1.35 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; pointer-events: none; animation: ppIn .12s ease both;
+  overflow-wrap: anywhere; }   /* never in the way of a click, a drag or a wire; a long token wraps */
+.pp-card .pp-check { margin-top: 2px; color: #E3AE55; font-weight: 500; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 6; line-clamp: 6; overflow: hidden; }   /* the whole note is in the inspector */
+.pp-card .pp-more { margin-top: 3px; color: #B9AC9C; font-size: 12px; }
+@keyframes ppIn { from { opacity: 0; } }
+@media (prefers-reduced-motion: reduce) { .pp-card { animation: none; } }
 main.phase-trace .controls .help { display: none; }
 main.phase-trace .controls { padding: 10px 12px; justify-content: center; }
 main.phase-trace .vf-zoom #zoomLabel, main.phase-trace .vf-zoom input { display: none; }

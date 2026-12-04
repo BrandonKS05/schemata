@@ -48,3 +48,54 @@ test('cleanComponent copies only when something changed', () => {
   assert.strictEqual(b.value, 'R2 12k');
   assert.strictEqual(cleanComponent(null), null);
 });
+
+// ---- values that are clearly wrong for their part
+const { valueNote } = require('../lib/values');
+
+test('correct spellings are never flagged', () => {
+  const ok = [
+    ['resistor', '4k7'], ['capacitor', '2.2µ'], ['capacitor', '2u2'], ['capacitor', '100n'], ['resistor', '1M'],
+    ['resistor', '0R'], ['resistor', '10Ω'], ['capacitor', '470 pF'],
+    ['resistor', '2R2'], ['resistor', '1R0'], ['resistor', '10m'], ['resistor', '47 kOhm'], ['resistor', '10 ohms'],
+    ['resistor', '1meg'], ['resistor', '4,7k'], ['resistor', '10k 1%'], ['resistor', '1 MΩ'], ['resistor', '470'],
+    ['potentiometer', '10k'], ['capacitor', '100'], ['capacitor', '0.1'], ['capacitor', '1mF'], ['capacitor', '22uF'],
+    ['capacitor', '4.7µF 50V'], ['capacitor', '10MFD'], ['capacitor', '100 MMFD'], ['capacitor_polarized', '1000µF'],
+    ['inductor', '10mH'], ['inductor', '100uH'], ['inductor', '1 H'], ['inductor', '4.7n'],
+  ];
+  for (const [type, v] of ok) assert.strictEqual(valueNote(type, v), '', `${type} ${v}`);
+});
+
+test('symbolic values, words and empty values are never flagged', () => {
+  for (const v of ['R', '2R', 'R/2', 'Rf', 'R_load', 'C', 'unknown', '?', '', '  ']) {
+    assert.strictEqual(valueNote('resistor', v), '', v);
+    assert.strictEqual(valueNote('capacitor', v), '', v);
+  }
+});
+
+test('parts other than resistors, capacitors and inductors are never flagged', () => {
+  for (const type of ['npn', 'opamp', 'diode', 'led', 'voltage_source', 'node', 'ground', undefined]) assert.strictEqual(valueNote(type, '47kk'), '', String(type));
+});
+
+test('clearly wrong values are flagged with a short note', () => {
+  assert.strictEqual(valueNote('resistor', '47kk'), '47kk? doubled prefix');
+  assert.strictEqual(valueNote('capacitor', '10nn'), '10nn? doubled prefix');
+  assert.strictEqual(valueNote('resistor', '4.7.5k'), '4.7.5k: two decimal points?');
+  assert.strictEqual(valueNote('resistor', '10uF'), 'farads on a resistor?');
+  assert.strictEqual(valueNote('resistor', '1mH'), 'henrys on a resistor?');
+  assert.strictEqual(valueNote('capacitor', '10 Ω'), 'ohms on a capacitor?');
+  assert.strictEqual(valueNote('inductor', '2 F'), 'farads on an inductor?');
+  assert.strictEqual(valueNote('resistor', '4.7u'), '4.7u on a resistor?');
+  assert.strictEqual(valueNote('resistor', '100n'), '100n on a resistor?');
+  assert.strictEqual(valueNote('capacitor', '47k'), '47k on a capacitor?');
+  assert.strictEqual(valueNote('inductor', '1kH'), '1kH on an inductor?');
+  for (const v of ['47kk', '10uF', '4.7u']) assert.ok(valueNote('resistor', v).split(/\s+/).length <= 6, v);   // the note fits the label
+});
+
+test('cleanComponent adds the note, and never over the model\'s own', () => {
+  assert.deepStrictEqual(cleanComponent({ id: 'R1', type: 'resistor', value: '47kk' }), { id: 'R1', type: 'resistor', value: '47kk', unclear: '47kk? doubled prefix' });
+  assert.deepStrictEqual(cleanComponent({ id: 'R1', type: 'resistor', value: 'R1 4.7u' }), { id: 'R1', type: 'resistor', value: '4.7u', unclear: '4.7u on a resistor?' });
+  const own = { id: 'R1', type: 'resistor', value: '47kk', unclear: 'smudged: 47k or 4.7k?' };
+  assert.strictEqual(cleanComponent(own), own);
+  const fine = { id: 'C1', type: 'capacitor', value: '100n', unclear: '' };
+  assert.strictEqual(cleanComponent(fine), fine);
+});

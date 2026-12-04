@@ -4,7 +4,7 @@
 \begin{document}
 \begin{circuitikz}[american]
   \ctikzset{voltage dir/noold,bipoles/length=1.4cm,
-    sources/symbol/sign rotation=auto}
+    sources/symbol/sign rotation/.try=auto}
   \begin{scope}[shift={(2,2)},rotate=-90]
     \node[pnp,yscale=-1,transform shape] (part0) at (0,0) {};
   \end{scope}

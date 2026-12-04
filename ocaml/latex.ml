@@ -10,9 +10,7 @@ let degrees = function
 let decimal value =
   let value = if Float.abs value < 0.00005 then 0. else value in
   let text = Printf.sprintf "%.4f" value in
-  let rec trim i =
-    if i > 0 && text.[i - 1] = '0' then trim (i - 1) else i
-  in
+  let rec trim i = if i > 0 && text.[i - 1] = '0' then trim (i - 1) else i in
   let length = trim (String.length text) in
   let length = if text.[length - 1] = '.' then length - 1 else length in
   String.sub text 0 length
@@ -20,8 +18,10 @@ let decimal value =
 let coordinate context (point : Circuit.point) =
   let x = (point.x -. context.origin.x) *. context.scale in
   let y = (context.origin.y -. point.y) *. context.scale in
-  if not (Float.is_finite x && Float.is_finite y)
-     || Float.abs x > 200. || Float.abs y > 200.
+  if
+    (not (Float.is_finite x && Float.is_finite y))
+    || Float.abs x > 200.
+    || Float.abs y > 200.
   then
     raise
       (Circuit.Invalid_geometry
@@ -39,7 +39,9 @@ let offset (component : Circuit.component) dx dy =
   { Circuit.x = component.center.x +. x; y = component.center.y +. y }
 
 let path context points =
-  "  \\draw " ^ String.concat " -- " (List.map (coordinate context) points) ^ ";"
+  "  \\draw "
+  ^ String.concat " -- " (List.map (coordinate context) points)
+  ^ ";"
 
 let dot context point =
   Printf.sprintf {|  \fill %s circle[radius=1.4pt];|} (coordinate context point)
@@ -52,7 +54,7 @@ let symbol_scope context (component : Circuit.component) lines =
   [
     Printf.sprintf {|  \begin{scope}[shift={%s},rotate=%d]|}
       (coordinate context component.center)
-      (-(degrees component.rotation));
+      (-degrees component.rotation);
   ]
   @ List.map (fun line -> "    " ^ line) lines
   @ [ {|  \end{scope}|} ]
@@ -63,7 +65,10 @@ let named_anchor context component name (pin, anchor) =
 
 let native_node context component name options anchors =
   symbol_scope context component
-    [ Printf.sprintf {|\node[%s,transform shape] (%s) at (0,0) {};|} options name ]
+    [
+      Printf.sprintf {|\node[%s,transform shape] (%s) at (0,0) {};|} options
+        name;
+    ]
   @ List.map (named_anchor context component name) anchors
 
 let endpoint_used (circuit : Circuit.t) index pin =
@@ -87,7 +92,9 @@ let label context (label : Circuit.label) =
   let weight = if label.bold then {|\bfseries|} else "" in
   ( Printf.sprintf
       {|  \node[anchor=%s,inner sep=0pt,font={\fontsize{%s}{%s}\selectfont%s}] at %s {%s};|}
-      anchor size leading weight (coordinate context label.position) text,
+      anchor size leading weight
+      (coordinate context label.position)
+      text,
     unicode )
 
 let component_lines context circuit index (component : Circuit.component) =
@@ -126,7 +133,8 @@ let component_lines context circuit index (component : Circuit.component) =
         false )
   | Circuit.Opamp ->
       let supplies =
-        List.filter (fun (pin, _) -> endpoint_used circuit index pin)
+        List.filter
+          (fun (pin, _) -> endpoint_used circuit index pin)
           [ ("vp", "up"); ("vn", "down") ]
       in
       node "op amp,noinv input down"
@@ -137,33 +145,49 @@ let component_lines context circuit index (component : Circuit.component) =
   | Circuit.Pmos -> node "pmos,yscale=-1" [ ("g", "G"); ("d", "D"); ("s", "S") ]
   | Circuit.Ground -> node "ground" []
   | Circuit.Junction -> ([ dot context component.center ], false)
-  | Circuit.Node -> ([ Printf.sprintf {|  \coordinate (%s) at %s;|} name center ], false)
+  | Circuit.Node ->
+      ([ Printf.sprintf {|  \coordinate (%s) at %s;|} name center ], false)
   | Circuit.Terminal ->
-      ([ Printf.sprintf {|  \draw[fill=white] %s circle[radius=1.8pt];|} center ], false)
+      ( [
+          Printf.sprintf {|  \draw[fill=white] %s circle[radius=1.8pt];|} center;
+        ],
+        false )
   | Circuit.Supply ->
-      ( [ local_path [ (0., 0.); (0., -4.) ]; local_path [ (-1.6, -2.6); (1.6, -5.4) ] ],
+      ( [
+          local_path [ (0., 0.); (0., -4.) ];
+          local_path [ (-1.6, -2.6); (1.6, -5.4) ];
+        ],
         false )
   | Circuit.Supply_bar ->
-      ( [ local_path [ (0., 0.); (0., -4.) ]; local_path [ (-2.2, -4.); (2.2, -4.) ] ],
+      ( [
+          local_path [ (0., 0.); (0., -4.) ];
+          local_path [ (-2.2, -4.); (2.2, -4.) ];
+        ],
         false )
   | Circuit.Supply_circle ->
       ( [
           local_path [ (0., 0.); (0., -3.1) ];
-          Printf.sprintf {|  \draw[fill=white] %s circle[radius=0.162cm];|} (at 0. (-4.));
+          Printf.sprintf {|  \draw[fill=white] %s circle[radius=0.162cm];|}
+            (at 0. (-4.));
         ],
         false )
-  | Circuit.Supply_arrow -> ([ Printf.sprintf {|  \draw[->] %s -- %s;|} center (at 0. (-4.8)) ], false)
+  | Circuit.Supply_arrow ->
+      ([ Printf.sprintf {|  \draw[->] %s -- %s;|} center (at 0. (-4.8)) ], false)
   | Circuit.Other ->
       let text, unicode = Latex_text.escape component.id in
       ( [
           bipole context component "generic";
-          Printf.sprintf {|  \node[font=\scriptsize\bfseries,inner sep=0pt] at %s {%s};|} center text;
+          Printf.sprintf
+            {|  \node[font=\scriptsize\bfseries,inner sep=0pt] at %s {%s};|}
+            center text;
         ],
         unicode )
 
 let origin (circuit : Circuit.t) =
   let points =
-    List.map (fun (component : Circuit.component) -> component.center) circuit.components
+    List.map
+      (fun (component : Circuit.component) -> component.center)
+      circuit.components
     @ List.concat_map (fun (wire : Circuit.wire) -> wire.points) circuit.wires
   in
   match points with
@@ -178,8 +202,10 @@ let generate ~include_annotations (circuit : Circuit.t) =
   let context = { origin = origin circuit; scale = 0.18 } in
   let parts = List.mapi (component_lines context circuit) circuit.components in
   let labels =
-    List.concat_map (fun (component : Circuit.component) -> component.labels) circuit.components
-    @ (if include_annotations then circuit.labels else [])
+    List.concat_map
+      (fun (component : Circuit.component) -> component.labels)
+      circuit.components
+    @ if include_annotations then circuit.labels else []
   in
   let labels = List.map (label context) labels in
   let wires =
@@ -197,7 +223,7 @@ let generate ~include_annotations (circuit : Circuit.t) =
         {|% Requires \usepackage[american]{circuitikz} in the document preamble.|};
         {|\begin{circuitikz}[american]|};
         {|  \ctikzset{voltage dir/noold,bipoles/length=1.4cm,|};
-        {|    sources/symbol/sign rotation=auto}|};
+        {|    sources/symbol/sign rotation/.try=auto}|};
       ];
       wires;
       List.concat_map fst parts;
@@ -208,12 +234,20 @@ let generate ~include_annotations (circuit : Circuit.t) =
   in
   let warnings =
     circuit.warnings
-    @ (if List.exists (fun (component : Circuit.component) -> component.kind = Circuit.Other) circuit.components then
+    @ (if
+         List.exists
+           (fun (component : Circuit.component) ->
+             component.kind = Circuit.Other)
+           circuit.components
+       then
          [ "Generic symbols are used for unrecognized or custom components." ]
        else [])
-    @ (if List.exists snd parts || List.exists snd labels then
-         [ "Some Unicode text may require XeLaTeX or LuaLaTeX and a suitable font." ]
-       else [])
+    @
+    if List.exists snd parts || List.exists snd labels then
+      [
+        "Some Unicode text may require XeLaTeX or LuaLaTeX and a suitable font.";
+      ]
+    else []
   in
   {
     code =

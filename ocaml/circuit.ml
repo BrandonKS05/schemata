@@ -193,7 +193,9 @@ let wire path json =
   }
 
 let find_pin component name =
-  match List.find_opt (fun pin -> String.equal pin.name name) component.pins with
+  match
+    List.find_opt (fun pin -> String.equal pin.name name) component.pins
+  with
   | Some pin -> pin.position
   | None -> invalid ("component " ^ component.id) ("pin " ^ name)
 
@@ -203,7 +205,8 @@ let required_pins = function
   | Npn | Pnp -> [ "b"; "c"; "e" ]
   | Nmos | Pmos -> [ "g"; "d"; "s" ]
   | Ground | Junction | Node | Terminal | Supply | Supply_bar | Supply_circle
-  | Supply_arrow -> [ "1" ]
+  | Supply_arrow ->
+      [ "1" ]
   | _ -> [ "1"; "2" ]
 
 let validate circuit =
@@ -220,8 +223,9 @@ let validate circuit =
   List.iter
     (fun component ->
       let actual = List.map (fun pin -> pin.name) component.pins in
-      if List.sort String.compare actual
-         <> List.sort String.compare (required_pins component.kind)
+      if
+        List.sort String.compare actual
+        <> List.sort String.compare (required_pins component.kind)
       then invalid ("component " ^ component.id) "canonical pins")
     circuit.components;
   List.iter

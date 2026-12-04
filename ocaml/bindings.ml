@@ -10,7 +10,10 @@ let response ~code ~warnings ~error =
 let generate geometry include_annotations =
   try
     let circuit = Circuit.decode geometry in
-    if circuit.components = [] && (not include_annotations || circuit.labels = []) then
+    if
+      circuit.components = []
+      && ((not include_annotations) || circuit.labels = [])
+    then
       response ~code:"" ~warnings:circuit.warnings
         ~error:(Js.Json.string "There is no schematic to export.")
     else

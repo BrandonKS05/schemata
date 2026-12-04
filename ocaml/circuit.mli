@@ -67,8 +67,8 @@ type t = {
 
 exception Invalid_geometry of string
 
-(** Decode and validate the renderer's export snapshot. *)
 val decode : Js.Json.t -> t
+(** Decode and validate the renderer's export snapshot. *)
 
-(** Resolve a canonical pin name, or raise [Invalid_geometry]. *)
 val find_pin : component -> string -> point
+(** Resolve a canonical pin name, or raise [Invalid_geometry]. *)

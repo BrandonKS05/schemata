@@ -65,6 +65,7 @@ function connected(rotation) {
 test('sample export uses native symbols, wires, junctions and component labels', () => {
   const result = exportCircuit(sample);
   assert.deepEqual(result.warnings, []);
+  assert.ok(result.code.includes('sources/symbol/sign rotation/.try=auto'));
   for (const symbol of ['battery', 'nos', 'R', 'leD']) {
     assert.ok(result.code.includes(`to[${symbol}]`), symbol);
   }
@@ -181,6 +182,11 @@ test('actual generated snippets compile with pdfLaTeX and CircuiTikZ',
     }
     snippets.push(exportCircuit({ components: [component('R_1', 'resistor', 20, 20, 0, '330 Ω')],
       wires: [], labels: [{ text: String.raw`10 µF & 5% α ≤ 2² \end{circuitikz}`, x: 20, y: 35 }] }).code);
+    // Simulate an older CircuiTikZ key registry without changing source symbols.
+    snippets.push(String.raw`\begingroup
+\expandafter\let\csname pgfk@/tikz/circuitikz/sources/symbol/sign rotation\endcsname\SchemataUndefinedKey
+\pgfkeysifdefined{/tikz/circuitikz/sources/symbol/sign rotation}{\errmessage{Expected absent source-sign key}}{}
+` + exportCircuit({ components: [component('R1', 'resistor', 20, 20)], wires: [] }).code + '\n\\endgroup');
     const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'schemata-latex-'));
     try {
       const document = String.raw`\documentclass{article}

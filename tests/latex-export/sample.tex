@@ -2,7 +2,7 @@
 % Requires \usepackage[american]{circuitikz} in the document preamble.
 \begin{circuitikz}[american]
   \ctikzset{voltage dir/noold,bipoles/length=1.4cm,
-    sources/symbol/sign rotation=auto}
+    sources/symbol/sign rotation/.try=auto}
 
   \draw (0,4.32) to[battery] (0,2.16);
   \draw (2.52,6.48) to[nos] (4.68,6.48);

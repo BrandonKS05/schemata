@@ -38,8 +38,9 @@ Use CircuiTikZ's native path symbols for two-pin parts: `R`, `pR`, `C`, `eC`, `L
 absolute TikZ coordinates, **not** in a rotated coordinate scope: CircuiTikZ can
 otherwise leave the path symbol unrotated. For `pR`, connect the named `wiper`
 anchor to the canonical wiper pin. Set `voltage dir/noold` locally so battery and
-voltage source polarity match the renderer; `sources/symbol/sign rotation=auto`
-keeps source signs upright.
+voltage source polarity match the renderer; `sources/symbol/sign rotation/.try=auto`
+uses the optional source-sign rotation mode when available (CircuiTikZ 1.6.7
+or later); older releases retain their default sign orientation.
 
 Use native `op amp` (with `noinv input down`), `npn`, `pnp`, `nmos`, `pmos`, and
 `ground` nodes, applying a negative angle and transformed shape. PNP and PMOS

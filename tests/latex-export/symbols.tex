@@ -39,7 +39,7 @@
   \noindent\textbf{Schemata symbol reference: \angle\ degrees}\\[2mm]
   \centering
   \begin{circuitikz}[american]
-    \ctikzset{voltage dir/noold,bipoles/length=1.4cm,sources/symbol/sign rotation=auto}
+    \ctikzset{voltage dir/noold,bipoles/length=1.4cm,sources/symbol/sign rotation/.try=auto}
     \tile{0}{0}{resistor}{\bipole{R}}
     \tile{4}{0}{potentiometer}{\bipoleexample{pR,name=pot}\draw (pot.wiper) -- (0,1.08);\pairmarks\pinmark{0}{1.08}{w}}
     \tile{8}{0}{capacitor}{\bipole{C}}

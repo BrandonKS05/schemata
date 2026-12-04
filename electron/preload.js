@@ -2,6 +2,7 @@
 const { contextBridge, ipcRenderer } = require('electron');
 
 contextBridge.exposeInMainWorld('schemata', {
+  platform: process.platform,   // the page leaves room for the macOS traffic lights
   getSettings: () => ipcRenderer.invoke('settings:get'),
   saveSettings: (patch) => ipcRenderer.invoke('settings:save', patch),
   info: () => ipcRenderer.invoke('app:info'),

@@ -8,10 +8,12 @@
   <title>Schemata</title>
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 28 28'%3E%3Crect width='28' height='28' rx='6' fill='%23EDE5D9'/%3E%3Cg transform='translate(2.55 2.55) scale(.818)'%3E%3Cg fill='none' stroke='%2385674C' stroke-linecap='round'%3E%3Crect x='1' y='1' width='26' height='26' rx='3.5' stroke-width='2'/%3E%3Cpath d='M14 21L8.5 14M14 21L19.5 14M8.5 14L5.5 7M8.5 14L11.5 7M19.5 14L16.5 7M19.5 14L22.5 7' stroke-width='1.5'/%3E%3C/g%3E%3Cg fill='%2385674C'%3E%3Ccircle cx='5.5' cy='7' r='1.9'/%3E%3Ccircle cx='8.5' cy='14' r='1.9'/%3E%3Ccircle cx='11.5' cy='7' r='1.9'/%3E%3Ccircle cx='14' cy='21' r='1.9'/%3E%3Ccircle cx='16.5' cy='7' r='1.9'/%3E%3Ccircle cx='19.5' cy='14' r='1.9'/%3E%3Ccircle cx='22.5' cy='7' r='1.9'/%3E%3C/g%3E%3C/g%3E%3C/svg%3E">
   <link rel="stylesheet" href="/style.css">
+  <script>/* macOS window without a title bar: leave room for the traffic lights before the first paint */
+    if (window.schemata && window.schemata.platform === 'darwin') document.documentElement.classList.add('mac-chrome');</script>
 </head>
 <body>
   <header class="topbar">
-    <div class="brand"><svg viewBox="0 0 28 28" width="20" height="20" aria-hidden="true"><g fill="none" stroke="currentColor" stroke-linecap="round"><rect x="1" y="1" width="26" height="26" rx="3.5" stroke-width="2"/><path d="M14 21L8.5 14M14 21L19.5 14M8.5 14L5.5 7M8.5 14L11.5 7M19.5 14L16.5 7M19.5 14L22.5 7" stroke-width="1.5"/></g><g fill="currentColor"><circle cx="5.5" cy="7" r="1.9"/><circle cx="8.5" cy="14" r="1.9"/><circle cx="11.5" cy="7" r="1.9"/><circle cx="14" cy="21" r="1.9"/><circle cx="16.5" cy="7" r="1.9"/><circle cx="19.5" cy="14" r="1.9"/><circle cx="22.5" cy="7" r="1.9"/></g></svg>Schemata</div>
+    <div class="brand"><svg viewBox="0 0 28 28" width="20" height="20" aria-hidden="true"><symbol id="logoMark" viewBox="0 0 28 28"><g fill="none" stroke="currentColor" stroke-linecap="round"><rect x="1" y="1" width="26" height="26" rx="3.5" stroke-width="2"/><path d="M14 21L8.5 14M14 21L19.5 14M8.5 14L5.5 7M8.5 14L11.5 7M19.5 14L16.5 7M19.5 14L22.5 7" stroke-width="1.5"/></g><g fill="currentColor"><circle cx="5.5" cy="7" r="1.9"/><circle cx="8.5" cy="14" r="1.9"/><circle cx="11.5" cy="7" r="1.9"/><circle cx="14" cy="21" r="1.9"/><circle cx="16.5" cy="7" r="1.9"/><circle cx="19.5" cy="14" r="1.9"/><circle cx="22.5" cy="7" r="1.9"/></g></symbol><use href="#logoMark"/></svg>Schemata</div>
     <div class="top-right">
       <button class="icon-btn" id="settingsBtn" aria-label="Settings" title="Settings" hidden><svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><circle cx="12" cy="12" r="3" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/></svg></button>
     </div>
@@ -34,6 +36,7 @@
           <div class="setup-handle" data-i="0" title="Drag the corner"></div><div class="setup-handle" data-i="1" title="Drag the corner"></div><div class="setup-handle" data-i="2" title="Drag the corner"></div><div class="setup-handle" data-i="3" title="Drag the corner"></div>
         </div>
         <div class="home" id="home" hidden>
+          <div class="home-chrome"><div class="brand"><svg viewBox="0 0 28 28" width="18" height="18" aria-hidden="true"><use href="#logoMark"/></svg>Schemata</div></div>
           <svg class="home-outline" id="homeOutline" aria-hidden="true"><polygon id="homePoly" points=""/></svg>
           <div class="home-badge" id="homeBadge" hidden>
             <svg class="home-dial" viewBox="0 0 56 44" width="42" height="33" aria-hidden="true">

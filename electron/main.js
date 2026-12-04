@@ -1,7 +1,7 @@
 'use strict';
 // Desktop shell: runs the local server in-process on a random localhost port and
 // shows the web UI in a window. The API key lives in the app's config file.
-const { app, BrowserWindow, ipcMain, session, shell, systemPreferences, desktopCapturer } = require('electron');
+const { app, BrowserWindow, ipcMain, nativeTheme, session, shell, systemPreferences, desktopCapturer } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const { listen, loadEnvFile, ROOT } = require('../lib/server');
@@ -74,7 +74,10 @@ const gateProbe = () => (win && !win.isDestroyed() ? win.webContents.executeJava
 function createWindow() {
   win = new BrowserWindow({
     width: 1100, height: 840, minWidth: 420, minHeight: 640,
-    title: 'Schemata', backgroundColor: '#151310', show: false,
+    // the window's own colour before the page paints: the theme's background (public/style.css --bg)
+    title: 'Schemata', backgroundColor: nativeTheme.shouldUseDarkColors ? '#1E1914' : '#EDE5D9', show: false,
+    // macOS: no title bar; the traffic lights float over the page, which leaves them room and a drag strip
+    ...(process.platform === 'darwin' ? { titleBarStyle: 'hiddenInset' } : {}),
     // (the launch check's window is never shown: its page must keep running at full pace all the same)
     webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, nodeIntegration: false, sandbox: true, ...(process.env.SCHEMATA_SMOKE ? { backgroundThrottling: false } : {}) },
   });

@@ -31,6 +31,13 @@ button { cursor: pointer; }
 
 /* top bar */
 .topbar { position: sticky; top: 0; z-index: 5; display: flex; align-items: center; justify-content: space-between; gap: 12px; height: calc(48px + var(--sat)); padding: var(--sat) 18px 0; background: rgba(21,19,16,.9); backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px); border-bottom: 1px solid var(--line); }
+/* macOS: the title bar is gone and the traffic lights float over the top-left corner. The top strip drags the
+   window; nothing that takes a click sits under the lights (--chrome-left x --chrome-h). */
+:root { --chrome-left: 0px; --chrome-h: 48px; }
+html.mac-chrome { --chrome-left: 80px; --chrome-h: 52px; }
+.topbar, .home-chrome { -webkit-app-region: drag; -webkit-user-select: none; user-select: none; }
+.topbar button, .topbar a, .topbar input, .topbar select { -webkit-app-region: no-drag; }
+html.mac-chrome .topbar { height: calc(var(--chrome-h) + var(--sat)); padding-left: var(--chrome-left); }
 .brand { font-weight: 600; font-size: 14px; letter-spacing: .01em; display: flex; align-items: center; gap: 9px; }
 .brand svg { color: var(--accent); }
 .top-right { display: flex; align-items: center; gap: 8px; }
@@ -359,3 +366,7 @@ main.phase-locked .tag .lab { display: none; }
 
 /* the line that carries a part from the camera to the schematic */
 .fly { position: fixed; inset: 0; z-index: 30; pointer-events: none; width: 100vw; height: 100vh; }
+/* the set-up screen fills the window: its own top strip carries the logo, clear of the traffic lights, and drags the window */
+.home-chrome { position: absolute; left: 0; right: 0; top: 0; z-index: 2; height: var(--chrome-h); display: flex; align-items: center; padding: 0 18px 0 max(18px, var(--chrome-left)); pointer-events: auto; }
+.home-chrome .brand { color: var(--accent-light); }
+.home-chrome .brand svg { color: currentColor; }

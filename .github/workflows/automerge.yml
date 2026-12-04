@@ -1,6 +1,6 @@
 name: Automerge
 
-# Squash-merges an open pull request labelled `automerge` once every check on its head commit is green. The
+# Squash-merges an open pull request labelled `automerge` once every workflow run and commit status on its head commit is green. The
 # repository is private on the free plan, so branch protection is not available and `gh pr merge --auto` would merge
 # before CI finishes: this workflow stands in for it.
 #

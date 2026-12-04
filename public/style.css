@@ -436,3 +436,13 @@ main.phase-locked .tag .lab { display: none; }
 .desc-a .eq:last-child { background: rgba(var(--accent-rgb),.2); }
 /* during the trace the header says what is happening; the picture is held, so zooming does nothing: the labels get the whole picture */
 main.phase-trace .phase-badge, main.phase-trace .vf-zoom { display: none !important; }
+/* a part the model could not read for sure: amber, with what to check, until it is checked */
+.tag.unsure { --hud: #f0a443; }
+.tag.unsure .lab .role { color: #ffc77d; }
+.tag.unsure .lab .role::before { content: '? '; font-weight: 700; }
+.paper svg g.lbl.unsure text { fill: #b4601a; }
+.paper svg g.lbl.unsure tspan.q { font-weight: 700; }
+.insp-unsure { display: inline-flex; align-items: center; gap: 8px; padding: 3px 4px 3px 9px; border-radius: 6px; background: rgba(240,164,67,.14); border: 1px solid rgba(240,164,67,.45); color: #f6c27f; font-size: 12px; }
+.insp-unsure[hidden] { display: none; }
+.insp-unsure > span::before { content: 'Check on the paper: '; color: #d9a466; }
+.rc-unsure { display: block; color: #ffc77d; font-size: 10.5px; }

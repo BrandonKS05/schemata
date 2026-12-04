@@ -74,7 +74,7 @@
     ['frame', 'overlay', 'viewfinder', 'tags', 'cameraMsg', 'cameraMsgText', 'openDeskBtn', 'restartBtn', 'privacyBtn', 'dbg', 'dbgStat', 'dbgGrid', 'dbgForget', 'dbgDefaults', 'setup', 'setupCard', 'setupOutline', 'setupPoly', 'setupHint', 'setupBar', 'setupScore', 'setupUse', 'setupSkip', 'home', 'homeOutline', 'homePoly', 'homeAngle', 'homeAngleRow', 'homeStart', 'homeBtn', 'phaseBadge', 'readCard', 'rcTitle', 'rcTime', 'rcSteps', 'rcThink', 'rcList', 'rcMini', 'rcFoot', 'fly', 'liveHint', 'liveHintText', 'liveHintBtn', 'setupBtn', 'hudStatus', 'hudMode', 'hudBar', 'hudInfo', 'hudStats', 'hudLog', 'zoomBar', 'zoomRange', 'zoomLabel', 'zoomReset',
       'settingsBtn', 'liveControls', 'frozenControls', 'shutterBtn', 'retakeBtn',
       'resultCard', 'title', 'meta', 'clearBtn', 'undoBtn', 'pngBtn', 'latexBtn', 'latexDialog', 'latexClose', 'latexAnnotations', 'latexCode', 'latexWarnings', 'latexStatus', 'latexCopy', 'editbar', 'addType', 'addBtn', 'paper', 'errorBox', 'errRetry',
-      'inspector', 'inspHint', 'inspComp', 'inspWire', 'popType', 'popId', 'popValue', 'popRole', 'popRotate', 'popDelete', 'wireLabel', 'wireDelete',
+      'inspector', 'inspHint', 'inspComp', 'inspWire', 'popType', 'popId', 'popValue', 'popRole', 'popUnsure', 'popUnsureText', 'popSure', 'popRotate', 'popDelete', 'wireLabel', 'wireDelete',
       'chat', 'chatLog', 'askbar', 'askInput', 'askBtn', 'problems', 'toast', 'inspLabel', 'popText', 'popSize', 'labelDelete', 'descBox', 'descText', 'descRefresh', 'descInPng', 'descQa', 'descQ', 'descA'].forEach(function (id) { els[id] = document.getElementById(id); });
   }
 
@@ -769,7 +769,7 @@
   // the tags stay on the parts through zooming, and are hidden while the paper moves (until the next read).
   function setTags(components, shot, ghost) {   // ghost: { id: true } for parts still arriving, drawn as blinking reticles
     var list = [], seen = {};
-    var entry = function (c, sx, sy) { return { id: c.id, label: isNet(c) ? (c.value || c.id) : c.id, value: isNet(c) ? '' : (c.value || ''), role: c.role || '', big: complexPart(c), sx: sx, sy: sy }; };
+    var entry = function (c, sx, sy) { return { id: c.id, label: isNet(c) ? (c.value || c.id) : c.id, value: isNet(c) ? '' : (c.value || ''), role: c.role || '', unclear: c.unclear || '', big: complexPart(c), sx: sx, sy: sy }; };
     components.forEach(function (c) {
       var px = Number(c.px), py = Number(c.py);
       if (!(px > 0 || py > 0) || px > 1 || py > 1 || !realPart(c)) return;   // a reticle marks a real part, never a wire end or a label
@@ -791,8 +791,9 @@
         el = document.createElement('div'); el.className = 'tag new'; el.setAttribute('data-id', t.id); el.innerHTML = '<div class="ret"></div><div class="lab"></div>';
         (function (e) { requestAnimationFrame(function () { e.classList.add('on'); }); })(el);
       }
-      el.classList.toggle('ghost', !!(ghost && ghost[t.id])); el.classList.toggle('big', !!t.big);
-      var role = shortRole(t.role), labHtml = escapeHtml(t.label) + (t.value ? '<i>' + escapeHtml(t.value) + '</i>' : '') + (role ? '<span class="role">' + escapeHtml(role) + '</span>' : ''), lab = el.lastChild;
+      el.classList.toggle('ghost', !!(ghost && ghost[t.id])); el.classList.toggle('big', !!t.big); el.classList.toggle('unsure', !!t.unclear);
+      // a part the model could not read for sure says what to check in place of its role
+      var role = t.unclear ? String(t.unclear) : shortRole(t.role), labHtml = escapeHtml(t.label) + (t.value ? '<i>' + escapeHtml(t.value) + '</i>' : '') + (role ? '<span class="role">' + escapeHtml(role) + '</span>' : ''), lab = el.lastChild;
       if (lab.innerHTML !== labHtml) lab.innerHTML = labHtml;
       var cur = els.tags.children[i]; if (cur !== el) els.tags.insertBefore(el, cur || null);
     });
@@ -1189,7 +1190,7 @@
     var li = document.createElement('li'); li.className = 'rc-row'; li.setAttribute('data-id', c.id);
     var val = isNet(c) ? (c.value && c.value !== c.id ? c.value : '') : (c.value || '');
     li.innerHTML = '<span class="rc-id">' + escapeHtml(isNet(c) ? (c.value || c.id) : c.id) + '</span><span class="rc-val">' + escapeHtml(isNet(c) ? '' : val) + '</span><span class="rc-type">' + escapeHtml(typeLabel(c.type).toLowerCase()) + '</span>' +
-      (c.role ? '<span class="rc-role">' + escapeHtml(c.role) + '</span>' : '');
+      (c.role ? '<span class="rc-role">' + escapeHtml(c.role) + '</span>' : '') + (c.unclear ? '<span class="rc-unsure">check: ' + escapeHtml(c.unclear) + '</span>' : '');
     els.rcList.appendChild(li); LIVE.rows++;
     els.rcList.scrollTop = els.rcList.scrollHeight;
   }
@@ -2255,7 +2256,7 @@
       return px >= 0 && px <= 1 && py >= 0 && py <= 1 ? { px: Math.round(px * 1000) / 1000, py: Math.round(py * 1000) / 1000 } : { px: 0, py: 0 };
     };
     return {
-      components: comps().map(function (c) { var f = frac(c.id); return { id: c.id, type: c.type, value: c.value || '', x: c.x, y: c.y, rotation: c.rotation || 0, notes: c.notes || '', role: c.role || '', px: f.px, py: f.py }; }),
+      components: comps().map(function (c) { var f = frac(c.id); return { id: c.id, type: c.type, value: c.value || '', x: c.x, y: c.y, rotation: c.rotation || 0, notes: c.notes || '', role: c.role || '', unclear: c.unclear || '', px: f.px, py: f.py }; }),
       wires: copy(wires()),
       labels: labels().map(function (l) { var f = frac(labelKey(l.text)); return { text: l.text, x: l.x, y: l.y, size: l.size || 1, px: f.px, py: f.py }; }),
     };
@@ -2304,7 +2305,8 @@
     if (desktop && !state.frozen) els.chat.hidden = !comps().length;   // the ask bar sits under the schematic once there is one
     if (!state.circuit || !comps().length) { els.meta.textContent = state.live ? 'Nothing read yet' : 'Live reading is paused'; return; }
     var n = comps().filter(function (c) { return !isNet(c); }).length;
-    els.meta.textContent = n + ' part' + (n === 1 ? '' : 's') + ' · ' + wires().length + ' wires · read ' + ago(state.readAt) + (state.frozen ? ' · editing' : '');
+    var unsure = comps().filter(function (c) { return c.unclear; }).length;   // parts the model could not read for sure
+    els.meta.textContent = n + ' part' + (n === 1 ? '' : 's') + ' · ' + wires().length + ' wires · read ' + ago(state.readAt) + (unsure ? ' · ' + unsure + ' to check' : '') + (state.frozen ? ' · editing' : '');
   }
   function showError(msg) { els.errorBox.hidden = !msg; $('.err-text', els.errorBox).textContent = msg || ''; }
 
@@ -2537,6 +2539,18 @@
     if (d) {   // hovering a part on the schematic shows its readout
       var gs = {}; $$('g.comp', els.paper).forEach(function (g) { gs[g.getAttribute('data-id')] = g; });
       shown.components.forEach(function (c) { var g = gs[c.id]; if (!g) return; var t = document.createElementNS('http://www.w3.org/2000/svg', 'title'); t.textContent = c.id + ' · ' + typeLabel(c.type) + (c.value ? ' · ' + c.value : '') + (c.role ? '\n' + c.role : ''); g.insertBefore(t, g.firstChild); });
+      // a part the model could not read for sure shows its label in amber with a "?" until it is checked or its value is typed in
+      var lbls = {}; $$('g.lbl', els.paper).forEach(function (g) { lbls[g.getAttribute('data-id')] = g; });
+      shown.components.forEach(function (c) {
+        if (!c.unclear) return;
+        var g = gs[c.id], l = lbls[c.id], tip = g && g.querySelector('title'), texts, last;
+        if (g) g.classList.add('unsure');
+        if (tip) tip.textContent += '\nCheck: ' + c.unclear;
+        if (!l) return;
+        l.classList.add('unsure');
+        texts = l.querySelectorAll('text'); last = texts[texts.length - 1];
+        if (last) { var q = document.createElementNS('http://www.w3.org/2000/svg', 'tspan'); q.setAttribute('class', 'q'); q.textContent = ' ?'; last.appendChild(q); }
+      });
     }
     else if (state.busy && TR.tracer && TR.tracer.count) { els.paper.innerHTML = ''; els.paper.appendChild(TR.paperGhost); TR.pctx.putImageData(TR.tracer.image([120, 88, 62], 1, null), 0, 0); }   // the ink skeleton while the first read is in flight
     else els.paper.innerHTML = '<div class="empty">' + (state.busy ? 'Reading the drawing…' : state.circuit ? 'Nothing to draw. Add a part to start.' : state.live ? 'Waiting for the first read.' : 'Live reading is paused.') + '</div>';
@@ -2605,6 +2619,7 @@
       if (document.activeElement !== els.popId) els.popId.value = comp.id;
       if (document.activeElement !== els.popValue) els.popValue.value = comp.value || '';
       els.popRole.textContent = comp.role || ''; els.popRole.hidden = !comp.role;
+      els.popUnsure.hidden = !comp.unclear; if (comp.unclear) els.popUnsureText.textContent = comp.unclear;
     } else if (wire) {
       els.wireLabel.textContent = wire.from + ' → ' + wire.to;
     } else if (label) {
@@ -2680,7 +2695,8 @@
 
     // inspector
     els.popType.addEventListener('change', function () { var c = state.sel && findComp(state.sel.id); if (c) { c.type = els.popType.value; changed(); } });
-    els.popValue.addEventListener('input', function () { var c = state.sel && findComp(state.sel.id); if (c) { c.value = els.popValue.value; changed(); } });
+    els.popValue.addEventListener('input', function () { var c = state.sel && findComp(state.sel.id); if (c) { c.value = els.popValue.value; if (c.unclear) { c.unclear = ''; renderInspector(); } changed(); } });   // a value typed in is checked
+    els.popSure.addEventListener('click', function () { var c = state.sel && findComp(state.sel.id); if (c) { c.unclear = ''; renderInspector(); changed(); toast(c.id + ' checked'); } });
     els.popId.addEventListener('change', function () { var c = state.sel && findComp(state.sel.id); if (c) renameComp(c, els.popId.value); });
     els.popId.addEventListener('keydown', function (e) { if (e.key === 'Enter') { e.preventDefault(); els.popId.blur(); } });
     els.popRotate.addEventListener('click', rotateSelected);

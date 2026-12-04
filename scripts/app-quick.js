@@ -113,5 +113,6 @@ async function quick() {
   const canQuick = !args.includes('--full') && fs.existsSync(STAMP) && fs.readFileSync(STAMP, 'utf8') === buildStamp();
   const was = canQuick ? await quick() : await full();
   log(`installed ${DEST} in ${((Date.now() - t0) / 1000).toFixed(1)} s${canQuick ? ' (quick)' : ''}`);
-  if (was || !args.includes('--no-open')) spawnSync('open', [DEST]);
+  // -g: in the background, so a build never takes the screen from whatever the user is doing
+  if (was || !args.includes('--no-open')) spawnSync('open', ['-g', DEST]);
 })().catch((e) => { console.error('app: ' + (e && e.message || e)); process.exit(1); });

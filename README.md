@@ -473,7 +473,7 @@ in a throwaway config directory, so it reports no key even when the real app has
 ## Layout
 
 - `electron/main.js` – window, settings storage, runs the camera helper and forwards its frames, or picks the Desk View window for the page's display-media request, starts the local server on a random port
-- `native/deskview.swift` – the camera helper: `capture` (Desk View camera → page found with Vision → corners tracked → flattened with Core Image → still frames averaged on the GPU → sharpened → JPEG stream plus stacked stills), `list`, `find` (the Desk View app's window), `warp` (file test), `selftest` (tracking scenes), `stacktest` (stacking on a file), `dvprobe` (a measured test of the Desk View camera's own settings); needs the Swift toolchain, `npm run build:deskview`
+- `native/deskview.swift` – the camera helper: `capture` (Desk View camera → page found with Vision → corners tracked → flattened with Core Image → still frames averaged on the GPU → sharpened → JPEG stream plus stacked stills), `list`, `find` (the Desk View app's window), `warp` (file test), `selftest` (tracking scenes), `stacktest` (stacking on a file), `seentest` (the set-up screen's look for the person and a page, on a photo), `dvprobe` (a measured test of the Desk View camera's own settings); needs the Swift toolchain, `npm run build:deskview`
 - `native/probe-cameras.swift` – one-off probe of every camera and format on this Mac
 - `electron/preload.js` – exposes the settings, camera, Desk View and save-file bridges to the page
 - `lib/server.js` – static files + `/api/analyze`
@@ -482,10 +482,3 @@ in a throwaway config directory, so it reports no key even when the real app has
 - `public/` – UI: `app.js` (camera frames or the Desk View window, zoom, live reading and merging, layout from the photo, streamed parts shown as ghosts, camera labels, HUD, freeze, editor, notes, conversation, PNG), `trace.js` (ink tracer for the camera glow), `schematic.js` (SVG renderer and export geometry), `latex-export.js` (generated OCaml CircuiTikZ exporter), styles, demo sample
 - `ocaml/` – CircuiTikZ exporter source, tests and build instructions in [ocaml/README.md](ocaml/README.md)
 - `build/` – icon and the signing hook; `scripts/` – dev server and the signing-certificate setup
-
-### The person on the start screen
-
-The start screen shows the camera's set-up picture, which has whoever sits at the desk in it. They are not shown:
-the helper finds them with Vision (person segmentation, about 20 ms a frame), paints them out with the room around
-them, and sends their body joints in the status; the app shows only a small pulsing dot where their head is, a
-sign someone is there. `deskview persontest IN.jpg OUT.jpg` runs the same on a photo.

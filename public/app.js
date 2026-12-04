@@ -146,7 +146,7 @@
   // How big a picture goes to Claude. The model reads drawings best at full resolution (up to 2576 px on the long
   // side), so a careful read (freeze) sends 2048 px; a live read, sent again and again, 1600 px. Pixels cost image
   // tokens: about 1.6k tokens a picture at 1280 px, 2.6k at 1600, 4k at 2048.
-  var LIVE_SIDE = 1600, LIVE_Q = 0.88, STILL_SIDE = 2048, STILL_Q = 0.92;
+  var LIVE_SIDE = 1600, LIVE_Q = 0.88, STILL_SIDE = 2048, STILL_Q = 0.92;   // STILL_SIDE is a ceiling: Desk View delivers 1920×1440, so stills are at most 1920
   function drawToDataUrl(source, sw, sh, maxSide, quality) {
     var scale = Math.min(1, maxSide / Math.max(sw, sh));
     var w = Math.max(1, Math.round(sw * scale)), h = Math.max(1, Math.round(sh * scale));

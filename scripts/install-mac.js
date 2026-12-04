@@ -45,4 +45,4 @@ try {
   fs.rmSync(tmp, { recursive: true, force: true });
 }
 console.log(`install-mac: installed ${DEST} from ${path.basename(zips[0])}`);
-if (!process.argv.includes('--no-open')) spawnSync('open', ['-a', NAME]);
+if (!process.argv.includes('--no-open')) spawnSync('open', ['-g', '-a', NAME]);   // -g: in the background, never in front of the user

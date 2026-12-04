@@ -118,6 +118,8 @@
         <div class="tools">
           <button class="btn small" id="clearBtn" title="Forget everything read so far and start a new drawing">Start over</button>
           <button class="btn small" id="undoBtn" hidden>Undo edits</button>
+          <button class="btn small" id="simBtn" aria-pressed="false" title="Solve the circuit: voltages on every wire, current flowing along it (S)">Simulate</button>
+          <button class="btn small" id="spiceBtn" title="Save a SPICE netlist (.cir) for LTspice or ngspice">SPICE</button>
           <button class="btn small" id="latexBtn" title="Export editable CircuiTikZ code">LaTeX</button>
           <button class="btn small primary" id="pngBtn">Save PNG</button>
         </div>
@@ -129,6 +131,14 @@
       </div>
       <div class="paper-wrap">
         <div class="paper" id="paper"><div class="empty">Waiting for the first scan.</div></div>
+      </div>
+      <div class="sim" id="simPanel" hidden>
+        <div class="sim-h"><span class="sim-title">DC operating point</span><span class="sim-legend"><i class="neg"></i>− <i class="zero"></i>0 V <i class="pos"></i>+</span></div>
+        <div class="sim-controls" id="simControls" hidden></div>
+        <div class="sim-error" id="simError" hidden></div>
+        <ul class="sim-warn" id="simWarn" hidden></ul>
+        <table class="sim-table" id="simTable"></table>
+        <details class="sim-assume" id="simAssumeBox" hidden><summary>Assumed</summary><ul id="simAssume"></ul></details>
       </div>
       <div class="error" id="errorBox" hidden><span class="err-text"></span><button class="btn small" id="errRetry">Try again</button></div>
       <div class="inspector" id="inspector" hidden>
@@ -227,6 +237,7 @@
 
   <script src="/trace.js"></script>
   <script src="/schematic.js"></script>
+  <script src="/simulate.js"></script>
   <script src="/latex-export.js"></script>
   <script src="/vendor/katex/katex.min.js"></script>
   <script src="/app.js"></script>

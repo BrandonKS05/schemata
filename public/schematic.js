@@ -379,7 +379,9 @@
 
     var svg = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="' + vx + ' ' + vy + ' ' + vw + ' ' + vh + '" width="' + vw + '" height="' + vh + '" font-family=\'' + FONT + '\'>' +
       '<g fill="none" stroke="' + INK + '" stroke-width="' + STROKE + '" stroke-linecap="round" stroke-linejoin="round">' + out.join('') + '</g></svg>';
-    var result = { svg: svg, width: vw, height: vh, problems: problems, nets: nets, componentCount: list.length, wireCount: polylines.length };
+    var result = { svg: svg, width: vw, height: vh, problems: problems, nets: nets, componentCount: list.length, wireCount: polylines.length,
+      // what the simulator and the SPICE export read: the parts as drawn, and each drawn wire with its two resolved pins
+      parts: list, connections: polylines.map(function (pl, k) { return { i: pl.i, from: wireEnds[k][0].key, to: wireEnds[k][1].key, pts: pl.pts }; }) };
     if (opts.exportGeometry) {
       var indices = new Map(list.map(function (c, i) { return [c, i]; }));
       function ref(e) { return { component: indices.get(e.comp), pin: e.pin }; }

@@ -156,6 +156,14 @@ with the right values in 10–16 s, medium took about 30 s, and Sonnet misread a
    to omit free-form annotations, then click **Copy LaTeX**. Add `\usepackage[american]{circuitikz}`
    to your LaTeX preamble and paste the code into the document body. Export works offline;
    neither OCaml nor LaTeX is required to generate the snippet.
+   **Simulate** (or S) solves the circuit's DC operating point in the app, with no AI involved
+   (`public/simulate.js`): each wire is coloured by its voltage (green +, grey 0 V, red −) with the
+   voltage written on it, and dots run along the wires in the direction of the current, faster for
+   more current. A table lists each part's voltage, current and power (and the region of each
+   transistor), warns about parts pushed too hard (an LED over 30 mA, a resistor over ¼ W, an op-amp
+   past its rails), and lists what it had to assume (an LED's colour, a missing value). Switches and
+   potentiometers can be flipped and turned while it runs. **SPICE** saves the same circuit as a
+   `.cir` netlist for LTspice or ngspice.
 6. **The HUD.** The camera view is a heads-up display of what the reader is doing. The ink it sees
    glows, with its junctions and line ends marked; the readout in the corner shows the state
    (Standby, Tracking while the page moves, Analyzing with a progress bar, Locked with the model,

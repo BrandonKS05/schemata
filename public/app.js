@@ -67,13 +67,16 @@
     layout: null,        // { s, ox, oy }: units per source pixel and the offset that lays the picture onto the schematic grid
     model: '', readMs: 0, confidence: 0,   // from the last read, shown in the HUD
     scans: 0,
+    sim: false,          // the DC simulation overlay is on
+    simOpen: {},         // switches opened by hand in the simulation, by id
+    simWiper: {},        // potentiometer wiper positions 0..1, by id
   };
   var els = {};
 
   function bindEls() {
     ['frame', 'overlay', 'viewfinder', 'tags', 'cameraMsg', 'cameraMsgText', 'openDeskBtn', 'restartBtn', 'privacyBtn', 'dbg', 'dbgStat', 'dbgGrid', 'dbgForget', 'dbgDefaults', 'setup', 'setupCard', 'setupOutline', 'setupPoly', 'setupHint', 'setupBar', 'setupScore', 'setupUse', 'setupSkip', 'home', 'homeOutline', 'homePoly', 'homeAngle', 'homeAngleRow', 'homeStart', 'homeBtn', 'phaseBadge', 'readCard', 'rcTitle', 'rcTime', 'rcSteps', 'rcThink', 'rcList', 'rcMini', 'rcFoot', 'fly', 'liveHint', 'liveHintText', 'liveHintBtn', 'setupBtn', 'hudStatus', 'hudMode', 'hudBar', 'hudInfo', 'hudStats', 'hudLog', 'zoomBar', 'zoomRange', 'zoomLabel', 'zoomReset',
       'settingsBtn', 'liveControls', 'frozenControls', 'shutterBtn', 'retakeBtn',
-      'resultCard', 'title', 'meta', 'clearBtn', 'undoBtn', 'pngBtn', 'latexBtn', 'latexDialog', 'latexClose', 'latexAnnotations', 'latexCode', 'latexWarnings', 'latexStatus', 'latexCopy', 'editbar', 'addType', 'addBtn', 'paper', 'errorBox', 'errRetry',
+      'resultCard', 'title', 'meta', 'clearBtn', 'undoBtn', 'pngBtn', 'latexBtn', 'latexDialog', 'latexClose', 'latexAnnotations', 'latexCode', 'latexWarnings', 'latexStatus', 'latexCopy', 'simBtn', 'spiceBtn', 'simPanel', 'simControls', 'simError', 'simWarn', 'simTable', 'simAssumeBox', 'simAssume', 'editbar', 'addType', 'addBtn', 'paper', 'errorBox', 'errRetry',
       'inspector', 'inspHint', 'inspComp', 'inspWire', 'popType', 'popId', 'popValue', 'popRole', 'popRotate', 'popDelete', 'wireLabel', 'wireDelete',
       'chat', 'chatLog', 'askbar', 'askInput', 'askBtn', 'problems', 'toast', 'inspLabel', 'popText', 'popSize', 'labelDelete', 'descBox', 'descText', 'descRefresh', 'descInPng', 'descQa', 'descQ', 'descA'].forEach(function (id) { els[id] = document.getElementById(id); });
   }
@@ -2322,6 +2325,7 @@
       });
     }
     var problems = d ? d.problems : [];
+    renderSim(d, shown);
     els.problems.hidden = !problems.length || !!inc;   // half-arrived wires are not problems yet
     els.problems.textContent = problems.join(' · ');
     els.undoBtn.disabled = !state.original || JSON.stringify(state.circuit) === JSON.stringify(state.original);
@@ -2438,6 +2442,7 @@
     els.undoBtn.addEventListener('click', function () { if (!state.original) return; state.circuit = copy(state.original); state.sel = null; state.wiring = null; changed(); toast('Back to what was read'); });
     els.pngBtn.addEventListener('click', savePng);
     initLatexExport();
+    initSim();
     els.clearBtn.addEventListener('click', function () { if (state.frozen) retake(); clearAll(); toast('Cleared'); });
     els.askbar.addEventListener('submit', function (e) { e.preventDefault(); askAI(); });
 
@@ -2515,6 +2520,140 @@
       else if (e.key === 'ArrowDown') { e.preventDefault(); moveSelected(0, 2); }
     });
   }
+  // ---------- simulation: the DC operating point drawn on the schematic, and a SPICE netlist
+  var SIM_KEY = 'schemata.sim';
+  var simRun = null;   // { key, result } so redraws that do not change the circuit do not solve again
+  function setSim(on) {
+    state.sim = !!on;
+    els.simBtn.setAttribute('aria-pressed', state.sim ? 'true' : 'false');
+    try { localStorage.setItem(SIM_KEY, state.sim ? '1' : '0'); } catch (e) {}
+    renderPaper();
+  }
+  function simulate(d) {
+    var key = JSON.stringify([d.parts, d.connections.map(function (c) { return [c.from, c.to]; }), state.simOpen, state.simWiper]);
+    if (simRun && simRun.key === key) return simRun.result;
+    var result;
+    try { result = Simulate.solve(d, { switches: state.simOpen, wipers: state.simWiper }); }
+    catch (e) { result = { ok: false, error: 'The simulator failed: ' + e.message, assumptions: [] }; }
+    simRun = { key: key, result: result };
+    return result;
+  }
+  // Falstad's colours: green for positive, red for negative, grey at 0 V, scaled to the largest voltage in the circuit.
+  function voltColor(v, vmax) {
+    var t = vmax > 0 ? Math.max(-1, Math.min(1, v / vmax)) : 0, g = [138, 133, 128], to = t >= 0 ? [46, 158, 82] : [217, 74, 61], a = Math.abs(t);
+    return 'rgb(' + g.map(function (c, i) { return Math.round(c + (to[i] - c) * a); }).join(',') + ')';
+  }
+  function svgEl(tag, attrs, text) {
+    var el = document.createElementNS('http://www.w3.org/2000/svg', tag);
+    for (var k in attrs) el.setAttribute(k, attrs[k]);
+    if (text != null) el.textContent = text;
+    return el;
+  }
+  function renderSim(d, shown) {
+    var on = state.sim && d && !state.incoming && typeof Simulate !== 'undefined';
+    els.paper.classList.toggle('simulating', !!on);
+    els.simPanel.hidden = !on;
+    if (!on) return;
+    var r = simulate(d), svg = $('svg', els.paper), fmt = Simulate.format;
+    els.simError.hidden = r.ok; els.simError.textContent = r.ok ? '' : r.error;
+    els.simAssumeBox.hidden = !(r.assumptions && r.assumptions.length);
+    els.simAssume.innerHTML = (r.assumptions || []).map(function (a) { return '<li>' + escapeHtml(a) + '</li>'; }).join('');
+    renderSimControls(d);
+    if (!r.ok || !svg) { els.simTable.innerHTML = ''; els.simWarn.hidden = true; return; }
+    els.simWarn.hidden = !r.warnings.length;
+    els.simWarn.innerHTML = r.warnings.map(function (w) { return '<li>' + escapeHtml(w) + '</li>'; }).join('');
+
+    var vmax = 0;
+    r.nets.forEach(function (n) { if (!n.floating) vmax = Math.max(vmax, Math.abs(n.v)); });
+    var layer = svgEl('g', { 'class': 'sim-layer' }), tagged = {};
+    d.connections.forEach(function (c) {
+      var ni = r.pinNet[c.from], net = r.nets[ni], wi = r.wires[c.i];
+      var line = $('polyline.wire[data-w="' + c.i + '"]', svg), hit = $('polyline.wire-hit[data-w="' + c.i + '"]', svg);
+      if (!net) return;
+      if (line) line.style.stroke = net.floating ? '' : voltColor(net.v, vmax);
+      var amps = wi ? wi.i : 0;
+      if (hit) hit.appendChild(svgEl('title', {}, net.name + (net.floating ? ' · floating' : ' · ' + fmt(net.v, 'V')) + (Math.abs(amps) > 1e-12 ? ' · ' + fmt(Math.abs(amps), 'A') : '')));
+      // current: dots running along the wire from + to −, one step faster for every decade of current
+      if (Math.abs(amps) > 1e-9) {
+        var pts = c.pts.slice(); if (amps < 0) pts.reverse();
+        var len = 0; for (var k = 1; k < pts.length; k++) len += Math.abs(pts[k].x - pts[k - 1].x) + Math.abs(pts[k].y - pts[k - 1].y);
+        if (len > 0.5) {
+          var speed = Math.max(0.4, Math.min(8, 1.2 * (Math.log10(Math.abs(amps)) + 7)));   // 1 µA ≈ 1.2, 1 mA ≈ 4.8, 1 A capped at 8
+          layer.appendChild(svgEl('polyline', { 'class': 'sim-flow', points: pts.map(function (p) { return p.x * 10 + ',' + p.y * 10; }).join(' '), style: 'animation-duration:' + (3.2 / speed).toFixed(2) + 's' }));
+        }
+      }
+      // one voltage tag per net, on its longest straight run
+      if (!tagged[ni] && ni !== 0 && !net.floating) {
+        var best = null;
+        for (var j = 1; j < c.pts.length; j++) {
+          var a = c.pts[j - 1], b = c.pts[j], l = Math.abs(a.x - b.x) + Math.abs(a.y - b.y);
+          if (l >= 4 && (!best || l > best.l)) best = { l: l, x: (a.x + b.x) / 2, y: (a.y + b.y) / 2, h: Math.abs(a.y - b.y) < 0.1 };
+        }
+        if (best) {
+          tagged[ni] = true;
+          layer.appendChild(svgEl('text', { 'class': 'sim-v', x: (best.x + (best.h ? 0 : 1)) * 10, y: (best.y + (best.h ? -1.1 : 0.5)) * 10, 'text-anchor': best.h ? 'middle' : 'start', fill: voltColor(net.v, vmax) }, fmt(net.v, 'V')));
+        }
+      }
+    });
+    svg.appendChild(layer);
+
+    // hovering a part also shows what it is doing
+    $$('g.comp', svg).forEach(function (g) {
+      var p = r.parts[g.getAttribute('data-id')], t = $('title', g);
+      if (p && t) t.textContent += '\n' + simLine(p);
+    });
+    // the table: one row per part the solver knows
+    var rows = (shown.components || []).filter(function (c) { return r.parts[c.id]; }).map(function (c) {
+      var p = r.parts[c.id], hot = r.warnings.some(function (w) { return w.indexOf(c.id + ' ') === 0; });
+      var cells = p.lines ? [p.lines.join(' · '), p.region || '', fmt(p.p, 'W')] : [fmt(p.v, 'V'), fmt(Math.abs(p.i), 'A'), fmt(p.p, 'W')];
+      if (p.kind === 'E') cells[2] = '';
+      if (p.open) cells = ['open', '0 A', ''];
+      return '<tr' + (hot ? ' class="hot"' : '') + '><td>' + escapeHtml(c.id) + '</td><td>' + escapeHtml(cells[0]) + '</td><td>' + escapeHtml(cells[1]) + '</td><td>' + escapeHtml(cells[2]) + '</td></tr>';
+    });
+    els.simTable.innerHTML = rows.length ? '<tr><th>Part</th><th>Voltage</th><th>Current</th><th>Power</th></tr>' + rows.join('') : '';
+  }
+  function simLine(p) {
+    var fmt = Simulate.format;
+    if (p.open) return 'open';
+    if (p.lines) return p.lines.join(' · ') + (p.region ? ' · ' + p.region : '');
+    return fmt(p.v, 'V') + ' · ' + fmt(Math.abs(p.i), 'A') + ' · ' + fmt(p.p, 'W');
+  }
+  // switches flip and potentiometers turn while the simulation runs
+  function renderSimControls(d) {
+    var sw = d.parts.filter(function (c) { return c.type === 'switch'; }), pots = d.parts.filter(function (c) { return c.type === 'potentiometer'; });
+    var sig = sw.map(function (c) { return c.id + (state.simOpen[c.id] ? 'o' : 'c'); }).concat(pots.map(function (c) { return c.id; })).join(',');
+    els.simControls.hidden = !sig;
+    if (els.simControls.getAttribute('data-sig') === sig) return;   // do not rebuild a slider while it is being dragged
+    els.simControls.setAttribute('data-sig', sig);
+    els.simControls.innerHTML = '';
+    sw.forEach(function (c) {
+      var b = document.createElement('button'); b.className = 'btn small';
+      b.textContent = c.id + ': ' + (state.simOpen[c.id] ? 'open' : 'closed');
+      b.addEventListener('click', function () { state.simOpen[c.id] = !state.simOpen[c.id]; renderPaper(); });
+      els.simControls.appendChild(b);
+    });
+    pots.forEach(function (c) {
+      var l = document.createElement('label'), r = document.createElement('input');
+      r.type = 'range'; r.min = 0; r.max = 100; r.value = Math.round((state.simWiper[c.id] != null ? state.simWiper[c.id] : 0.5) * 100);
+      r.addEventListener('input', function () { state.simWiper[c.id] = r.value / 100; renderPaper(); });
+      l.append(c.id + ' wiper', r);
+      els.simControls.appendChild(l);
+    });
+  }
+  function initSim() {
+    els.simBtn.addEventListener('click', function () { setSim(!state.sim); });
+    els.spiceBtn.addEventListener('click', function () {
+      if (!state.circuit || !comps().length) { toast('Nothing to export yet'); return; }
+      var net;
+      try { net = Simulate.toSpice(Schematic.render(state.circuit), state.title || 'Schemata circuit', { switches: state.simOpen, wipers: state.simWiper }); }
+      catch (e) { toast('Could not build the netlist'); return; }
+      download(new Blob([net], { type: 'text/plain' }), slug(state.title) + '.cir');
+      toast('SPICE netlist saved');
+    });
+    try { state.sim = localStorage.getItem(SIM_KEY) === '1'; } catch (e) {}
+    els.simBtn.setAttribute('aria-pressed', state.sim ? 'true' : 'false');
+  }
+
   function savePng() {
     if (!state.circuit || !comps().length) { toast('Nothing to save yet'); return; }
     var d = Schematic.render(state.circuit);
@@ -2647,6 +2786,7 @@
       var tag = (e.target.tagName || '').toLowerCase();
       if (e.key === ' ' && tag !== 'input' && tag !== 'select' && tag !== 'button' && tag !== 'textarea' && !(sheet && !sheet.hidden) && !SETUP.open) { e.preventDefault(); if (state.frozen) retake(); else freeze(); }
       if (e.altKey && e.code === 'KeyD' && !e.metaKey && !e.ctrlKey && tag !== 'input' && tag !== 'textarea') { e.preventDefault(); toggleDbg(); }
+      if ((e.key === 's' || e.key === 'S') && !e.metaKey && !e.ctrlKey && !e.altKey && tag !== 'input' && tag !== 'select' && tag !== 'textarea' && !(sheet && !sheet.hidden) && !SETUP.open) { e.preventDefault(); setSim(!state.sim); }
     });
     renderPaper(); renderMeta(); setChip();
     requestAnimationFrame(traceLoop);

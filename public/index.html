@@ -7,6 +7,7 @@
   <meta name="robots" content="noindex">
   <title>Schemata</title>
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 28 28'%3E%3Crect width='28' height='28' rx='6' fill='%23EDE5D9'/%3E%3Cg transform='translate(2.55 2.55) scale(.818)'%3E%3Cg fill='none' stroke='%2385674C' stroke-linecap='round'%3E%3Crect x='1' y='1' width='26' height='26' rx='3.5' stroke-width='2'/%3E%3Cpath d='M14 21L8.5 14M14 21L19.5 14M8.5 14L5.5 7M8.5 14L11.5 7M19.5 14L16.5 7M19.5 14L22.5 7' stroke-width='1.5'/%3E%3C/g%3E%3Cg fill='%2385674C'%3E%3Ccircle cx='5.5' cy='7' r='1.9'/%3E%3Ccircle cx='8.5' cy='14' r='1.9'/%3E%3Ccircle cx='11.5' cy='7' r='1.9'/%3E%3Ccircle cx='14' cy='21' r='1.9'/%3E%3Ccircle cx='16.5' cy='7' r='1.9'/%3E%3Ccircle cx='19.5' cy='14' r='1.9'/%3E%3Ccircle cx='22.5' cy='7' r='1.9'/%3E%3C/g%3E%3C/g%3E%3C/svg%3E">
+  <link rel="stylesheet" href="/vendor/katex/katex.min.css">
   <link rel="stylesheet" href="/style.css">
 </head>
 <body>
@@ -63,6 +64,14 @@
           </div>
         </div>
         <div class="phase-badge" id="phaseBadge" hidden>Scanning</div>
+        <aside class="readcard" id="readCard" hidden aria-live="polite">
+          <div class="rc-head"><span class="rc-dot"></span><span class="rc-title" id="rcTitle">Reading the circuit</span><span class="rc-time" id="rcTime">0.0 s</span></div>
+          <div class="rc-steps" id="rcSteps"><span data-s="skel">Skeleton</span><span data-s="read">Reading</span><span data-s="parts">Parts<b></b></span><span data-s="wires">Wires<b></b></span></div>
+          <div class="rc-think" id="rcThink" hidden></div>
+          <ol class="rc-list" id="rcList"></ol>
+          <div class="rc-mini paper" id="rcMini"></div>
+          <div class="rc-foot" id="rcFoot"></div>
+        </aside>
         <div class="live-hint" id="liveHint" hidden><span id="liveHintText"></span><button class="btn small" id="liveHintBtn">Set up page</button></div>
         <div class="vf-msg" id="cameraMsg"><span id="cameraMsgText">Starting Desk View…</span><button class="btn" id="openDeskBtn" hidden>Open Desk View</button><button class="btn" id="restartBtn" hidden>Restart Schemata</button><button class="btn" id="privacyBtn" hidden>Open System Settings</button></div>
         <div class="vf-zoom" id="zoomBar">
@@ -152,7 +161,7 @@
       <div class="problems" id="problems" hidden></div>
       <div class="desc" id="descBox" hidden>
         <div class="desc-h"><span class="desc-title">Notes</span><label class="check"><input type="checkbox" id="descInPng" checked> Include in PNG</label><button class="btn small" id="descRefresh" title="Write the notes again for the current schematic">Refresh</button></div>
-        <p class="desc-text" id="descText"></p>
+        <div class="desc-text" id="descText"></div>
         <div class="desc-qa" id="descQa" hidden>
           <div><span class="desc-k">Question on the page</span><div class="desc-q" id="descQ"></div></div>
           <div><span class="desc-k">Answer</span><div class="desc-a" id="descA"></div></div>
@@ -219,6 +228,7 @@
   <script src="/trace.js"></script>
   <script src="/schematic.js"></script>
   <script src="/latex-export.js"></script>
+  <script src="/vendor/katex/katex.min.js"></script>
   <script src="/app.js"></script>
 </body>
 </html>

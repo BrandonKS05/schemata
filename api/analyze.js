@@ -6,7 +6,7 @@
 // Sends the photo to Claude with a structured-output schema and returns the
 // parsed result. Runs as a Vercel function; scripts/dev.js hosts it locally.
 const Anthropic = require('@anthropic-ai/sdk');
-const { RESULT_SCHEMA, CIRCUIT_SCHEMA, DESCRIBE_SCHEMA, CHAT_SCHEMA } = require('../lib/schema');
+const { RESULT_SCHEMA, CIRCUIT_SCHEMA, FIRST_READ_SCHEMA, DESCRIBE_SCHEMA, CHAT_SCHEMA } = require('../lib/schema');
 const { SYSTEM_PROMPT, userPrompt } = require('../lib/prompt');
 
 // Read per request so the desktop app's settings panel can change them while running.
@@ -17,15 +17,24 @@ const liveEffort = () => process.env.LIVE_EFFORT || 'medium';
 const effort = () => process.env.CLAUDE_EFFORT || 'low';
 // The description and the conversation may have to work an exam problem out, so they think harder than a read.
 const answerEffort = () => process.env.ANSWER_EFFORT || 'high';
-const carefulEffort = () => process.env.CAREFUL_EFFORT || 'medium';   // the first read of a new drawing
-// The first read's thinking can be shown while it runs: 'summarized' streams a readable summary of it, 'omitted' (the
-// model's default) streams nothing until the answer. CAREFUL_SPEED=fast runs it in fast mode (Opus 5.5: the same model,
-// output up to 2.5x faster, twice the price per token), falling back to standard speed when fast mode is busy.
-const carefulDisplay = () => process.env.CAREFUL_DISPLAY || '';
-const carefulSpeed = () => process.env.CAREFUL_SPEED || '';
+// The first read of a new drawing. Measured on three test drawings (see the README): about 3 s instead of 14 s, at about
+// 1.2 times the price, with the same answers.
+//   CAREFUL_EFFORT   medium: the model still thinks a drawing through when it needs to.
+//   CAREFUL_DISPLAY  summarized: its thinking streams as a readable summary, shown while the read runs ('omitted': none).
+//   CAREFUL_SPEED    fast: fast mode on the models that have it (the same model, output up to 2.5x faster, twice the price
+//                    per token); 'standard' turns it off. A busy or failed fast request is read again at standard speed.
+//   CAREFUL_LEAN     on: the answer is only what the app uses (FIRST_READ_SCHEMA), about 40% fewer tokens; '0' turns it off.
+const carefulEffort = () => process.env.CAREFUL_EFFORT || 'medium';
+const carefulDisplay = () => process.env.CAREFUL_DISPLAY || 'summarized';
+const FAST_MODELS = /^claude-(opus-5-5|fable-5-2|mythos-5-2)($|-)/;
+const carefulSpeed = (m) => (process.env.CAREFUL_SPEED || 'fast') === 'fast' && FAST_MODELS.test(m) ? 'fast' : '';
+const carefulLean = () => process.env.CAREFUL_LEAN !== '0';
 const MAX_IMAGE_BYTES = 5 * 1024 * 1024;
+const MOCK_THINKING = 'Reading the sample drawing. **Listing the parts** I start at the left and name each part with the value written beside it, then follow each wire from one part to the next.';
 const MODES = new Set(['auto', 'schematic', 'resistor', 'board']);
 // Live frames arrive every few seconds, so ask for a compact answer: the schematic matters, long prose does not.
+// The lean first read: the parts first, nothing the app does not use.
+const LEAN_NOTE = '\n\nDrawing only, first read of a held picture: the user just wants the schematic. Fill the complete `circuit` first (every component with its value, `rotation`, its `px`/`py` position in the photo and its `role`; every wire as two pins), then `kind`, a short `title` and `confidence`. There are no grid x/y, wire corner points, notes or summary in this answer. Put all your effort into reading the topology and values right, and copy every label and value exactly as written on the paper, with the same symbol conventions as the drawing (supply slash, bar, circle or arrow; terminal circles; dots only where drawn).';
 const DRAWING_NOTE = '\n\nDrawing only: the user just wants the schematic. Fill `kind`, a short `title`, `confidence`, a one-sentence `summary` and the complete `circuit` (every component with its value and its `px`/`py` position in the photo, every wire). Nothing else is needed. Put all your effort into reading the topology and values right, and copy every label and value exactly as written on the paper, with the same symbol conventions as the drawing (supply slash, bar, circle or arrow; terminal circles; dots only where drawn).';
 // A live scan that already has a result from earlier frames: this frame refines it instead of replacing it.
 const MERGE_NOTE = '\n\nLive scan with a running result. The JSON below is the circuit found so far from earlier frames of the same drawing. This frame may show only part of it, from another position or zoom level, so: keep every known component and wire that this frame does not contradict (same ids, positions, values), add the parts and wires that are new, and correct a value, type or connection only where this frame shows it more clearly than before; a label or value that is legible in this frame always replaces the known one, character for character. Keep the layout consistent with the known parts and place new ones next to what they connect to. Set `px`/`py` for the parts visible in this frame and 0,0 for the rest. If this frame shows no circuit at all, return the known circuit unchanged.\n';
@@ -37,7 +46,8 @@ const WORDS_NOTE = '\n\nAlso read the words: transcribe every piece of text on t
 const NO_WORDS_NOTE = ' Leave `circuit.labels` empty.';
 // After the shutter: notes on the picture for the user, with the circuit as read as ground truth: a paragraph about it
 // and, when the page asks something, the question and its worked answer.
-const PLAIN_TEXT = 'Plain text only: no markdown, no LaTeX, no code; write math inline with unicode symbols (Ω, µ, ×, ², √, ≈, ∥, ⁻¹) and put one line break between steps.';
+// The app typesets LaTeX math (KaTeX) and shows prose as short paragraphs, so the model writes math as LaTeX.
+const PLAIN_TEXT = 'Formatting: plain prose in short paragraphs separated by a blank line (no markdown headings, bullet lists, tables or code). Write all math in LaTeX: symbols, subscripts and quantities with units inline between single dollar signs (for example $R_2 = 30\\,\\text{k}\\Omega$, $V_{GS}$, $\\mu_n \\approx 2\\mu_p$), and every equation or step of a calculation on its own line as display math between double dollar signs (for example $$A_v = -\\frac{R_2}{R_1} = -\\frac{30\\,\\text{k}\\Omega}{1\\,\\text{k}\\Omega} = -30\\ \\text{V/V}$$). One display equation per step, with a short sentence before it saying what it is; state the final result in its own display equation with units. Use \\parallel for resistances in parallel. Never put a dollar sign in text except around math.';
 const DESCRIBE_NOTE = '\n\nNotes on the picture: the user froze this picture and wants written notes on it. Reply with {"description": "...", "question": "...", "answer": "..."}. `description`: one paragraph of three to six sentences of plain prose (no lists) saying what the picture shows, what kind of circuit it is and how it works (signal path, biasing, what each main part does), its key values, and what the other text on the page says. `question`: when the page asks something (a problem statement, an exercise, a question, an instruction such as calculate, find, determine, derive, sketch or explain), that task copied here shortened to its essentials (what is asked, with the given values and conditions); "" when the page asks nothing. `answer`: the complete worked answer to that question, written as a careful ECE teaching assistant would for the student: the method, the key steps with the numbers substituted, the intermediate results, and the final result stated clearly with units and to the precision the question asks for. Where the page does not give a value you need (device parameters, thresholds, diode drops), say what you assume and give the result symbolically and then numerically under that assumption; if the question asks for a drawing, describe it in words. "" when there is no question. ' + PLAIN_TEXT + ' The JSON below is the circuit as read from this picture; treat it as correct.\n';
 // The conversation under the schematic: the user asks about the picture or asks for a change to the schematic.
 const CHAT_NOTE = '\n\nConversation: the user froze this picture and is talking with you about it under the schematic. Reply with {"reply": "...", "changed": true|false, "circuit": {...}}. If the latest message asks you to change the schematic (a value, a type, a connection, a name, adding or removing a part), set `changed` to true, return the complete circuit with exactly that change applied, using the photo to resolve what they mean, and everything else unchanged (same ids, types, values, positions, px/py and wires; a new part gets an id in the same style and the px/py where it would sit in the photo, or 0 for both), and say in one or two sentences in `reply` what you changed. Otherwise (a question, a request to explain, check, calculate, derive or solve something, or any other remark) answer it fully in `reply` as a careful ECE teaching assistant: work problems out with the numbers substituted and state the final result with units; say what you assume where the page gives no value; set `changed` to false and return `circuit` with empty `components`, `wires` and `labels`. ' + PLAIN_TEXT + ' The JSON below is the user\'s current schematic of this drawing (correct unless they say otherwise), then the notes already written about the picture, then the conversation so far.\n';
@@ -244,8 +254,9 @@ module.exports = async (req, res) => {
     if (want === 'chat') { await new Promise((r) => setTimeout(r, 800)); return send(res, 200, { reply: 'A mock reply to: ' + message, changed: false, result: null, model: 'mock', mock: true, ms: 800 }); }
     if (streaming) {
       res.writeHead(200, { 'Content-Type': 'application/x-ndjson; charset=utf-8', 'Cache-Control': 'no-store' });
-      res.write(JSON.stringify({ type: 'status', phase: 'thinking' }) + '\n');
-      await new Promise((r) => setTimeout(r, 1200));
+      res.write(JSON.stringify({ type: 'status', phase: 'thinking', model: 'mock', speed: 'standard' }) + '\n');
+      if (body.careful === true) for (const word of MOCK_THINKING.split(/(?<= )/)) { res.write(JSON.stringify({ type: 'thinking', delta: word }) + '\n'); await new Promise((r) => setTimeout(r, 35)); }
+      else await new Promise((r) => setTimeout(r, 1200));
       for (const c of mock.circuit.components) { res.write(JSON.stringify({ type: 'component', component: c }) + '\n'); await new Promise((r) => setTimeout(r, 350)); }
       for (const w of mock.circuit.wires) { res.write(JSON.stringify({ type: 'wire', wire: w }) + '\n'); await new Promise((r) => setTimeout(r, 120)); }
       res.end(JSON.stringify({ type: 'done', result: mock, model: 'mock', mock: true, ms: 1500 }) + '\n');
@@ -287,6 +298,7 @@ module.exports = async (req, res) => {
     taps = streaming ? { strings, components: want === 'describe' ? null : new JsonArrayTap('components'), wires: new JsonArrayTap('wires'), labels: new JsonArrayTap('labels') } : null;
     const p = params(withSchema);
     const run = (body) => {
+      emit({ type: 'status', phase: 'thinking', model: body.model, speed: body.speed || 'standard' });
       const stream = client.beta.messages.stream(body, body.speed ? { maxRetries: 0 } : undefined);
       if (streaming) {
         stream.on('text', onText);
@@ -294,12 +306,16 @@ module.exports = async (req, res) => {
       }
       return stream.finalMessage();
     };
-    // Fast mode has its own rate limit: when it is busy, read at standard speed rather than wait.
+    // Fast mode has its own rate limit: when it is busy (or a fast request fails on its way), read at standard speed
+    // rather than wait or give up. `restart` tells the app to drop what the failed request had streamed.
     return run(p).catch((err) => {
-      if (!p.speed || !(err instanceof Anthropic.RateLimitError || (err instanceof Anthropic.APIError && err.status === 529))) throw err;
+      const retry = err instanceof Anthropic.RateLimitError || err instanceof Anthropic.APIConnectionError ||
+        (err instanceof Anthropic.BadRequestError && /speed|fast/i.test(err.message)) || (err instanceof Anthropic.APIError && err.status >= 500);
+      if (!p.speed || !retry) throw err;
       const { speed, ...rest } = p;
       taps = streaming ? { strings: taps.strings.map((f) => ({ field: f.field, tap: new JsonStringTap(f.field) })), components: taps.components && new JsonArrayTap('components'), wires: new JsonArrayTap('wires'), labels: new JsonArrayTap('labels') } : null;
-      emit({ type: 'status', phase: 'thinking', speed: 'standard' });
+      wroteStatus = false;
+      emit({ type: 'status', phase: 'thinking', restart: true });
       return run(rest);
     });
   };
@@ -307,7 +323,8 @@ module.exports = async (req, res) => {
   const careful = body.careful === true && want === 'circuit';
   const thinks = want === 'describe' || want === 'chat' || careful;   // the notes and the conversation may have a problem to work out
   const useEffort = careful ? carefulEffort() : thinks ? answerEffort() : live && want !== 'circuit' ? liveEffort() : effort();
-  const schema = want === 'describe' ? DESCRIBE_SCHEMA : want === 'chat' ? CHAT_SCHEMA : want === 'circuit' ? CIRCUIT_SCHEMA : RESULT_SCHEMA;
+  const lean = careful && carefulLean();
+  const schema = want === 'describe' ? DESCRIBE_SCHEMA : want === 'chat' ? CHAT_SCHEMA : lean ? FIRST_READ_SCHEMA : want === 'circuit' ? CIRCUIT_SCHEMA : RESULT_SCHEMA;
   const params = (withSchema) => ({
     model: live && !careful ? liveModel() : model(),
     max_tokens: careful ? 32000 : 16000,   // room for the thinking before the answer
@@ -315,13 +332,13 @@ module.exports = async (req, res) => {
     fallbacks: 'default',
     system: [{ type: 'text', text: SYSTEM_PROMPT, cache_control: { type: 'ephemeral' } }],
     ...(thinks ? { thinking: careful && carefulDisplay() ? { type: 'adaptive', display: carefulDisplay() } : { type: 'adaptive' } } : {}),
-    ...(careful && carefulSpeed() === 'fast' ? { speed: 'fast' } : {}),
+    ...(careful && carefulSpeed(model()) ? { speed: 'fast' } : {}),
     output_config: withSchema ? { effort: useEffort, format: { type: 'json_schema', schema } } : { effort: useEffort },
     messages: [{
       role: 'user',
       content: [
         { type: 'image', source: { type: 'base64', media_type: img.media_type, data: img.data } },
-        { type: 'text', text: userPrompt(mode, hint) + (want === 'circuit' ? DRAWING_NOTE + (words ? WORDS_NOTE : NO_WORDS_NOTE) : '') + (want === 'describe' ? DESCRIBE_NOTE + (known || '{"components":[],"wires":[]}') : '') + chatText + (live && want !== 'circuit' && !thinks ? LIVE_NOTE : '') + (corrected ? CORRECTION_NOTE + corrected : '') + (fixing ? FIX_NOTE + JSON.stringify(instruction) + '\n' + fixing : '') + (prior ? MERGE_NOTE + prior : '') + (withSchema ? '' : '\n\nReply with only the JSON object, no prose and no code fence.') },
+        { type: 'text', text: userPrompt(mode, hint) + (want === 'circuit' ? (lean ? LEAN_NOTE : DRAWING_NOTE) + (words ? WORDS_NOTE : NO_WORDS_NOTE) : '') + (want === 'describe' ? DESCRIBE_NOTE + (known || '{"components":[],"wires":[]}') : '') + chatText + (live && want !== 'circuit' && !thinks ? LIVE_NOTE : '') + (corrected ? CORRECTION_NOTE + corrected : '') + (fixing ? FIX_NOTE + JSON.stringify(instruction) + '\n' + fixing : '') + (prior ? MERGE_NOTE + prior : '') + (withSchema ? '' : '\n\nReply with only the JSON object, no prose and no code fence.') },
       ],
     }],
   });
@@ -359,6 +376,10 @@ module.exports = async (req, res) => {
     if (want === 'chat') {
       const changed = result.changed === true && result.circuit && Array.isArray(result.circuit.components) && result.circuit.components.length > 0;
       return finish(200, { reply: asString(result.reply).trim(), changed, result: changed ? normalize({ kind: 'schematic', circuit: result.circuit }) : null, model: message.model, ms: Date.now() - started });
+    }
+    if (lean && result && result.circuit) {
+      result.circuit.components = asArray(result.circuit.components).map((c) => ({ x: 50, y: 50, notes: '', ...c }));
+      result.circuit.wires = asArray(result.circuit.wires).map((w) => ({ via: [], ...w }));
     }
     return finish(200, {
       result: (() => { const r = normalize(result); if (corrected) r.circuit = JSON.parse(corrected); return r; })(),

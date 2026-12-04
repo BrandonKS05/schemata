@@ -603,7 +603,12 @@ final class Engine: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate {
     let mx = CIFilter.morphologyMaximum(); mx.inputImage = small.clampedToExtent(); mx.radius = 4
     let bl = CIFilter.gaussianBlur(); bl.inputImage = mx.outputImage; bl.radius = 6
     guard let bgSmall = bl.outputImage else { return img }
-    let bg = bgSmall.transformed(by: CGAffineTransform(scaleX: 1 / k, y: 1 / k)).cropped(to: ext)
+    // where it is dark anyway (the desk past the page, a deep shadow) dividing by almost nothing would blow the noise up
+    // into bright speckle: brighten at most 4 times
+    let floor = CIFilter.colorClamp(); floor.inputImage = bgSmall
+    floor.minComponents = CIVector(x: 0.25, y: 0.25, z: 0.25, w: 0); floor.maxComponents = CIVector(x: 1, y: 1, z: 1, w: 1)
+    guard let bgFloor = floor.outputImage else { return img }
+    let bg = bgFloor.transformed(by: CGAffineTransform(scaleX: 1 / k, y: 1 / k)).cropped(to: ext)
     let div = CIFilter.divideBlendMode(); div.inputImage = bg; div.backgroundImage = img
     guard let flat = div.outputImage?.cropped(to: ext) else { return img }
     let g = CIFilter.gammaAdjust(); g.inputImage = flat; g.power = Float(cleanInk)

@@ -156,7 +156,7 @@ with the right values in 10–16 s, medium took about 30 s, and Sonnet misread a
    notes, so follow-ups work. **Undo edits** goes back to what was read; ⌘Z and ⌘⇧Z step back and forward one edit at a time
    (hand edits and the changes the conversation makes alike). **Back to live** keeps scanning
    with your edits as the starting point and starts a new thread.
-5. **Save PNG** at any time, live or frozen. The image includes your edits.
+5. **Save PNG** at any time, live or frozen. The image includes your edits. **SVG** saves the same drawing as a vector file (sharp at any size, editable in Illustrator, Inkscape or Figma), with the notes as a caption when they go into the PNG too.
    **LaTeX** opens a preview of editable [CircuiTikZ](https://ctan.org/pkg/circuitikz) code
    for the latest completed schematic, including edits. Uncheck **Include handwritten text**
    to omit free-form annotations, then click **Copy LaTeX**. Add `\usepackage[american]{circuitikz}`

@@ -78,7 +78,7 @@
   function bindEls() {
     ['frame', 'overlay', 'viewfinder', 'tags', 'cameraMsg', 'cameraMsgText', 'openDeskBtn', 'restartBtn', 'privacyBtn', 'dbg', 'dbgStat', 'dbgGrid', 'dbgForget', 'dbgDefaults', 'setup', 'setupCard', 'setupOutline', 'setupPoly', 'setupHint', 'setupBar', 'setupScore', 'setupUse', 'setupSkip', 'home', 'homeOutline', 'homePoly', 'homeAngle', 'homeAngleRow', 'homeStart', 'homeBtn', 'phaseBadge', 'readCard', 'rcTitle', 'rcTime', 'rcSteps', 'rcThink', 'rcList', 'rcMini', 'rcFoot', 'fly', 'liveHint', 'liveHintText', 'liveHintBtn', 'setupBtn', 'hudStatus', 'hudMode', 'hudBar', 'hudInfo', 'hudStats', 'hudLog', 'zoomBar', 'zoomRange', 'zoomLabel', 'zoomReset',
       'settingsBtn', 'liveControls', 'frozenControls', 'shutterBtn', 'retakeBtn',
-      'resultCard', 'title', 'meta', 'clearBtn', 'undoBtn', 'pngBtn', 'latexBtn', 'latexDialog', 'latexClose', 'latexAnnotations', 'latexCode', 'latexWarnings', 'latexStatus', 'latexCopy', 'simBtn', 'spiceBtn', 'simPanel', 'simControls', 'simError', 'simWarn', 'simTable', 'simAssumeBox', 'simAssume', 'editbar', 'addType', 'addBtn', 'paper', 'errorBox', 'errRetry',
+      'resultCard', 'title', 'meta', 'clearBtn', 'undoBtn', 'pngBtn', 'svgBtn', 'latexBtn', 'latexDialog', 'latexClose', 'latexAnnotations', 'latexCode', 'latexWarnings', 'latexStatus', 'latexCopy', 'simBtn', 'spiceBtn', 'simPanel', 'simControls', 'simError', 'simWarn', 'simTable', 'simAssumeBox', 'simAssume', 'editbar', 'addType', 'addBtn', 'paper', 'errorBox', 'errRetry',
       'inspector', 'inspHint', 'inspComp', 'inspWire', 'popType', 'popId', 'popValue', 'popRole', 'popRotate', 'popDelete', 'wireLabel', 'wireDelete',
       'chat', 'chatLog', 'askbar', 'askInput', 'askBtn', 'problems', 'toast', 'inspLabel', 'popText', 'popSize', 'labelDelete', 'descBox', 'descText', 'descRefresh', 'descInPng', 'descQa', 'descQ', 'descA'].forEach(function (id) { els[id] = document.getElementById(id); });
   }
@@ -2523,6 +2523,7 @@
     els.addBtn.addEventListener('click', function () { addPart(els.addType.value); });
     els.undoBtn.addEventListener('click', function () { if (!state.original) return; state.circuit = copy(state.original); state.sel = null; state.wiring = null; changed(); toast('Back to what was read'); });
     els.pngBtn.addEventListener('click', savePng);
+    els.svgBtn.addEventListener('click', saveSvg);
     initLatexExport();
     initSim();
     els.clearBtn.addEventListener('click', function () { if (state.frozen) retake(); clearAll(); toast('Cleared'); });
@@ -2745,6 +2746,30 @@
     svgToPng(d.svg, d.width, d.height, scale, state.description && els.descInPng.checked ? notesText() : '')
       .then(function (b) { download(b, slug(state.title) + '.png'); toast('PNG saved'); })
       .catch(function (e) { toast(e.message); });
+  }
+
+  // The schematic as a vector file (it is drawn as SVG already: self-contained, white background), with the notes
+  // as a caption under it when they go into the PNG too.
+  function saveSvg() {
+    if (!state.circuit || !comps().length) { toast('Nothing to save yet'); return; }
+    var d = Schematic.render(state.circuit), svg = d.svg;
+    var caption = state.description && els.descInPng.checked ? notesText() : '';
+    if (caption) {
+      var vb = (svg.match(/viewBox="([^"]+)"/) || [])[1], v = vb ? vb.split(/\s+/).map(Number) : [0, 0, d.width, d.height];
+      var fs = 14, lh = 20, pad = 22, m = document.createElement('canvas').getContext('2d');
+      m.font = fs + 'px "Helvetica Neue", Helvetica, Arial, sans-serif';   // the drawing's own font, which the caption inherits
+      var lines = wrapText(m, caption, v[2] - 2 * pad), extra = pad + lines.length * lh + Math.round(pad * 0.6), y0 = v[1] + v[3];
+      var esc = function (t) { return String(t).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;'); };
+      var text = '<rect x="' + v[0] + '" y="' + y0 + '" width="' + v[2] + '" height="' + extra + '" fill="#ffffff"/>'
+        + '<text fill="#403b36" font-size="' + fs + '">' + lines.map(function (ln, i) {
+          return '<tspan x="' + (v[0] + pad) + '" y="' + (y0 + pad + i * lh + fs) + '">' + esc(ln) + '</tspan>';
+        }).join('') + '</text>';
+      svg = svg.replace(/viewBox="[^"]+"/, 'viewBox="' + [v[0], v[1], v[2], v[3] + extra].join(' ') + '"')
+        .replace(/height="[\d.]+"/, 'height="' + (d.height + extra) + '"')
+        .replace(/<\/svg>\s*$/, text + '</svg>');
+    }
+    download(new Blob([svg], { type: 'image/svg+xml;charset=utf-8' }), slug(state.title) + '.svg');
+    toast('SVG saved');
   }
 
   // ---------- LaTeX export

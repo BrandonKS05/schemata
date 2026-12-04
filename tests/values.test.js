@@ -99,3 +99,24 @@ test('cleanComponent adds the note, and never over the model\'s own', () => {
   const fine = { id: 'C1', type: 'capacitor', value: '100n', unclear: '' };
   assert.strictEqual(cleanComponent(fine), fine);
 });
+
+// ---- review round 1 (PR #9)
+test('a capacitor\'s printed code with its tolerance letter is not flagged', () => {
+  for (const v of ['104K', '473K', '103K', '103K 100V', '473J', '222M', '101 K']) assert.strictEqual(valueNote('capacitor', v), '', v);
+  assert.strictEqual(valueNote('capacitor', '47k'), '47k on a capacitor?');   // not a 3-digit code: still a kΩ value on a capacitor
+});
+
+test('a doubled prefix followed by a unit is flagged', () => {
+  assert.strictEqual(valueNote('capacitor', '10nnF'), '10nnF? doubled prefix');
+  assert.strictEqual(valueNote('capacitor', '22uuF'), '22uuF? doubled prefix');
+  assert.strictEqual(valueNote('resistor', '47kkohm'), '47kkohm? doubled prefix');
+  assert.strictEqual(valueNote('resistor', '4.7kkΩ'), '4.7kkΩ? doubled prefix');
+  for (const [t, v] of [['inductor', '10mH'], ['capacitor', '1MFD'], ['capacitor', '100 MMFD'], ['capacitor', '10MMF'], ['resistor', '1meg'], ['capacitor', '2.2mF']]) assert.strictEqual(valueNote(t, v), '', v);
+});
+
+test('European dot grouping is thousands, not two decimal points', () => {
+  assert.strictEqual(valueNote('resistor', '1.000.000'), '');
+  assert.strictEqual(valueNote('resistor', '2.200.000 Ω'), '');
+  assert.strictEqual(valueNote('resistor', '4.7.5k'), '4.7.5k: two decimal points?');
+  assert.strictEqual(valueNote('resistor', '1.000.5'), '1.000.5: two decimal points?');   // not pure grouping
+});

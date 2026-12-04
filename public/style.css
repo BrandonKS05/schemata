@@ -233,7 +233,13 @@ main { max-width: 1400px; margin: 0 auto; padding: 16px 18px 0; display: grid; g
 .menu-item b { font-size: 13px; font-weight: 600; }
 .menu-item small { font-size: 11.5px; color: var(--muted); }
 .menu-item:hover, .menu-item:focus-visible { background: rgba(var(--accent-rgb),.14); outline: none; }
-.menu-item:focus-visible { outline: 2px solid var(--accent-light); outline-offset: -2px; }   /* keyboard: a ring, not only the tint */
+.menu-item:focus-visible { outline: 2px solid var(--accent-light); outline-offset: -2px; }
+.menu-sep { height: 1px; margin: 4px 8px; background: var(--line2); }
+.panel.result:has(#exportList:not([hidden])) { overflow: visible; }   /* an open menu may hang below the card (narrow windows) */
+#exportBtn.flash-ok { border-color: var(--ok, #5E8A3E); }
+#exportBtn.flash-bad { border-color: var(--warn, #B7791F); }
+#exportBtn.flash-ok, #exportBtn.flash-bad { justify-content: center; white-space: nowrap; overflow: hidden; }
+#exportBtn.flash-ok .menu-caret, #exportBtn.flash-bad .menu-caret { display: none; }   /* keyboard: a ring, not only the tint */
 @media (prefers-reduced-motion: reduce) { .menu-caret { transition: none; } }
 .menu-item:disabled { opacity: .45; cursor: default; background: none; }
 .editbar { display: flex; align-items: center; gap: 8px; padding: 8px 14px; border-bottom: 1px solid var(--line); background: var(--panel2); font-size: 12.5px; }
@@ -444,6 +450,18 @@ main.phased .hud, main.phased .hud-log { display: none !important; }
 @keyframes popIn { from { opacity: 0; } 40% { opacity: 1; } }
 main.phase-trace { grid-template-columns: minmax(0, 38fr) minmax(0, 62fr); gap: 16px; }
 main.phase-trace .result { animation: padIn .6s ease both; }
+/* Reduced motion: the scan and trace phases change without moving. The result card, the scan markers and the
+   schematic fade in briefly (opacity only); the camera and result columns take their new widths at once. Unchanged
+   for everyone else. */
+@media (prefers-reduced-motion: reduce) {
+  main.phased { transition: none; }
+  main.phase-locked .result, main.phase-trace .result { animation: fadeQuick .15s ease both; }
+  main.phase-locked.after-trace .result { animation: none; }
+  .tag.new .ret, .tag.ghost .ret { animation: fadeQuick .15s ease both; }
+  .paper.intro svg polyline.wire, .paper.intro svg circle, .paper.intro svg g.comp, .paper.intro svg g.lbl, .paper.intro svg g.free,
+  .paper svg .pop, .paper svg polyline.wire.pop { animation: fadeQuick .15s ease both; }
+}
+@keyframes fadeQuick { from { opacity: 0; } }
 main.phase-trace .controls .help { display: none; }
 main.phase-trace .controls { padding: 10px 12px; justify-content: center; }
 main.phase-trace .vf-zoom #zoomLabel, main.phase-trace .vf-zoom input { display: none; }

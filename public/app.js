@@ -3355,6 +3355,7 @@
     var items = function () { return [].slice.call(list.querySelectorAll('.menu-item')).filter(function (b) { return !b.hidden && !b.disabled; }); };
     function open(focusFirst) {
       list.hidden = false; btn.setAttribute('aria-expanded', 'true');
+      if (list.scrollIntoView) list.scrollIntoView({ block: 'nearest' });   // a short window: bring all of it into view
       if (focusFirst) { var it = items(); if (it[0]) it[0].focus(); }
     }
     function close(refocus) {
@@ -3376,6 +3377,35 @@
       else if (e.key === 'Tab') close(false);
     });
     document.addEventListener('pointerdown', function (e) { if (!list.hidden && !e.target.closest('#exportMenu')) close(false); });
+    // Copy LaTeX / SPICE straight to the clipboard; the button says whether it worked (never a ✓ that didn't happen).
+    var label = btn.querySelector('.menu-label'), flashTimer = 0;
+    function flash(msg, ok) {   // the button keeps its size (a short word on it); the toast, announced, says it in full
+      clearTimeout(flashTimer); if (!flashTimer) btn.style.width = btn.offsetWidth + 'px';
+      label.textContent = ok ? '✓ Copied' : '✕ Failed'; btn.classList.toggle('flash-ok', ok); btn.classList.toggle('flash-bad', !ok); toast(msg);
+      flashTimer = setTimeout(function () { flashTimer = 0; label.textContent = 'Export'; btn.style.width = ''; btn.classList.remove('flash-ok', 'flash-bad'); }, 2000);
+    }
+    function copyText(text) {   // the Clipboard API (browser, and Electron with clipboard-sanitized-write), else execCommand
+      var fallback = function () {
+        var ta = document.createElement('textarea'), ok = false; ta.value = text; ta.setAttribute('readonly', ''); ta.style.cssText = 'position:fixed;opacity:0';
+        document.body.appendChild(ta); ta.select(); try { ok = document.execCommand('copy'); } catch (e) {} ta.remove(); return ok;
+      };
+      return navigator.clipboard && navigator.clipboard.writeText ? navigator.clipboard.writeText(text).then(function () { return true; }, fallback) : Promise.resolve(fallback());
+    }
+    function copyOut(what, make) {
+      return function () {
+        btn.focus();
+        if (!state.circuit || !comps().length) { toast('Nothing to export yet'); return; }
+        var text; try { text = make(); } catch (e) { text = ''; }
+        if (!text) { flash('Couldn\'t copy', false); return; }
+        copyText(text).then(function (ok) { flash(ok ? what + ' copied' : 'Couldn\'t copy', ok); });
+      };
+    }
+    document.getElementById('copyLatexBtn').addEventListener('click', copyOut('LaTeX', function () {
+      var r = LatexExport.generate(Schematic.exportGeometry(state.circuit), els.latexAnnotations.checked); return r.error ? '' : r.code;
+    }));
+    document.getElementById('copySpiceBtn').addEventListener('click', copyOut('Netlist', function () {
+      return Simulate.toSpice(Schematic.render(state.circuit), state.title || 'Schemata circuit', { switches: state.simOpen, wipers: state.simWiper });
+    }));
   }
   function savePng() {
     if (!state.circuit || !comps().length) { toast('Nothing to save yet'); return; }

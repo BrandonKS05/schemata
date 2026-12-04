@@ -1,0 +1,69 @@
+name: Automerge
+
+# Squash-merges an open pull request labelled `automerge` once every workflow run for its head commit has finished
+# green. The repository is private on the free plan, so branch protection is not available and `gh pr merge --auto`
+# would merge before CI finishes: this workflow stands in for it.
+#
+# A pull request is merged only if ALL of these hold, checked each time:
+#   - it is open, not a draft, carries the `automerge` label, and GitHub reports it MERGEABLE;
+#   - its head commit has at least one workflow run, a `Tests` run among them (Tests runs on every pull request);
+#   - every run for that commit (this workflow's own runs aside) is completed with conclusion success or skipped.
+# The merge names the commit it checked (--match-head-commit), so a push that lands meanwhile stops it.
+#
+# Note: a merge made with GITHUB_TOKEN does not trigger other workflows, so the push-to-main Tests run does not happen
+# for automerged pull requests (the pull request's own Tests run, on the same code merged onto main, has passed).
+# workflow_run fires only for workflows on the default branch: a new workflow joins once it is listed below and merged.
+
+on:
+  workflow_run:
+    workflows: ['Tests', 'LaTeX exporter', 'Desk helper (macOS)']
+    types: [completed]
+  pull_request:
+    types: [labeled, synchronize, ready_for_review]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pull-requests: write
+  actions: read
+
+concurrency:
+  group: automerge
+  cancel-in-progress: false
+
+jobs:
+  merge:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Merge labelled pull requests whose checks are all green
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          SELF: ${{ github.workflow }}
+        run: |
+          set -euo pipefail
+          prs=$(gh pr list --state open --label automerge --json number --jq '.[].number')
+          [ -z "$prs" ] && { echo "No open pull request is labelled automerge."; exit 0; }
+          for n in $prs; do
+            info=$(gh pr view "$n" --json headRefOid,isDraft,mergeable,labels)
+            sha=$(jq -r .headRefOid <<<"$info")
+            if [ "$(jq -r .isDraft <<<"$info")" = true ]; then echo "#$n: draft, skipped"; continue; fi
+            if ! jq -e '[.labels[].name] | index("automerge")' <<<"$info" >/dev/null; then echo "#$n: no automerge label, skipped"; continue; fi
+            m=$(jq -r .mergeable <<<"$info")
+            for i in 1 2 3; do   # GitHub works mergeability out lazily: UNKNOWN at first
+              [ "$m" != UNKNOWN ] && break
+              sleep 5; m=$(gh pr view "$n" --json mergeable --jq .mergeable)
+            done
+            if [ "$m" != MERGEABLE ]; then echo "#$n: mergeable is $m, skipped"; continue; fi
+            runs=$(gh api "repos/$GH_REPO/actions/runs?head_sha=$sha&per_page=100" \
+              --jq "[.workflow_runs[] | select(.name != \"$SELF\") | {name, status, conclusion}]")
+            total=$(jq length <<<"$runs")
+            tests=$(jq '[.[] | select(.name == "Tests")] | length' <<<"$runs")
+            notgreen=$(jq '[.[] | select(.status != "completed" or (.conclusion != "success" and .conclusion != "skipped"))] | length' <<<"$runs")
+            echo "#$n @ ${sha:0:7}: $total run(s), Tests runs $tests, not green $notgreen"
+            jq -r '.[] | "  \(.name): \(.status) \(.conclusion // "")"' <<<"$runs"
+            if [ "$total" -lt 1 ] || [ "$tests" -lt 1 ] || [ "$notgreen" -ne 0 ]; then echo "#$n: not ready, skipped"; continue; fi
+            echo "#$n: every check is green, merging"
+            gh pr merge "$n" --squash --delete-branch --match-head-commit "$sha" || echo "#$n: merge refused, left open"
+          done

@@ -464,96 +464,6 @@ final class Engine: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate {
   }
   // The set-up picture as Apple's Desk View app shows it: everything the camera sees, turned left to right like a
   // mirror, with no page search and no stacking. The desk's outline in it goes out with the status.
-  // The start screen shows the camera's set-up picture, which has the person at the desk in it. They are not shown:
-  // Vision finds them (person segmentation), they are painted out with the room around them, and their pose (body
-  // joints) goes to the app in the status, which draws them as a thin skeleton. Both run every other set-up frame.
-  var hidePerson = false   // off: the set-up screen no longer shows the camera picture (it draws a figure from the "seen" pose instead)
-  // balanced segmentation (about 20 ms at 1280 px; accurate took twice that and covered no more), its soft mask
-  // scaled up 3 times so a pixel that is only probably the person (a pale sleeve) is painted out too
-  var personQuality = 1, personBoost = 3.0   // quality: 0 fast, 1 balanced, 2 accurate
-  var personMask: CIImage? = nil       // the last segmentation, in its own pixel size
-  var poses: [[String: [Double]]] = []  // per person: joint name → [x, y] in the mirrored picture, 0–1 from top-left
-  var setupCount = 0
-  static let joints: [(VNHumanBodyPoseObservation.JointName, String)] = [
-    (.nose, "nose"), (.neck, "neck"), (.leftEye, "leye"), (.rightEye, "reye"), (.leftEar, "lear"), (.rightEar, "rear"),
-    (.leftShoulder, "lsho"), (.rightShoulder, "rsho"), (.leftElbow, "lelb"), (.rightElbow, "relb"),
-    (.leftWrist, "lwri"), (.rightWrist, "rwri"), (.leftHip, "lhip"), (.rightHip, "rhip"), (.root, "root"),
-    (.leftKnee, "lkne"), (.rightKnee, "rkne"), (.leftAnkle, "lank"), (.rightAnkle, "rank")]
-  func findPerson(_ img: CIImage) {
-    let handler = VNImageRequestHandler(ciImage: img, options: [:])
-    let seg = VNGeneratePersonSegmentationRequest()
-    seg.qualityLevel = personQuality == 2 ? .accurate : personQuality == 0 ? .fast : .balanced
-    seg.outputPixelFormat = kCVPixelFormatType_OneComponent8
-    let pose = VNDetectHumanBodyPoseRequest()
-    guard (try? handler.perform([seg, pose])) != nil else { return }
-    if let pb = seg.results?.first?.pixelBuffer { personMask = CIImage(cvPixelBuffer: pb) } else { personMask = nil }
-    poses = (pose.results ?? []).prefix(3).compactMap { o -> [String: [Double]]? in
-      guard let pts = try? o.recognizedPoints(.all) else { return nil }
-      var out: [String: [Double]] = [:]
-      for (j, name) in Engine.joints {
-        guard let p = pts[j], p.confidence > 0.3 else { continue }
-        // Vision: 0–1 from bottom-left of the unmirrored picture; the app gets the mirrored picture from top-left
-        out[name] = [((1 - Double(p.location.x)) * 1000).rounded() / 1000, ((1 - Double(p.location.y)) * 1000).rounded() / 1000]
-      }
-      return out.count >= 3 ? out : nil
-    }
-  }
-  // The person painted out: the mask grown a little and feathered so no outline of them is left, filled with the room.
-  func personHidden(_ img: CIImage) -> CIImage {
-    guard let m = personMask, m.extent.width > 0 else { return img }
-    let ext = img.extent
-    let fit = m.transformed(by: CGAffineTransform(scaleX: ext.width / m.extent.width, y: ext.height / m.extent.height)).transformed(by: CGAffineTransform(translationX: ext.minX, y: ext.minY))
-    let k = CIFilter.colorMatrix(); k.inputImage = fit.clampedToExtent()
-    let b0 = CGFloat(personBoost)
-    k.rVector = CIVector(x: b0, y: 0, z: 0, w: 0); k.gVector = CIVector(x: b0, y: 0, z: 0, w: 0); k.bVector = CIVector(x: b0, y: 0, z: 0, w: 0)
-    // grown and blurred a long way (at a quarter size: about 60 and 45 px), so what is left is a vague smudge, not
-    // their outline
-    let q4 = CGAffineTransform(scaleX: 0.25, y: 0.25)
-    let grow = CIFilter.morphologyMaximum(); grow.inputImage = k.outputImage?.transformed(by: q4); grow.radius = 15
-    let soft = CIFilter.gaussianBlur(); soft.inputImage = grow.outputImage; soft.radius = 11
-    let one = CIFilter.colorClamp(); one.inputImage = soft.outputImage?.transformed(by: q4.inverted())   // boosted above 1 a blend would overshoot
-    one.minComponents = CIVector(x: 0, y: 0, z: 0, w: 1); one.maxComponents = CIVector(x: 1, y: 1, z: 1, w: 1)
-    guard let mask = one.outputImage?.cropped(to: ext) else { return img }
-    // Filled with the room around them, not a silhouette: the picture without the person, blurred, divided by the
-    // blurred share of it that is not the person (normalised convolution), at an eighth of the size.
-    let inv = CIFilter.colorInvert(); inv.inputImage = mask
-    guard let keep = inv.outputImage?.cropped(to: ext) else { return img }
-    let only = CIFilter.multiplyCompositing(); only.inputImage = keep; only.backgroundImage = img
-    guard let room = only.outputImage?.cropped(to: ext) else { return img }
-    // Coarse to fine (push-pull): each scale fills what it can reach, the coarsest reaches across any person, the
-    // finer ones keep the room's detail near their edge.
-    func level(_ k: CGFloat) -> (CIImage, CIImage)? {
-      let down = CGAffineTransform(scaleX: k, y: k), up = down.inverted()
-      func spread(_ i: CIImage) -> CIImage? {
-        let g = CIFilter.gaussianBlur(); g.inputImage = i.transformed(by: down).clampedToExtent(); g.radius = 12
-        return g.outputImage
-      }
-      guard let roomB = spread(room), let keepB0 = spread(keep) else { return nil }
-      let fl = CIFilter.colorClamp(); fl.inputImage = keepB0
-      fl.minComponents = CIVector(x: 0.002, y: 0.002, z: 0.002, w: 1); fl.maxComponents = CIVector(x: 1, y: 1, z: 1, w: 1)
-      guard let keepB = fl.outputImage else { return nil }
-      let div = CIFilter.divideBlendMode(); div.inputImage = keepB; div.backgroundImage = roomB
-      // how sure this scale is: enough of the room inside its reach (x4, so a quarter of it counts as all)
-      let w = CIFilter.colorMatrix(); w.inputImage = keepB0
-      w.rVector = CIVector(x: 4, y: 0, z: 0, w: 0); w.gVector = CIVector(x: 4, y: 0, z: 0, w: 0); w.bVector = CIVector(x: 4, y: 0, z: 0, w: 0)
-      w.aVector = CIVector(x: 0, y: 0, z: 0, w: 0); w.biasVector = CIVector(x: 0, y: 0, z: 0, w: 1)
-      let wc = CIFilter.colorClamp(); wc.inputImage = w.outputImage
-      wc.minComponents = CIVector(x: 0, y: 0, z: 0, w: 1); wc.maxComponents = CIVector(x: 1, y: 1, z: 1, w: 1)
-      guard let ratio = div.outputImage, let weight = wc.outputImage else { return nil }
-      return (ratio.transformed(by: up).cropped(to: ext), weight.transformed(by: up).cropped(to: ext))
-    }
-    guard var fill = level(1.0 / 64)?.0 else { return img }
-    for k in [1.0 / 24, 1.0 / 8] as [CGFloat] {
-      guard let (r, w) = level(k) else { continue }
-      let bl = CIFilter.blendWithMask(); bl.inputImage = r; bl.backgroundImage = fill; bl.maskImage = w
-      if let o = bl.outputImage?.cropped(to: ext) { fill = o }
-    }
-    let pos = CIFilter.colorClamp(); pos.inputImage = fill
-    pos.minComponents = CIVector(x: 0, y: 0, z: 0, w: 1); pos.maxComponents = CIVector(x: 1, y: 1, z: 1, w: 1)
-    fill = pos.outputImage?.cropped(to: ext) ?? fill
-    let b = CIFilter.blendWithMask(); b.inputImage = fill; b.backgroundImage = img; b.maskImage = mask
-    return b.outputImage?.cropped(to: ext) ?? img
-  }
   func renderSetup(_ pb: CVPixelBuffer) {
     let t0 = CFAbsoluteTimeGetCurrent()
     frameW = CVPixelBufferGetWidth(pb); frameH = CVPixelBufferGetHeight(pb)
@@ -564,11 +474,6 @@ final class Engine: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate {
       l.inputImage = img; l.scale = Float(scale); l.aspectRatio = 1
       if let o = l.outputImage { img = o }
     }
-    if hidePerson {
-      setupCount += 1
-      if setupCount % 2 == 1 || personMask == nil { findPerson(img) }
-      img = personHidden(img)
-    } else { poses = [] }
     img = img.transformed(by: CGAffineTransform(scaleX: -1, y: 1))
     img = img.transformed(by: CGAffineTransform(translationX: -img.extent.origin.x, y: -img.extent.origin.y))
     guard let data = encode(img, 0.8) else { return }
@@ -671,7 +576,7 @@ final class Engine: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate {
       let kind = deskFrame(sb, arrived)
       if kind != 1 {
         if kind == 2 && show { renderSetup(pb) }
-        if arrived.timeIntervalSince(lastStatus) >= (kind == 2 && hidePerson ? 0.066 : 0.2) { lastStatus = arrived; sendStatus() }
+        if arrived.timeIntervalSince(lastStatus) >= 0.2 { lastStatus = arrived; sendStatus() }
         return
       }
     }
@@ -815,7 +720,6 @@ final class Engine: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate {
       obj["desk"] = ["out": deskOut, "valid": deskValid, "starts": deskStarts, "view": setupView ? "setup" : "desk"]
       if setupView, let o = deskOutline { obj["outline"] = o }
     }
-    if setupView && hidePerson { obj["poses"] = poses }
     let now = Date()
     if lidTimer == nil, now.timeIntervalSince(lidAt) >= 0.5 { lidAt = now; lidAngle = Lid.shared.angle ?? -1 }   // else the timer keeps it
     if lidAngle >= 0 { obj["lid"] = lidAngle }
@@ -856,7 +760,6 @@ final class Engine: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate {
         if let v = o["stillRadius"] as? Double { self.stillRadius = max(0.3, min(6, v)) }
         if let v = o["liveStack"] as? Bool { self.liveStack = v } else if let v = o["liveStack"] as? Double { self.liveStack = v != 0 }
         if let v = o["stackExtra"] as? Bool { self.stackExtra = v } else if let v = o["stackExtra"] as? Double { self.stackExtra = v != 0 }
-        if let v = o["hidePerson"] as? Bool { self.hidePerson = v } else if let v = o["hidePerson"] as? Double { self.hidePerson = v != 0 }
         if let v = o["clean"] as? Bool { self.clean = v } else if let v = o["clean"] as? Double { self.clean = v != 0 }
         if let v = o["cleanInk"] as? Double { self.cleanInk = max(1, min(3, v)) }
         if let v = o["stillQuality"] as? Double { self.stillQuality = max(0.5, min(0.99, v)) }
@@ -1515,24 +1418,22 @@ case "stacktest":
   }
   printJSON(out)
   exit(0)
-case "persontest":
-  // deskview persontest IN.jpg OUT.jpg: the start screen's treatment of a picture with a person in it: painted out
-  // (OUT, unmirrored) and their joints (printed, mirrored 0–1 from top-left, as the app gets them)
-  guard args.count > 3, let src = CIImage(contentsOf: URL(fileURLWithPath: args[2])) else { log("usage: deskview persontest IN.jpg OUT.jpg"); exit(2) }
+case "seentest":
+  // deskview seentest IN.jpg: one look at a picture as the set-up screen gets it (the "seen" message: the person's
+  // body points, and a page inside the default desk outline), printed as JSON. The picture stands for the camera's
+  // own, unmirrored.
+  guard args.count > 2, let src = CIImage(contentsOf: URL(fileURLWithPath: args[2])) else { log("usage: deskview seentest IN.jpg"); exit(2) }
   plainStatus = true
   engine = Engine()
   let e = engine!
   let img = src.transformed(by: CGAffineTransform(translationX: -src.extent.minX, y: -src.extent.minY))
-  let t0 = CFAbsoluteTimeGetCurrent()
-  e.findPerson(img)
-  let msFirst = (CFAbsoluteTimeGetCurrent() - t0) * 1000
-  let t1 = CFAbsoluteTimeGetCurrent()
-  e.findPerson(img)
-  let ms = (CFAbsoluteTimeGetCurrent() - t1) * 1000
-  log("first call \(Int(msFirst)) ms (models loading), then \(Int(ms)) ms")
-  let out = e.personHidden(img)
-  try? e.encode(out, 0.9)?.write(to: URL(fileURLWithPath: args[3]))
-  printJSON(["people": e.poses.count, "joints": e.poses.map { $0.count }, "masked": e.personMask != nil, "ms": (ms * 10).rounded() / 10, "poses": e.poses])
+  var pbOut: CVPixelBuffer?
+  CVPixelBufferCreate(nil, Int(img.extent.width), Int(img.extent.height), kCVPixelFormatType_32BGRA,
+                      [kCVPixelBufferIOSurfacePropertiesKey: [:]] as CFDictionary, &pbOut)
+  guard let pb = pbOut else { log("seentest: no pixel buffer"); exit(1) }
+  e.ci.render(img, to: pb)
+  e.detectPose(pb, [[0.19, 1], [0.81, 1], [0.66, 0.6], [0.34, 0.6]])
+  Thread.sleep(forTimeInterval: 3)   // it answers on its own queue
   exit(0)
 case "cleantest":
   // deskview cleantest IN.jpg OUT.jpg: shades the picture (dark at one side, as a lamp would) and cleans it; prints

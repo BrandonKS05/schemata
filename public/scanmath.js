@@ -147,50 +147,76 @@
     return '';
   }
 
-  // After a hand edit: which parts' notes change. Only notes our checks wrote (unclearBy: 'value' or 'pins', the check
-  // that wrote it) are ever changed or cleared; the model's own notes are left alone. A value the user confirmed with "Looks right" (sureValue, the value
+  // After a hand edit: which parts' notes change. Only notes our checks wrote are ever changed or cleared; the model's
+  // own notes are left alone. unclearBy names the checks behind a note ('value', 'pins' or both, 'value pins'); the
+  // note is rebuilt from each, so each part of it goes only when its own problem is fixed. A value the user confirmed with "Looks right" (sureValue, the value
   // it had then) is not flagged again until it changes. A value typed in that cannot be right is flagged; a pin note
   // follows the wires (it goes once wired, and names only the pins still open), but no new pin note is added by an
   // edit: a part just added is not yet wired, and that is no mistake.
   //   parts: [{ id, type, value, x, y, unclear, unclearBy, sureValue }]; open: openPins on the edited circuit
-  //   returns [{ id, note, by }] for each part whose note changes (note '' clears it; by: the check that wrote it)
+  //   returns [{ id, note, by }] for each part whose note changes (note '' clears it; by: the checks behind it)
+  function checksOf(c) { return c.unclear ? String(c.unclearBy || '').split(/\s+/).filter(Boolean) : []; }
+  function isOurNote(c) { var t = checksOf(c); return t.length > 0 && t.every(function (k) { return k === 'value' || k === 'pins'; }); }
   function recheckNotes(parts, open) {
     var openBy = {}, out = [];
     open.forEach(function (o) { openBy[o.id] = o; });
     parts.forEach(function (c) {
-      var had = c.unclear || '', by = had ? c.unclearBy : '';
-      if (had && by !== 'value' && by !== 'pins') return;   // the model's note
+      var had = c.unclear || '', by = had ? String(c.unclearBy || '') : '';
+      if (had && !isOurNote(c)) return;   // the model's note
       var value = c.value || '', v = c.sureValue === value ? '' : valueNote(c.type, value);
-      var pins = by === 'pins' && openBy[c.id] ? openPinNote(openBy[c.id], c, parts) : '';   // a pin note only follows a pin note
-      var note = v || pins, nby = v ? 'value' : pins ? 'pins' : '';
+      var pins = checksOf(c).indexOf('pins') >= 0 && openBy[c.id] ? openPinNote(openBy[c.id], c, parts) : '';   // a pin note only follows a pin note
+      var note = [v, pins].filter(Boolean).join('; '), nby = [v && 'value', pins && 'pins'].filter(Boolean).join(' ');
       if (note !== had || nby !== by) out.push({ id: c.id, note: note, by: nby });
     });
     return out;
   }
 
-  // What Simulate must say before its numbers. blocked: a transistor pin or an op-amp input with no wire leaves the
-  // device's state undefined (a floating base, an open gate), so the voltages would mean nothing and are not shown.
+  // A change from the conversation replaces the parts with the model's reply, which knows nothing of which notes our
+  // checks wrote or which values the user confirmed. Matched by id: a note the reply leaves unchanged keeps its tag,
+  // and a value it leaves unchanged keeps its "Looks right" (and loses the server's note on it, which only re-flags
+  // what the user already confirmed). before: { id: part } as it was; after: the reply's parts, changed in place.
+  function carryNotes(before, after) {
+    after.forEach(function (c) {
+      var k = before[c.id]; if (!k) return;
+      if (k.sureValue != null && (c.value || '') === (k.value || '')) {
+        c.sureValue = k.sureValue;
+        if (c.unclearBy === 'value') { c.unclear = ''; delete c.unclearBy; }
+      }
+      if (isOurNote(k) && c.unclear && c.unclear === k.unclear && !c.unclearBy) c.unclearBy = k.unclearBy;
+    });
+    return after;
+  }
+
+  // What Simulate must say before its numbers. blocked: a floating base, an open gate or an open op-amp input leaves the
+  // device's state undefined, so the voltages would mean nothing and are not shown. loose: a transistor's collector,
+  // emitter, drain or source with no wire (often an output lead) still gives meaningful numbers, so it is a warning.
   // unsure: the parts the simulation uses that are still marked to check, so its numbers rest on them.
   //   components: [{ id, type, unclear }]; open: openPins on the circuit; used(id): whether the simulator used the part
-  //   returns { blocked: '' or "Can't simulate: …", unsure: '' or 'Uses parts still to check: …' }
-  var NEEDED = { npn: /^[bce]$/, pnp: /^[bce]$/, nmos: /^[gds]$/, pmos: /^[gds]$/, opamp: /^(inn|inp)$/ };
+  //   returns { blocked: '' or "Can't simulate: …", loose: '' or "… not connected", unsure: '' or 'Uses parts still to check: …' }
+  var NEEDED = { npn: /^b$/, pnp: /^b$/, nmos: /^g$/, pmos: /^g$/, opamp: /^(inn|inp)$/ };
+  var LOOSE = { npn: /^[ce]$/, pnp: /^[ce]$/, nmos: /^[ds]$/, pmos: /^[ds]$/ };
   var PIN_WORD = { b: 'base', c: 'collector', e: 'emitter', g: 'gate', d: 'drain', s: 'source', inn: '− input', inp: '+ input' };
   function andList(a) { return a.length < 2 ? a.join('') : a.slice(0, -1).join(', ') + ' and ' + a[a.length - 1]; }
   function simNotes(components, open, used) {
-    var typeOf = {}, n = 0;
+    var typeOf = {};
     components.forEach(function (c) { typeOf[c.id] = c.type; });
-    var dead = open.map(function (o) {
-      var re = NEEDED[typeOf[o.id]], pins = re ? o.pins.filter(function (p) { return re.test(p); }) : [];
-      n += pins.length;
-      return pins.length ? o.id + '’s ' + andList(pins.map(function (p) { return PIN_WORD[p] || p; })) : '';
-    }).filter(Boolean);
+    function pinsNot(table) {   // "Q1’s base and U1’s + input are not connected", or ''
+      var n = 0, list = open.map(function (o) {
+        var re = table[typeOf[o.id]], pins = re ? o.pins.filter(function (p) { return re.test(p); }) : [];
+        n += pins.length;
+        return pins.length ? o.id + '’s ' + andList(pins.map(function (p) { return PIN_WORD[p] || p; })) : '';
+      }).filter(Boolean);
+      return list.length ? andList(list) + (n > 1 ? ' are' : ' is') + ' not connected' : '';
+    }
+    var dead = pinsNot(NEEDED), loose = pinsNot(LOOSE);
     var unsure = components.filter(function (c) { return c.unclear && (!used || used(c.id)); }).map(function (c) { return c.id; });
     return {
-      blocked: dead.length ? 'Can’t simulate: ' + andList(dead) + (n > 1 ? ' are' : ' is') + ' not connected.' : '',
+      blocked: dead ? 'Can’t simulate: ' + dead + '.' : '',
+      loose: loose ? loose.charAt(0).toUpperCase() + loose.slice(1) : '',
       unsure: unsure.length ? 'Uses parts still to check: ' + unsure.join(', ') : '',
     };
   }
 
-  global.ScanMath = { nudgeText: nudgeText, labelSpots: labelSpots, circuitSig: circuitSig, fitLayout: fitLayout, openPins: openPins, openPinNote: openPinNote, valueNote: valueNote, recheckNotes: recheckNotes, simNotes: simNotes };
+  global.ScanMath = { nudgeText: nudgeText, labelSpots: labelSpots, circuitSig: circuitSig, fitLayout: fitLayout, openPins: openPins, openPinNote: openPinNote, valueNote: valueNote, recheckNotes: recheckNotes, carryNotes: carryNotes, isOurNote: isOurNote, simNotes: simNotes };
   if (typeof module !== 'undefined' && module.exports) module.exports = global.ScanMath;
 })(typeof window !== 'undefined' ? window : globalThis);

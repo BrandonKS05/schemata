@@ -78,5 +78,39 @@
     return { s: sc, ox: 10 - minX * sc, oy: 10 - minY * sc };
   }
 
-  global.ScanMath = { nudgeText: nudgeText, labelSpots: labelSpots, circuitSig: circuitSig, fitLayout: fitLayout };
+  // The pins a read left with no wire: usually a wire the model missed. parts: [{ id, type }] and connections:
+  // [{ from: 'id.pin', to: 'id.pin' }] as Schematic.render returns them (pins already resolved); PINS: Schematic.PINS.
+  // Connection points (ground, supplies, terminals, net labels, nodes, junctions) are never open: they are how a
+  // drawing says "connected" without a wire. Neither are an op-amp's supply pins (usually left off a drawing) or a
+  // potentiometer's wiper (one used as a plain resistor). Returns [{ id, pins: [names] }] in the order of parts.
+  var NO_OPEN = /^(ground|supply|supply_bar|supply_circle|supply_arrow|terminal|node|junction|other)$/;
+  var OPTIONAL = { opamp: { vp: true, vn: true }, potentiometer: { w: true } };
+  function openPins(parts, connections, PINS) {
+    var wired = {};
+    connections.forEach(function (c) { wired[c.from] = true; wired[c.to] = true; });
+    var out = [];
+    parts.forEach(function (p) {
+      if (!PINS[p.type] || NO_OPEN.test(p.type)) return;
+      var open = Object.keys(PINS[p.type]).filter(function (pin) { return !wired[p.id + '.' + pin] && !(OPTIONAL[p.type] && OPTIONAL[p.type][pin]); });
+      if (open.length) out.push({ id: p.id, pins: open });
+    });
+    return out;
+  }
+
+  // The note for a part with open pins (one entry of openPins), short enough for its label. A two-ended part's pins are
+  // only numbered, so it says "end"; one with a single free end near the outer edge of the drawing (within a tenth of
+  // its extent, on the grid) may just be the input or output lead, so it asks instead. part: { x, y }; all: every
+  // part laid out, for the drawing's extent.
+  function openPinNote(open, part, all) {
+    var ends = open.pins.every(function (p) { return /^\d$/.test(p); });
+    if (!ends) return (open.pins.length > 1 ? 'pins ' : 'pin ') + open.pins.join(', ') + ' not connected';
+    if (open.pins.length > 1) return 'no wire at either end';
+    var xs = all.map(function (k) { return +k.x || 0; }), ys = all.map(function (k) { return +k.y || 0; });
+    var x0 = Math.min.apply(null, xs), x1 = Math.max.apply(null, xs), y0 = Math.min.apply(null, ys), y1 = Math.max.apply(null, ys);
+    var mx = (x1 - x0) * 0.1, my = (y1 - y0) * 0.1, x = +part.x || 0, y = +part.y || 0;
+    var edge = x <= x0 + mx || x >= x1 - mx || y <= y0 + my || y >= y1 - my;
+    return edge ? 'one end not connected (input or output lead?)' : 'one end not connected';
+  }
+
+  global.ScanMath = { nudgeText: nudgeText, labelSpots: labelSpots, circuitSig: circuitSig, fitLayout: fitLayout, openPins: openPins, openPinNote: openPinNote };
 })(typeof window !== 'undefined' ? window : globalThis);

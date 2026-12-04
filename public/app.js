@@ -2497,6 +2497,7 @@
         wiresIn.forEach(function (w) { w.via = []; });   // the model's corner points belong to its own layout; the renderer routes
         separate(list, null);
       }
+      markOpenPins(list, wiresIn);
     }
     state.title = r.title || state.title || 'Schematic';
     state.original = { components: list, wires: wiresIn, labels: labelsIn };
@@ -2732,6 +2733,15 @@
   // After a hand edit that changes the circuit, the notes and the worked answer say they are out of date.
   function descIsStale() { return !!(state.frozen && state.descSig && !state.describing && (state.description || state.answer) && circuitSig() !== state.descSig); }
   function descCheck() { if (descIsStale() !== !!state.descStale) renderDesc(); }
+  // A part a read left with a pin that no wire reaches (usually a wire the model missed) is one to check, saying
+  // which pin, unless the model already said what to check about it (public/scanmath.js decides what counts).
+  function markOpenPins(list, wiresIn) {
+    var d; try { d = Schematic.render({ components: list, wires: wiresIn, labels: [] }); } catch (e) { return; }
+    ScanMath.openPins(d.parts || [], d.connections || [], Schematic.PINS).forEach(function (o) {
+      var c = list.filter(function (k) { return k.id === o.id; })[0];
+      if (c && !c.unclear) c.unclear = ScanMath.openPinNote(o, c, list);
+    });
+  }
   // The parts of the schematic a text can name: their ids, longest first so "R10" is not read as "R1".
   function refIds() {
     var ids = comps().filter(function (c) { return realPart(c) && /^[A-Za-z][\w]{1,7}$/.test(c.id) && !/^(br|p|b|i)$/i.test(c.id); }).map(function (c) { return c.id; });

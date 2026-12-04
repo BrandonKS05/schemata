@@ -176,7 +176,7 @@ pushes any canvas or video into the viewfinder as if it were a camera frame (cal
 page sees a still picture), `window.__cs.scanNow()` forces a read, `window.__cs.state` exposes the state
 and `window.__cs.TR` the tracer.
 
-**HUD.** Each part comes back with a `role` (three to seven words on what it does, asked for in
+**HUD.** Each part comes back with a `role` (two to four words on what it does, shown under its target box, asked for in
 `lib/prompt.js` and part of `CIRCUIT_SCHEMA`), which the inspector and the schematic tooltips show. `Trace.Tracer.features()` in `public/trace.js` finds the skeleton's line
 ends and junctions (by crossing number) for the twinkling marks and the "nodes / ends" counts;
 `renderHud`, `hudTick` and `hudLog` in `public/app.js` drive the status block and the console strip,

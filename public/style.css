@@ -355,6 +355,7 @@ main.phased .hud, main.phased .hud-log { display: none !important; }
 .tag.big .lab { left: 30px; top: 20px; }
 .tag .lab i { font-style: normal; color: var(--accent-glow); margin-left: 6px; font-weight: 500; }
 .tag.on .lab { opacity: 1; transform: none; }
+.tag .lab .role { display: block; margin-top: 2px; font: 500 10px/1.2 -apple-system, BlinkMacSystemFont, sans-serif; color: rgba(244,230,214,.78); letter-spacing: .01em; }
 main.phase-locked .tag .lab { display: none; }
 
 /* the line that carries a part from the camera to the schematic */

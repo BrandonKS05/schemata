@@ -792,12 +792,14 @@
         (function (e) { requestAnimationFrame(function () { e.classList.add('on'); }); })(el);
       }
       el.classList.toggle('ghost', !!(ghost && ghost[t.id])); el.classList.toggle('big', !!t.big);
-      var labHtml = escapeHtml(t.label) + (t.value ? '<i>' + escapeHtml(t.value) + '</i>' : ''), lab = el.lastChild;
+      var role = shortRole(t.role), labHtml = escapeHtml(t.label) + (t.value ? '<i>' + escapeHtml(t.value) + '</i>' : '') + (role ? '<span class="role">' + escapeHtml(role) + '</span>' : ''), lab = el.lastChild;
       if (lab.innerHTML !== labHtml) lab.innerHTML = labHtml;
       var cur = els.tags.children[i]; if (cur !== el) els.tags.insertBefore(el, cur || null);
     });
     positionTags();
   }
+  // The few words shown with a target box: at most four, whatever the model wrote.
+  function shortRole(r) { return String(r || '').split(/[,;.(]/)[0].trim().split(/\s+/).slice(0, 4).join(' '); }
   // A real part: not a wire end, junction, net name, ground or supply mark. Complex parts get a larger bracket.
   function realPart(c) { return bigPart(c) && !isNet(c); }
   function complexPart(c) { return /^(npn|pnp|nmos|pmos|opamp|ic|transformer|mosfet|bjt|jfet|igbt|regulator|timer|comparator|logic)/.test(c.type || ''); }

@@ -354,6 +354,17 @@ main { max-width: 1400px; margin: 0 auto; padding: 16px 18px 0; display: grid; g
 .key-test { margin: -4px 0 12px; font-size: 12.5px; padding: 7px 10px; border-radius: 8px; background: var(--bg); border: 1px solid var(--line2); }
 .key-test.ok { color: #6fcf8f; border-color: rgba(111,207,143,.35); }
 .key-test.bad { color: var(--danger); border-color: rgba(239,107,107,.35); }
+.key-test.ok::before { content: '✓ '; font-weight: 700; }
+/* First run, no key yet: three short steps above the key field, and a gentle hint (never a block) on an odd key. */
+.key-steps { margin: 0 0 14px; padding: 10px 12px 10px 34px; border-radius: 10px; background: rgba(var(--accent-rgb),.08); border: 1px solid rgba(var(--accent-rgb),.22); font-size: 13px; line-height: 1.5; }
+.key-steps li + li { margin-top: 3px; }
+.key-steps li::marker { color: var(--accent-light); font-weight: 700; }
+.key-steps a { color: var(--accent-light); text-underline-offset: 2px; }
+.key-hint { margin: -4px 0 10px; font-size: 12.5px; color: #8A5A12; }   /* 5.3:1 on the light panel; dark uses --warn, 7.8:1 */
+@media (prefers-color-scheme: dark) { .key-hint { color: var(--warn); } }
+.theme-dark .key-hint { color: var(--warn); }
+.paper .key-empty { display: grid; justify-items: center; gap: 10px; color: #5a4c40; font-size: 14px; }
+.paper .key-empty p { margin: 0; }
 .toggle { display: flex; gap: 10px; align-items: flex-start; margin-bottom: 12px; cursor: pointer; }
 .toggle input { margin: 2px 0 0; accent-color: var(--accent); width: 15px; height: 15px; flex: none; }
 .toggle b { display: block; font-size: 13px; font-weight: 500; }

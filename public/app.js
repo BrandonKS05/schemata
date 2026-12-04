@@ -2922,6 +2922,7 @@
       });
     }
     else if (state.busy && TR.tracer && TR.tracer.count) { els.paper.innerHTML = ''; els.paper.appendChild(TR.paperGhost); TR.pctx.putImageData(TR.tracer.image([120, 88, 62], 1, null), 0, 0); }   // the ink skeleton while the first read is in flight
+    else if (state.noKey && !state.circuit && !state.busy) els.paper.innerHTML = '<div class="empty key-empty"><p>Add your Anthropic API key to start reading circuits.</p><button class="btn small primary" type="button" data-open-settings>Open settings</button></div>';
     else els.paper.innerHTML = '<div class="empty">' + (state.busy ? 'Reading the drawing…' : state.circuit ? 'Nothing to draw. Add a part to start.' : state.live ? 'Waiting for the first read.' : 'Live reading is paused.') + '</div>';
     if (d && inc) {
       var cls = function (t) { var age = now - t; return age < GHOST_MS ? 'ghost' : age < GHOST_MS + 700 ? 'settle' : ''; };
@@ -3473,6 +3474,8 @@
     $('#setKey').placeholder = st.hasKey ? 'Leave blank to keep the saved key' : 'sk-ant-…';
     $('#keyStatus').textContent = st.hasKey ? 'Saved key ending in ' + st.keyHint.slice(-4) + (st.keyFromConfig ? '' : ' (from the environment)') : 'No key saved yet';
     $('#setRemove').hidden = !st.keyFromConfig;
+    $('#keySteps').hidden = !!st.hasKey; $('#keyHint').hidden = true;
+    if (state.noKey !== !st.hasKey) { state.noKey = !st.hasKey; renderPaper(); }
     $('#setFast').checked = st.fastFirst !== false;
     $('#setThinking').checked = st.showThinking !== false;
     $('#setNotes').checked = autoNotes();
@@ -3534,7 +3537,8 @@
     $('#setSave').addEventListener('click', saveSettings);
     $('#setTest').addEventListener('click', testKey);
     $('#setReveal').addEventListener('click', function () { desktop.revealConfig(); });
-    $('#setKey').addEventListener('input', function () { showKeyTest(null); });
+    $('#setKey').addEventListener('input', function () { showKeyTest(null); var v = this.value.trim(); $('#keyHint').hidden = !v || /^sk-ant-/.test(v); });   // a hint only: never blocks saving
+    els.paper.addEventListener('click', function (e) { if (e.target.closest('[data-open-settings]')) openSettings(null); });
     $('#setKey').addEventListener('keydown', function (e) { if (e.key === 'Enter') saveSettings(); });
     els.privacyBtn.addEventListener('click', function () { desktop.openPrivacy(state.source === 'camera' ? 'camera' : 'screen'); });
     $('#setRemove').addEventListener('click', function () {
@@ -3544,7 +3548,7 @@
       if (e.key === 'Escape' && !sheet.hidden) closeSettings();
       if (e.metaKey && e.key === ',') { e.preventDefault(); if (sheet.hidden) openSettings(null); }
     });
-    desktop.getSettings().then(function (st) { if (!st.hasKey) openSettings('Add your Anthropic API key to read circuits.'); }).catch(function () {});
+    desktop.getSettings().then(function (st) { if (!st.hasKey) { state.noKey = true; renderPaper(); openSettings('Add your Anthropic API key to read circuits.'); } }).catch(function () {});
   }
 
   // ---------- wiring

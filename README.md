@@ -303,6 +303,9 @@ the live frames). `maxSide` is 1920 px by default and can be raised to 2576, the
 Live stacking (`liveStack`, on by default): once three frames of a still page are in the mean, the live view
 itself shows the mean, with the still's sharpening, and the live frame wherever the motion mask says
 something moves, so a hand or a pen still shows at once while the page underneath loses its grain.
+The Desk View camera sends 30 frames a second and the view shows `fps` (15) of them; with `stackExtra`
+(on) the frames in between still go into the mean (prepared the same way, about 7 ms each at 1920 px, no
+encode), so a still page clears up twice as fast.
 Clean paper (`clean`, off by default): the paper's own brightness, found at a quarter size with a maximum
 filter (which wipes out ink thinner than about 16 px) and a blur, is divided out so the paper goes evenly
 white, and a gamma (`cleanInk`, 1.5) deepens the ink; `deskview cleantest in.jpg out.jpg` shades a page

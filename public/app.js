@@ -275,7 +275,7 @@
   var CAM_KEY = 'cs.cam';
   var CAM = { hooked: false, retry: null, wanted: false, params: null, status: null, device: '', still: null, stillWait: null, stills: 0, readCanvas: null };
   var CAM_DEFAULTS = { sharpen: 0.45, radius: 1.6, quality: 0.9, maxSide: 1920, detectEvery: 2, minConf: 0.6, minArea: 8, deadZone: 20, smoothing: 0.6, holdSeconds: 4, jumpConfirm: 10, fps: 15, stackMax: 24, stackMin: 8, motion: 0.08, warp: true,
-    stillSharpen: 0.55, stillRadius: 1.2, stillQuality: 0.95, liveStack: 1, clean: 0, cleanInk: 1.5 };
+    stillSharpen: 0.55, stillRadius: 1.2, stillQuality: 0.95, liveStack: 1, stackExtra: 1, clean: 0, cleanInk: 1.5 };
   function camera() { return desktop && desktop.camera ? desktop.camera : null; }
   function camParams() {   // the helper's tunables, as set in the hidden panel (⌥D) and remembered on this computer
     if (!CAM.params) { CAM.params = {}; try { CAM.params = JSON.parse(localStorage.getItem(CAM_KEY) || '{}') || {}; } catch (e) {} }
@@ -692,7 +692,7 @@
     ['fps', 'Frames per second', 2, 30, 1],
     ['stackMax', 'Stack length (frames)', 1, 60, 1], ['stackMin', 'Frames before a still', 2, 30, 1], ['motion', 'Motion threshold', 0.02, 0.3, 0.01],
     ['liveStack', 'Live view from the stack (0/1)', 0, 1, 1], ['stillSharpen', 'Stacked sharpening', 0, 2, 0.05], ['stillRadius', 'Stacked sharpening radius (px)', 0.3, 6, 0.1],
-    ['stillQuality', 'Stacked JPEG quality', 0.5, 0.99, 0.01], ['clean', 'Clean paper (0/1)', 0, 1, 1], ['cleanInk', 'Clean paper: ink depth', 1, 3, 0.1],
+    ['stillQuality', 'Stacked JPEG quality', 0.5, 0.99, 0.01], ['stackExtra', 'Stack the frames not shown (0/1)', 0, 1, 1], ['clean', 'Clean paper (0/1)', 0, 1, 1], ['cleanInk', 'Clean paper: ink depth', 1, 3, 0.1],
   ];
   function initDbg() {
     var p = camParams(), grid = els.dbgGrid;

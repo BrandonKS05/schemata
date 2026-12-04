@@ -22,6 +22,9 @@
     var named = value && type && value.toLowerCase().indexOf(type.toLowerCase()) >= 0;   // "red LED", not "red LED LED"
     return { id: id, line: id + ' · ' + (value ? value + (named ? '' : ' ') : '') + (named ? '' : type), check: check.replace(/^Check: /, '') };
   }
+  // "390 Ω", never "390" at a line's end and "Ω" on the next: a number and its unit, joined by a no-break space
+  // (in the card only; the note itself is left as the model wrote it)
+  function glue(t) { return t.replace(/(\d)[ \t]+(?=[pnuµμmkKMG]?(?:Ω|ohms?\b|V\b|A\b|F\b|H\b|W\b|Hz\b|s\b)|%|°)/g, '$1 '); }
   function parts() { return [].slice.call(paper.querySelectorAll('svg g.comp')).filter(function (g) { return g.__pp; }); }
   function centre(g) { var r = g.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; }
   function byId(id) { return parts().filter(function (g) { return g.getAttribute('data-id') === id; })[0] || null; }
@@ -66,8 +69,8 @@
     ring.setAttribute('x', Math.min(p0.x, p1.x)); ring.setAttribute('y', Math.min(p0.y, p1.y));
     ring.setAttribute('width', Math.abs(p1.x - p0.x)); ring.setAttribute('height', Math.abs(p1.y - p0.y));
     ring.setAttribute('rx', 4 / Math.abs(m.a || 1));
-    card.querySelector('.pp-line').textContent = i.line;
-    var chk = card.querySelector('.pp-check'); chk.textContent = i.check ? 'Check: ' + i.check : ''; chk.hidden = !i.check;
+    card.querySelector('.pp-line').textContent = glue(i.line);
+    var chk = card.querySelector('.pp-check'); chk.textContent = i.check ? 'Check: ' + glue(i.check) : ''; chk.hidden = !i.check;
     card.hidden = false;
     // under the part, inside the drawing's box; above it when there is no room below
     var wr = wrap.getBoundingClientRect(), pr = paper.getBoundingClientRect(), cw = card.offsetWidth, ch = card.offsetHeight;

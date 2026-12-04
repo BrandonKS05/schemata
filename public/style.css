@@ -450,6 +450,18 @@ main.phased .hud, main.phased .hud-log { display: none !important; }
 @keyframes popIn { from { opacity: 0; } 40% { opacity: 1; } }
 main.phase-trace { grid-template-columns: minmax(0, 38fr) minmax(0, 62fr); gap: 16px; }
 main.phase-trace .result { animation: padIn .6s ease both; }
+/* Reduced motion: the scan and trace phases change without moving. The result card, the scan markers and the
+   schematic fade in briefly (opacity only); the camera and result columns take their new widths at once. Unchanged
+   for everyone else. */
+@media (prefers-reduced-motion: reduce) {
+  main.phased { transition: none; }
+  main.phase-locked .result, main.phase-trace .result { animation: fadeQuick .15s ease both; }
+  main.phase-locked.after-trace .result { animation: none; }
+  .tag.new .ret, .tag.ghost .ret { animation: fadeQuick .15s ease both; }
+  .paper.intro svg polyline.wire, .paper.intro svg circle, .paper.intro svg g.comp, .paper.intro svg g.lbl, .paper.intro svg g.free,
+  .paper svg .pop, .paper svg polyline.wire.pop { animation: fadeQuick .15s ease both; }
+}
+@keyframes fadeQuick { from { opacity: 0; } }
 main.phase-trace .controls .help { display: none; }
 main.phase-trace .controls { padding: 10px 12px; justify-content: center; }
 main.phase-trace .vf-zoom #zoomLabel, main.phase-trace .vf-zoom input { display: none; }

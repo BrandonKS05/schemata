@@ -2361,7 +2361,7 @@
   var USAGE = { session: Usage.empty() };
   function usageDay() {
     var d = null, day = Usage.dayKey(new Date()); try { d = JSON.parse(localStorage.getItem(USAGE_KEY) || 'null'); } catch (e) {}
-    return d && d.day === day ? d : Usage.empty(day);
+    return Usage.valid(d, day) ? d : Usage.empty(day);   // a malformed record counts as none
   }
   function addUsage(u, model) {
     if (!u || model === 'mock') return;

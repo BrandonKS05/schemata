@@ -411,6 +411,7 @@
       setAngle: setAngle,
       setOutline: setOutline,
       setPerson: setPerson,
+      reach: function () { return fig && figAlpha > 0.5 ? reachCm : null; },
       setPage: setPage,
       redraw: function () { draw(performance.now()); },
       destroy: function () { dead = true; ro.disconnect(); cancelAnimationFrame(raf); raf = 0; },

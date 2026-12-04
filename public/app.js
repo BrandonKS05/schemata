@@ -422,7 +422,7 @@
   function openHome(force) {
     var c = camera(); if (HOME.open || (!force && (!c || state.source !== 'camera' || state.frozen))) return;
     if (SETUP.open) closeSetup(false);
-    HOME.open = true; HOME.wait = force ? '' : 'setup';
+    HOME.open = true; HOME.ready = false; HOME.wait = force ? '' : 'setup';
     HPAGE.hits = 0; HPAGE.misses = 0; HPAGE.state = 'none'; HPAGE.uv = null;
     if (c) c.send({ cmd: 'view', v: 'setup' });
     state.zx = 0.5; state.zy = 0.5; setZoom(1); setFit(false);
@@ -566,6 +566,16 @@
     $id('homePaperRow').classList.toggle('ok', paperOk); $id('homePaperRow').classList.toggle('warn', camOk && !paperOk);
     var all = camOk && angleOk && paperOk;
     els.homeStart.disabled = !all; $id('homeAnyway').hidden = all;
+    if (all && HOME.ready === false) {   // just turned ready: one soft glow on Start
+      els.homeStart.classList.remove('just-ready'); void els.homeStart.offsetWidth; els.homeStart.classList.add('just-ready');
+    }
+    HOME.ready = all;
+    // the 3D view, in words, for screen readers (it's a picture otherwise)
+    var cm = LID.view && LID.view.reach ? LID.view.reach() : null;
+    var said = (lid == null ? 'Laptop screen angle not known yet.' : 'Laptop screen at ' + Math.round(lid) + ' degrees; best is about 90.')
+      + (paperOk ? ' The camera sees the page.' : outside ? ' There is a page, outside what the camera sees.' : ' No page on the desk yet.')
+      + (cm ? ' You are about ' + cm + ' cm from the screen.' : '');
+    if (els.homeLidView.getAttribute('aria-label') !== said) els.homeLidView.setAttribute('aria-label', said);
     HOMEK.target = paperOk ? clamp(HPAGE.uv.reduce(function (r, p) { return Math.max(r, 2 * Math.abs(p[0] - 0.5), 2 * Math.abs(p[1] - 0.5)); }, 0) + 0.12, 0.3, 1) : 1;
     if (!HOMEK.raf) HOMEK.raf = requestAnimationFrame(homeTick);
   }
@@ -706,6 +716,12 @@
     els.homeBtn.addEventListener('click', function () { openHome(false); });
     els.homeStart.addEventListener('click', function () { closeHome(); });
     document.getElementById('homeAnyway').addEventListener('click', function () { closeHome(); });
+    document.addEventListener('keydown', function (e) {   // Return starts scanning once all three checks are green
+      if (!HOME.open || e.key !== 'Enter' || e.repeat || els.homeStart.disabled || e.metaKey || e.ctrlKey || e.altKey) return;
+      var tag = (e.target.tagName || '').toLowerCase();
+      if (tag === 'button' || tag === 'input' || tag === 'select' || tag === 'textarea' || tag === 'a') return;   // they handle Return themselves
+      e.preventDefault(); closeHome();
+    });
     els.home.addEventListener('wheel', function (e) { e.stopPropagation(); }, { passive: true });   // the set-up screen scrolls; no zooming under it
     initHomeLid();
     els.liveHintBtn.addEventListener('click', function () { openSetup(); });

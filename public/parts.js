@@ -9,7 +9,7 @@
 (function () {
   'use strict';
   var SVGNS = 'http://www.w3.org/2000/svg';
-  var paper, wrap, card, ring = null, current = null, hovered = null, rendering = false;
+  var paper, wrap, card, ring = null, current = null, hovered = null, rendering = false, lastAt = null, byPointer = false;
   var wantFocus = false;   // a part has keyboard focus (kept across redraws)
 
   function info(g) {   // { id, line, check } from the part's <title>, or null for parts that aren't worth a stop
@@ -20,7 +20,8 @@
     if (/^[A-Z][a-z]/.test(type)) type = type.charAt(0).toLowerCase() + type.slice(1);   // "Resistor" -> "resistor"; "LED", "DC source" stay
     var check = lines.filter(function (l) { return /^Check: /.test(l); })[0] || '';
     var named = value && type && value.toLowerCase().indexOf(type.toLowerCase()) >= 0;   // "red LED", not "red LED LED"
-    return { id: id, line: id + ' · ' + (value ? value + (named ? '' : ' ') : '') + (named ? '' : type), check: check.replace(/^Check: /, '') };
+    var what = (value ? value + (named ? '' : ' ') : '') + (named ? '' : type);
+    return { id: id, what: what, line: id + ' · ' + what, check: check.replace(/^Check: /, '') };
   }
   // "390 Ω", never "390" at a line's end and "Ω" on the next: a number and its unit, joined by a no-break space
   // (in the card only; the note itself is left as the model wrote it)
@@ -33,7 +34,12 @@
   function decorate() {
     var svg = paper.querySelector('svg'); ring = null;
     [].forEach.call(paper.querySelectorAll('.pp-ring'), function (r) { r.remove(); });
-    if (!svg) { hide(); return; }
+    if (!svg) {   // nothing drawn now: if a part had focus, the drawing takes it
+      var had = current && wantFocus && (document.activeElement === document.body || !document.activeElement);
+      current = null; hovered = null; wantFocus = false; hide();
+      if (had) paper.focus({ preventScroll: true });
+      return;
+    }
     var list = [].slice.call(svg.querySelectorAll('g.comp'));
     var stop = null;
     list.forEach(function (g) {
@@ -41,8 +47,8 @@
       if (!i) return;
       g.setAttribute('tabindex', '-1');
       g.setAttribute('role', 'img');
-      g.setAttribute('aria-label', i.id);
-      g.setAttribute('aria-describedby', 'partCard');
+      g.setAttribute('aria-label', i.id + (i.what ? ', ' + i.what : '') + (i.check ? ', check: ' + i.check : ''));   // each part says all of itself (the card is only seen)
+      g.removeAttribute('aria-describedby');
       g.classList.add('pp-part');
       if (!stop) stop = g;
     });
@@ -50,7 +56,11 @@
     if (keep || stop) (keep || stop).setAttribute('tabindex', '0');
     if (current) {
       if (keep) { show(keep); if (wantFocus && (document.activeElement === document.body || paper.contains(document.activeElement))) keep.focus({ preventScroll: true }); }
-      else { current = null; hide(); }
+      else {   // the focused part went away (deleted, or a re-read dropped it): focus the nearest part left, or the drawing
+        var was = wantFocus && (document.activeElement === document.body || !document.activeElement || paper.contains(document.activeElement));
+        current = null; wantFocus = false; hide();
+        if (was) { var n = nearest(lastAt); if (n) go(n); else paper.focus({ preventScroll: true }); }
+      }
     } else if (hovered) { var h = byId(hovered); if (h) show(h); else { hovered = null; hide(); } }
     else hide();
   }
@@ -71,13 +81,27 @@
     ring.setAttribute('rx', 4 / Math.abs(m.a || 1));
     card.querySelector('.pp-line').textContent = glue(i.line);
     var chk = card.querySelector('.pp-check'); chk.textContent = i.check ? 'Check: ' + glue(i.check) : ''; chk.hidden = !i.check;
-    card.hidden = false;
+    card.hidden = false; card.style.maxHeight = '';
     // under the part, inside the drawing's box; above it when there is no room below
     var wr = wrap.getBoundingClientRect(), pr = paper.getBoundingClientRect(), cw = card.offsetWidth, ch = card.offsetHeight;
-    var x = box.left + box.width / 2 - cw / 2, y = box.bottom + 8;
-    if (y + ch > pr.bottom - 4) y = box.top - 8 - ch;
-    x = Math.max(pr.left + 4, Math.min(pr.right - 4 - cw, x)); y = Math.max(pr.top + 4, y);
+    if (current === i.id) lastAt = { x: box.left + box.width / 2, y: box.top + box.height / 2 };
+    var x = box.left + box.width / 2 - cw / 2, y = box.bottom + 8, mid = box.top + box.height / 2 - ch / 2;
+    if (y + ch > pr.bottom - 4) {
+      if (box.top - 8 - ch >= pr.top + 4) y = box.top - 8 - ch;                                // above
+      else if (box.right + 8 + cw <= pr.right - 4) { x = box.right + 8; y = mid; }            // beside, right
+      else if (box.left - 8 - cw >= pr.left + 4) { x = box.left - 8 - cw; y = mid; }          // beside, left
+      else {   // no side has room for all of it: the roomier of above and below, the card shortened to fit (it scrolls)
+        var up = box.top - 8 - (pr.top + 4), down = pr.bottom - 4 - (box.bottom + 8);
+        ch = Math.min(ch, Math.max(48, Math.max(up, down))); card.style.maxHeight = ch + 'px';
+        y = up > down ? box.top - 8 - ch : box.bottom + 8;
+      }
+    }
+    x = Math.max(pr.left + 4, Math.min(pr.right - 4 - cw, x)); y = Math.max(pr.top + 4, Math.min(pr.bottom - 4 - ch, y));
     card.style.left = (x - wr.left) + 'px'; card.style.top = (y - wr.top) + 'px';
+  }
+  function nearest(at) {
+    var all = parts(); if (!all.length) return null; if (!at) return all[0];
+    return all.reduce(function (b, g) { var c = centre(g), d = Math.hypot(c.x - at.x, c.y - at.y); return !b || d < b.d ? { g: g, d: d } : b; }, null).g;
   }
   function hide() { if (ring) { ring.remove(); ring = null; } card.hidden = true; }
 
@@ -107,7 +131,7 @@
   function init() {
     paper = document.getElementById('paper'); if (!paper) return;
     wrap = paper.parentElement; wrap.classList.add('pp-wrap');
-    card = document.createElement('div'); card.id = 'partCard'; card.className = 'pp-card'; card.setAttribute('role', 'tooltip'); card.hidden = true;
+    card = document.createElement('div'); card.id = 'partCard'; card.className = 'pp-card'; card.setAttribute('aria-hidden', 'true'); card.hidden = true;
     card.innerHTML = '<div class="pp-line"></div><div class="pp-check" hidden></div>';
     wrap.appendChild(card);
     if (!paper.hasAttribute('tabindex')) paper.setAttribute('tabindex', '-1');   // where Esc puts focus: the next Tab goes on from the drawing
@@ -118,8 +142,11 @@
     }).observe(paper, { childList: true });
     decorate();
 
+    // A click focuses a part too (it has a tabindex), but only the keyboard pins its card: with the pointer, the card follows hover.
+    paper.addEventListener('pointerdown', function () { byPointer = true; setTimeout(function () { byPointer = false; }, 0); }, true);
     paper.addEventListener('focusin', function (e) {
       var g = e.target.closest && e.target.closest('g.pp-part'); if (!g) return;
+      if (byPointer) { parts().forEach(function (p) { p.setAttribute('tabindex', p === g ? '0' : '-1'); }); return; }
       current = g.getAttribute('data-id'); wantFocus = true;
       parts().forEach(function (p) { p.setAttribute('tabindex', p === g ? '0' : '-1'); });
       show(g);
@@ -143,12 +170,19 @@
       hovered = g.getAttribute('data-id'); if (!current) show(g);
     });
     paper.addEventListener('pointerout', function (e) {
-      var g = e.target.closest && e.target.closest('g.pp-part'); if (!g || (e.relatedTarget && g.contains(e.relatedTarget))) return;
+      var g = e.target.closest && e.target.closest('g.pp-part'); if (!g || (e.relatedTarget && (g.contains(e.relatedTarget) || card.contains(e.relatedTarget)))) return;
+      hovered = null; if (!current) hide(); else { var f = byId(current); if (f) show(f); }
+    });
+    card.addEventListener('pointerleave', function (e) {
+      if (e.relatedTarget && e.relatedTarget.closest && e.relatedTarget.closest('g.pp-part')) return;
       hovered = null; if (!current) hide(); else { var f = byId(current); if (f) show(f); }
     });
     paper.addEventListener('keydown', function (e) {
       var g = e.target.closest && e.target.closest('g.pp-part'); if (!g || e.metaKey || e.ctrlKey || e.altKey) return;
-      if (e.key === 'Escape') { e.preventDefault(); current = null; wantFocus = false; hide(); paper.focus({ preventScroll: true }); return; }
+      if (e.key === 'Escape') {
+        if (paper.querySelector('svg .sel, svg .first')) return;   // a selection or a wire being placed: that Esc is the editor's
+        e.preventDefault(); e.stopPropagation(); current = null; wantFocus = false; hide(); paper.focus({ preventScroll: true }); return;
+      }
       if (!/^(Arrow(Up|Down|Left|Right)|Home|End)$/.test(e.key)) return;
       if (paper.querySelector('svg g.comp.sel')) return;   // the editor moves a selected part with the arrows
       var n = step(g, e.key); if (!n) return;

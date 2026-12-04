@@ -469,7 +469,8 @@ main.phase-trace .result { animation: padIn .6s ease both; }
 .paper svg g.pp-part:focus { outline: none; }   /* the ring is the focus mark */
 .paper svg .pp-ring { fill: rgba(168,112,26,.07); stroke: #A8701A; stroke-width: 2; vector-effect: non-scaling-stroke; pointer-events: none; }
 .pp-card { position: absolute; z-index: 5; max-width: min(280px, calc(100% - 16px)); padding: 7px 10px; border-radius: 8px; background: #2B2119; color: #EDE5D9; border: 1px solid rgba(237,229,217,.14);
-  box-shadow: 0 8px 24px rgba(0,0,0,.28); font: 500 13px/1.35 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; pointer-events: none; animation: ppIn .12s ease both; }
+  box-shadow: 0 8px 24px rgba(0,0,0,.28); font: 500 13px/1.35 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; animation: ppIn .12s ease both;
+  overflow-wrap: anywhere; max-height: min(40vh, 220px); overflow-y: auto; overscroll-behavior: contain; }   /* a long note wraps and scrolls; the pointer can reach it to scroll */
 .pp-card .pp-check { margin-top: 2px; color: #E3AE55; font-weight: 500; }
 @keyframes ppIn { from { opacity: 0; } }
 @media (prefers-reduced-motion: reduce) { .pp-card { animation: none; } }

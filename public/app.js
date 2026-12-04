@@ -930,6 +930,7 @@
     var t0 = performance.now();
     TR.wctx.drawImage(els.frame, 0, 0, W, H);
     TR.tracer.run(TR.wctx.getImageData(0, 0, W, H));
+    TR.seq = (TR.seq || 0) + 1;
     TR.feat = TR.tracer.features(170);
     if (performance.now() - t0 > 45 && TR.procW > 320) TR.procW = 320;   // keep the page smooth on a slow pass
     TR.sctx.putImageData(TR.tracer.image(GLOW, 1, null), 0, 0);
@@ -1304,69 +1305,284 @@
   }
 
   // ---------- the gate: before the first read of a drawing, the whole circuit must be in view, big enough, and hold
-  // still for 3 s. A faint box marks the circuit (its wires and symbols, not the writing around it); any movement
-  // starts the 3 s over. Then the box flashes once, softly, the picture is held (frames stop), and the read and the
-  // line both work on that held picture, never outside the box.
-  var GATE = { box: null, raw: null, anchor: null, since: 0, ok: false, msg: '', left: 0, held: null, shown: null, flashAt: 0, blocked: null };
-  var GATE_MS = 3000;
-  // The circuit's box, in fractions of the frame: the largest connected piece of ink, plus every piece that touches
-  // it or what has been added so far (within a small gap). Words written apart from the drawing stay outside.
-  function circuitBox(tr) {
-    var W = tr.W, H = tr.H, n = W * H, sk = tr.skel, seen = new Uint8Array(n), q = new Int32Array(n), list = [], big = null;
-    for (var i = 0; i < n; i++) {
-      if (!sk[i] || seen[i]) continue;
-      var h = 0, t = 0, x0 = W, y0 = H, x1 = 0, y1 = 0; q[t++] = i; seen[i] = 1;
+  // still for 3 s. A faint box marks the circuit (its wires and symbols, not the writing around it). Only the page
+  // really moving starts the 3 s over: a nudge of a few millimetres, a hand's shadow, a change of light, a blurred
+  // frame or a flicker in the picture does not. Then the box flashes once, softly, the picture is held (frames stop),
+  // and the read and the line both work on that held picture, never outside the box.
+  //   Movement is judged from where the drawn lines are, never from brightness. The lines are kept on a coarse grid,
+  // and these numbers come out of it:
+  //   `settled`  how much of the circuit's ink in this look has been where it is for about a second;
+  //   `cov`      how much of the circuit, as it lay when the 3 s began, still has ink there (give or take 3% of the
+  //              frame). Low when the page has gone somewhere else, but also when a deep shadow hides part of it;
+  //   `out`      how much ink lies where there was none when the 3 s began. Low while the page stays put, whatever
+  //              the light does.
+  // The page has moved when ink is missing where it was AND has turned up where it was not.
+  var GATE = { box: null, hist: [], anchor: null, since: 0, ok: false, msg: '', left: 0, held: null, shown: null, flashAt: 0, blocked: null,
+               bad: 0, moves: 0, dim: 0, rough: [], unset: 0, wait: 0, over: 0, settled: 0, cov: 0, out: 0, calm: false, seq: 0, frames: 0, lookAt: 0,
+               looks: 0, holds: 0, lines: 0, edges: 0, fewLines: 0, churn: 0, resets: { moved: 0, changed: 0, bad: 0, gap: 0 },   // counted for checks
+               GW: 0, GH: 0, bits: null, cur: null, now: null, now2: null, stable: null, lab: null, member: null, seen: null };
+  var GATE_MS = 3000, CELL = 6, SETTLED = 0.65;
+  // Cells grown by one in every direction.
+  function growCells(from, to) {
+    var GW = GATE.GW, GH = GATE.GH;
+    for (var gy = 0; gy < GH; gy++) for (var gx = 0; gx < GW; gx++) {
+      if (!from[gy * GW + gx]) continue;
+      for (var ey = -1; ey <= 1; ey++) for (var ex = -1; ex <= 1; ex++) { var hx = gx + ex, hy = gy + ey; if (hx >= 0 && hy >= 0 && hx < GW && hy < GH) to[hy * GW + hx] = 1; }
+    }
+    return to;
+  }
+  // A drawn line is darker than the paper on both of its sides. The edge of a shadow, of a hand or of the page is
+  // dark on one side only: the tracer follows it like ink, but it is not part of any drawing. `g` is the tracer's
+  // grey picture; the two sides are looked at a little way off (about 0.7% and 1.3% of the frame) in four directions.
+  function grayAt(g, W, H, x, y) { return g[(y < 0 ? 0 : y >= H ? H - 1 : y) * W + (x < 0 ? 0 : x >= W ? W - 1 : x)]; }
+  function drawnLine(g, W, H, x, y, d1, d2) {
+    var c = 255, v, xx, yy;
+    for (yy = y - 1; yy <= y + 1; yy++) { if (yy < 0 || yy >= H) continue; for (xx = x - 1; xx <= x + 1; xx++) { if (xx < 0 || xx >= W) continue; v = g[yy * W + xx]; if (v < c) c = v; } }
+    for (var k = 0; k < 4; k++) {
+      var dx = k === 1 ? 0 : 1, dy = k === 0 ? 0 : k === 3 ? -1 : 1, n1 = k < 2 ? d1 : Math.max(1, Math.round(d1 / 1.5)), n2 = k < 2 ? d2 : Math.max(2, Math.round(d2 / 1.5));
+      var a = Math.max(grayAt(g, W, H, x + n1 * dx, y + n1 * dy), grayAt(g, W, H, x + n2 * dx, y + n2 * dy)) - c;
+      var b = Math.max(grayAt(g, W, H, x - n1 * dx, y - n1 * dy), grayAt(g, W, H, x - n2 * dx, y - n2 * dy)) - c;
+      var lo = a < b ? a : b, hi = a < b ? b : a;
+      if (lo >= 10 && lo >= 0.4 * hi) return true;   // both sides clearly lighter, and neither by far less than the other
+    }
+    return false;
+  }
+  // The drawing's ink on a coarse grid (6 tracer pixels to a cell, each inked cell grown by one), kept only where it
+  // has been for 3 of the last 4 looks. A nudge of a few pixels lands in the same cells; a passing hand or a frame of
+  // noise never stays long enough to count. Three kinds of stroke the tracer follows never go on the grid:
+  //   - edges (see drawnLine): a shadow lying across the page, a hand, the page's own edge. Each pixel is judged with
+  //     its neighbours on the stroke (most of those within two pixels must agree), so one odd pixel changes nothing;
+  //   - specks (under 10 pixels);
+  //   - lines that only run along the frame's border (every pixel within 3% of it).
+  function stableInk(tr) {
+    var W = tr.W, H = tr.H, GW = Math.ceil(W / CELL), GH = Math.ceil(H / CELL), n = GW * GH, sk = tr.skel, g = tr.gray, N = W * H;
+    if (GATE.GW !== GW || GATE.GH !== GH || !GATE.pq || GATE.pq.length !== N) {
+      GATE.GW = GW; GATE.GH = GH; GATE.anchor = null; GATE.hist = [];
+      ['bits', 'cur', 'now', 'now2', 'stable', 'member', 'seen'].forEach(function (k) { GATE[k] = new Uint8Array(n); });
+      GATE.lab = new Int32Array(n); GATE.pq = new Int32Array(N); GATE.pseen = new Uint8Array(N); GATE.praw = new Uint8Array(N); GATE.pline = new Uint8Array(N);
+    }
+    var cur = GATE.cur, now = GATE.now, now2 = GATE.now2, bits = GATE.bits, st = GATE.stable, q = GATE.pq, seen = GATE.pseen, raw = GATE.praw, line = GATE.pline;
+    var B = Math.round(W * 0.03), d1 = Math.max(2, Math.round(W / 150)), d2 = Math.max(4, Math.round(W / 75)), i, x, y, dx, dy, nx, ny, k;
+    cur.fill(0); now.fill(0); now2.fill(0); seen.fill(0);
+    for (i = 0; i < N; i++) raw[i] = sk[i] && drawnLine(g, W, H, i % W, (i / W) | 0, d1, d2) ? 1 : 0;
+    var edges = 0, lines = 0;
+    for (i = 0; i < N; i++) {
+      line[i] = 0; if (!sk[i]) continue;
+      x = i % W; y = (i / W) | 0; var all = 0, yes = 0;
+      for (dy = -2; dy <= 2; dy++) { ny = y + dy; if (ny < 0 || ny >= H) continue; for (dx = -2; dx <= 2; dx++) { nx = x + dx; if (nx < 0 || nx >= W) continue; k = ny * W + nx; if (sk[k]) { all++; yes += raw[k]; } } }
+      if (yes * 2 >= all) { line[i] = 1; lines++; } else edges++;
+    }
+    GATE.lines = lines; GATE.edges = edges;
+    // Should the test ever call most of the ink "edges" for 2 s on end (a picture it does not suit), it is set aside:
+    // every stroke counts again, as it did before there was a test.
+    GATE.fewLines = lines + edges >= 200 && lines * 4 < lines + edges ? GATE.fewLines + 1 : 0;
+    if (GATE.fewLines >= 8) for (i = 0; i < N; i++) line[i] = sk[i];
+    for (i = 0; i < N; i++) {
+      if (!line[i] || seen[i]) continue;
+      var h = 0, t = 0, inner = false; q[t++] = i; seen[i] = 1;
       while (h < t) {
-        var p = q[h++], x = p % W, y = (p / W) | 0;
-        if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y;
-        for (var dy = -1; dy <= 1; dy++) for (var dx = -1; dx <= 1; dx++) {
-          var nx = x + dx, ny = y + dy; if ((!dx && !dy) || nx < 0 || ny < 0 || nx >= W || ny >= H) continue;
-          var k = ny * W + nx; if (sk[k] && !seen[k]) { seen[k] = 1; q[t++] = k; }
+        var p = q[h++]; x = p % W; y = (p / W) | 0;
+        if (x >= B && y >= B && x < W - B && y < H - B) inner = true;
+        for (dy = -1; dy <= 1; dy++) for (dx = -1; dx <= 1; dx++) {
+          nx = x + dx; ny = y + dy; if ((!dx && !dy) || nx < 0 || ny < 0 || nx >= W || ny >= H) continue;
+          k = ny * W + nx; if (line[k] && !seen[k]) { seen[k] = 1; q[t++] = k; }
         }
       }
-      if (t < 10) continue;
-      var c = { n: t, x0: x0, y0: y0, x1: x1, y1: y1, d: Math.hypot(x1 - x0, y1 - y0) };
-      list.push(c); if (!big || c.d > big.d) big = c;
+      if (t < 10 || !inner) continue;
+      for (var j = 0; j < t; j++) { var pj = q[j]; cur[(((pj / W) | 0) / CELL | 0) * GW + ((pj % W) / CELL | 0)] = 1; }
     }
-    if (!big || big.d < W * 0.15) return null;
-    var u = { x0: big.x0, y0: big.y0, x1: big.x1, y1: big.y1 }, m = W * 0.03, inn = [big], grew = true;
+    growCells(cur, now); growCells(now, now2);
+    for (var c = 0; c < n; c++) { var bb = bits[c] = ((bits[c] << 1) | now[c]) & 15; st[c] = (bb & 1) + ((bb >> 1) & 1) + ((bb >> 2) & 1) + ((bb >> 3) & 1) >= 3 ? 1 : 0; }
+  }
+  // The circuit's box, in fractions of the frame: the largest connected piece of settled ink, plus every piece whose
+  // box touches what has been gathered so far. Words written apart from the drawing stay outside. `running`: once the
+  // 3 s are under way, "whole" and "big enough" are judged a little more loosely, so a circuit right at the limit does
+  // not flip between counting and complaining.
+  function circuitBox(tr, running) {
+    stableInk(tr);
+    var W = tr.W, H = tr.H, GW = GATE.GW, GH = GATE.GH, n = GW * GH, st = GATE.stable, lab = GATE.lab, mem = GATE.member, q = new Int32Array(n), list = [], big = null;
+    lab.fill(0); mem.fill(0);
+    for (var i = 0; i < n; i++) {
+      if (!st[i] || lab[i]) continue;
+      var id = list.length + 1, h = 0, t = 0, x0 = GW, y0 = GH, x1 = 0, y1 = 0; q[t++] = i; lab[i] = id;
+      while (h < t) {
+        var p = q[h++], x = p % GW, y = (p / GW) | 0;
+        if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y;
+        for (var dy = -1; dy <= 1; dy++) for (var dx = -1; dx <= 1; dx++) {
+          var nx = x + dx, ny = y + dy; if ((!dx && !dy) || nx < 0 || ny < 0 || nx >= GW || ny >= GH) continue;
+          var k = ny * GW + nx; if (st[k] && !lab[k]) { lab[k] = id; q[t++] = k; }
+        }
+      }
+      var c = { id: id, n: t, x0: x0, y0: y0, x1: x1, y1: y1, d: Math.hypot(x1 - x0, y1 - y0), inn: false };
+      list.push(c); if (t >= 12 && (!big || c.d > big.d)) big = c;   // under 12 cells: a speck
+    }
+    if (!big || big.d * CELL < W * 0.15 + 2 * CELL) return null;
+    var u = { x0: big.x0, y0: big.y0, x1: big.x1, y1: big.y1 }, grew = true; big.inn = true;
     for (var pass = 0; pass < 4 && grew; pass++) {
       grew = false;
       list.forEach(function (c) {
-        if (inn.indexOf(c) >= 0 || c.x1 < u.x0 - m || c.x0 > u.x1 + m || c.y1 < u.y0 - m || c.y0 > u.y1 + m) return;
-        inn.push(c); grew = true;
+        if (c.inn || c.n < 12 || c.x1 < u.x0 || c.x0 > u.x1 || c.y1 < u.y0 || c.y0 > u.y1) return;
+        c.inn = true; grew = true;
         u.x0 = Math.min(u.x0, c.x0); u.y0 = Math.min(u.y0, c.y0); u.x1 = Math.max(u.x1, c.x1); u.y1 = Math.max(u.y1, c.y1);
       });
     }
-    var e = W * 0.012, pad = W * 0.03;
+    for (var j = 0; j < n; j++) { var lj = lab[j]; if (lj && list[lj - 1].inn) mem[j] = 1; }
+    // the ink itself inside those pieces, to the pixel
+    var ln = GATE.pline, px0 = W, py0 = H, px1 = -1, py1 = -1;
+    for (var yy = 0; yy < H; yy++) {
+      var row = ((yy / CELL) | 0) * GW, o = yy * W;
+      for (var xx = 0; xx < W; xx++) {
+        var cell = row + ((xx / CELL) | 0); if (!ln[o + xx] || !mem[cell] || !GATE.cur[cell]) continue;
+        if (xx < px0) px0 = xx; if (xx > px1) px1 = xx; if (yy < py0) py0 = yy; if (yy > py1) py1 = yy;
+      }
+    }
+    if (px1 < 0) { px0 = (u.x0 + 1) * CELL; py0 = (u.y0 + 1) * CELL; px1 = u.x1 * CELL; py1 = u.y1 * CELL; }   // none of it in this frame
+    // settled: of all the ink that hangs together with the circuit in this frame, the share that has been where it is
+    // for about a second. While the page slides, the lines across the slide are never settled, however long it lasts.
+    var cur = GATE.cur, nowc = GATE.now, seen = GATE.seen, tot = 0, hit = 0, qh = 0, qt = 0;
+    seen.fill(0);
+    for (var m = 0; m < n; m++) if (mem[m] && nowc[m]) { seen[m] = 1; q[qt++] = m; }
+    while (qh < qt) {
+      var g = q[qh++], gx = g % GW, gy = (g / GW) | 0;
+      if (cur[g]) { tot++; if (st[g]) hit++; }
+      for (var ey = -1; ey <= 1; ey++) for (var ex = -1; ex <= 1; ex++) {
+        var hx = gx + ex, hy = gy + ey; if ((!ex && !ey) || hx < 0 || hy < 0 || hx >= GW || hy >= GH) continue;
+        var kk = hy * GW + hx; if (nowc[kk] && !seen[kk]) { seen[kk] = 1; q[qt++] = kk; }
+      }
+    }
+    var e = W * (running ? 0.004 : 0.012), pad = W * 0.03, area = running ? 0.08 : 0.1, side = running ? 0.36 : 0.4;
     return {
-      edge: u.x0 < e || u.y0 < e || u.x1 > W - 1 - e || u.y1 > H - 1 - e,
-      small: (u.x1 - u.x0) * (u.y1 - u.y0) < W * H * 0.1 && Math.max((u.x1 - u.x0) / W, (u.y1 - u.y0) / H) < 0.4,
-      box: { x0: Math.max(0, u.x0 - pad) / W, y0: Math.max(0, u.y0 - pad) / H, x1: Math.min(W, u.x1 + pad) / W, y1: Math.min(H, u.y1 + pad) / H }
+      settled: tot >= 8 ? hit / tot : 0,
+      edge: px0 < e || py0 < e || px1 > W - 1 - e || py1 > H - 1 - e,
+      small: (px1 - px0) * (py1 - py0) < W * H * area && Math.max((px1 - px0) / W, (py1 - py0) / H) < side,
+      box: { x0: Math.max(0, px0 - pad) / W, y0: Math.max(0, py0 - pad) / H, x1: Math.min(W, px1 + pad) / W, y1: Math.min(H, py1 + pad) / H }
     };
   }
-  function boxMoved(a, b) { return Math.abs(a.x0 - b.x0) > 0.035 || Math.abs(a.x1 - b.x1) > 0.035 || Math.abs(a.y0 - b.y0) > 0.035 || Math.abs(a.y1 - b.y1) > 0.035; }
-  function gateTick(now, motion, thumb) {
+  // How much of a remembered set of cells has ink in this frame within two cells (about 3% of the frame).
+  function coverOf(cells) {
+    var now2 = GATE.now2, t = 0, h = 0;
+    for (var i = 0; i < cells.length; i++) if (cells[i]) { t++; if (now2[i]) h++; }
+    return t ? h / t : 0;
+  }
+  // The middle value of each edge over the last few boxes: one look's flicker does not move it.
+  function medianBox(list) {
+    var out = {};
+    ['x0', 'y0', 'x1', 'y1'].forEach(function (k) { var v = list.map(function (b) { return b[k]; }).sort(function (p, q) { return p - q; }); out[k] = v[v.length >> 1]; });
+    return out;
+  }
+  // For the held picture the box errs on the generous side: each edge as far out as at least two of the last looks
+  // had it, so a part of the circuit that happened to be missing from most of them is not cut off.
+  function wideBox(list) {
+    if (list.length < 3) return list.length ? medianBox(list) : null;
+    var pick = function (k, far) { var v = list.map(function (b) { return b[k]; }).sort(function (p, q) { return p - q; }); return far ? v[v.length - 2] : v[1]; };
+    return { x0: pick('x0', false), y0: pick('y0', false), x1: pick('x1', true), y1: pick('y1', true) };
+  }
+  // The box is somewhere else, or another size: shifted by more than 4.5% of the frame, or grown or shrunk by more
+  // than 15% (the drawing has been added to, or something else has joined it).
+  function boxMoved(a, b) {
+    var aw = a.x1 - a.x0, ah = a.y1 - a.y0;
+    return Math.abs((a.x0 + a.x1) - (b.x0 + b.x1)) / 2 > 0.045 || Math.abs((a.y0 + a.y1) - (b.y0 + b.y1)) / 2 > 0.045 ||
+           Math.abs((b.x1 - b.x0) - aw) > 0.15 * aw || Math.abs((b.y1 - b.y0) - ah) > 0.15 * ah;
+  }
+  // Where things lie at the moment the 3 s begin: the circuit's own cells, and every place there is ink now or has
+  // been settled ink (so that ink turning up somewhere new can be told later; not every place of the last second,
+  // or a page sliding to and fro would have "been" everywhere). `loose`: begun on a picture that never quite
+  // settled. `patient`: the 3 s have twice started over with nothing having moved (a picture whose ink comes and
+  // goes): this time they run through.
+  function anchorNow(box, loose) {
+    var n = GATE.GW * GATE.GH, st = GATE.stable, now = GATE.now, cur = GATE.cur, was = new Uint8Array(n), ink = 0;
+    for (var i = 0; i < n; i++) { if (st[i] || now[i]) was[i] = 1; if (cur[i]) ink++; }
+    return { box: box, cells: new Uint8Array(GATE.member), near: growCells(was, new Uint8Array(n)), ink: Math.max(8, ink), n: 0, loose: !!loose, patient: GATE.churn >= 2 };
+  }
+  // How much ink lies where there was none when the 3 s began, against all the ink there was then.
+  function freshOf(A) {
+    var cur = GATE.cur, near = A.near, f = 0;
+    for (var i = 0; i < cur.length; i++) if (cur[i] && !near[i]) f++;
+    return f / A.ink;
+  }
+  function gateRestart(why, now) {
+    GATE.resets[why]++; GATE.churn = why === 'changed' ? GATE.churn + 1 : 0;
+    GATE.anchor = null; GATE.since = now; GATE.moves = 0; GATE.dim = 0; GATE.rough = []; GATE.wait = 0;
+  }
+  function gateTick(now) {
     if (state.busy || state.hold || SETUP.open) return;
-    var c = TR.tracer && TR.tracer.count ? circuitBox(TR.tracer) : null;
-    GATE.box = c ? c.box : null;
+    // Only a new look counts: a new frame from the camera, traced since the last look. When the picture stalls (the
+    // window is covered, the camera hiccups), the same frame seen again says nothing about the page, so it is not
+    // looked at twice: the 3 s need at least 8 looks, and they start over if the picture was gone for over 2.5 s.
+    if (TR.seq === GATE.seq || state.frames === GATE.frames) return;
+    if (GATE.anchor && now - GATE.lookAt > 2500) gateRestart('gap', now);
+    GATE.seq = TR.seq; GATE.frames = state.frames; GATE.lookAt = now; GATE.looks++;
+    var c = TR.tracer ? circuitBox(TR.tracer, !!GATE.anchor) : null;
     var why = !c ? 'Looking for a circuit' : c.edge ? 'Show the whole circuit' : c.small ? 'Move closer · the circuit is small' : '';
-    if (!why && GATE.blocked) { if (diff(thumb, GATE.blocked) <= 4) why = 'No circuit read here · move the page'; else GATE.blocked = null; }
-    if (why || motion > 5 || !GATE.anchor || boxMoved(GATE.anchor, c.box)) { GATE.since = now; GATE.anchor = c ? c.box : null; }   // still again from now
-    GATE.ok = !why; GATE.msg = why; GATE.left = why ? GATE_MS : Math.max(0, GATE_MS - (now - GATE.since));
-    if (GATE.ok && GATE.left <= 0 && state.live && now - LV.failedAt >= 8000) holdAndRead();
+    var settled = !!c && !why && c.settled >= SETTLED;   // a good look with nothing moving
+    GATE.settled = c ? c.settled : 0;
+    GATE.unset = settled ? 0 : GATE.unset + 1;
+    // The box is the middle of the last few settled looks (of any good look, once a picture has shown it never settles).
+    if (settled || (c && !why && (GATE.wait >= 8 || (GATE.anchor && GATE.anchor.loose)))) { GATE.hist.push(c.box); if (GATE.hist.length > 5) GATE.hist.shift(); }
+    else if (GATE.unset >= 3 && !GATE.anchor) GATE.hist = [];   // moving: no box until it settles again
+    var box = GATE.hist.length ? medianBox(GATE.hist) : null;
+    if (!why && GATE.blocked) { if (!box || !boxMoved(GATE.blocked, box)) why = 'No circuit read here · move the page'; else GATE.blocked = null; }
+    // A problem has to last a second before it is said, or before it starts the 3 s over: a bad look or two (a
+    // shadow passing over, a blurred frame) is not one.
+    GATE.bad = why ? GATE.bad + 1 : 0;
+    if (why && (GATE.bad >= 4 || !GATE.anchor)) {
+      if (GATE.anchor) GATE.resets.bad++;
+      GATE.churn = 0;
+      GATE.anchor = null; GATE.moves = 0; GATE.rough = []; GATE.calm = false; GATE.wait = 0; if (!c || c.edge || c.small) GATE.hist = [];
+      GATE.box = c ? c.box : null; GATE.ok = false; GATE.msg = why; GATE.left = GATE_MS; renderBadge(); return;
+    }
+    var A = GATE.anchor, rough = false, seen = true;
+    if (!A) {
+      // The 3 s begin on a settled look. (After 2 s of good looks that never quite settle, a picture that flickers by
+      // itself, they begin anyway: a page that really moves is caught by `cov` and `out` all the same.)
+      GATE.since = now; GATE.moves = 0; GATE.dim = 0; GATE.rough = []; GATE.cov = 1; GATE.out = 0; GATE.over = 0;
+      GATE.wait++;
+      if (box && (settled || GATE.wait >= 8)) { A = GATE.anchor = anchorNow(box, !settled); GATE.wait = 0; }
+    } else {
+      A.n++;
+      GATE.cov = coverOf(A.cells); GATE.out = freshOf(A);
+      // Moved: ink missing where the circuit was AND ink where there was none. One or two such looks are let pass;
+      // three within 2 s start the 3 s over.
+      rough = GATE.cov < 0.75 && GATE.out > 0.12;
+      GATE.rough.push(rough ? 1 : 0); if (GATE.rough.length > 8) GATE.rough.shift();
+      // Not moved, but part of the circuit cannot be seen just now (a deep shadow over it, a blurred frame): the 3 s
+      // go on and the picture waits for the whole circuit to be back; only after 4 s of that do they start over, on
+      // the circuit as it is then. Its box another shape for 1.5 s (something was added, or uncovered): they start
+      // over too. After two such fresh starts in a row the next 3 s are `patient`: they run through whatever the
+      // ink does, and if the whole circuit is not back 2 s after them the picture is taken as it is.
+      seen = GATE.cov >= 0.75;
+      GATE.dim = !rough && !seen ? GATE.dim + 1 : 0;
+      GATE.moves = !rough && !!box && boxMoved(A.box, box) ? GATE.moves + 1 : 0;
+      if (GATE.rough.reduce(function (p, v) { return p + v; }, 0) >= 3) { gateRestart('moved', now); GATE.hist = []; box = null; }
+      else if (!A.patient && (GATE.moves >= 6 || GATE.dim >= 16)) { gateRestart('changed', now); GATE.hist = GATE.hist.slice(-2); }
+      // Ink that settles in while the circuit is plainly in place (a shadow lifting off part of the page) belongs to
+      // the picture as it was: it is not "new" from then on.
+      else if (!rough && seen) growCells(GATE.stable, A.near);
+      if (A.patient && now - GATE.since > GATE_MS + 2000) seen = true;
+      A = GATE.anchor;
+    }
+    GATE.box = box || (A ? A.box : null);
+    GATE.ok = true; GATE.msg = ''; GATE.left = A ? Math.max(0, GATE_MS - (now - GATE.since)) : GATE_MS;
+    // The picture is taken on a calm look: nothing moved in this look or the one before, all of the circuit to be
+    // seen, its ink settled. If a second passes without one (a picture that never quite settles), on a steady look.
+    var steady = !!A && !why && seen && !rough && !GATE.rough[GATE.rough.length - 2];
+    GATE.calm = steady && settled;
+    if (A && GATE.left <= 0 && A.n >= 8 && state.live && now - LV.failedAt >= 8000) {
+      if (GATE.calm || (steady && ++GATE.over >= 4)) { GATE.over = 0; holdAndRead(); }
+    }
     renderBadge();
   }
   // Hold the picture (the stacked still when there is one, so the read gets the sharpest copy), flash the box, read.
   function holdAndRead() {
-    state.hold = true; GATE.held = GATE.box; GATE.flashAt = performance.now(); renderBadge();
+    GATE.churn = 0;
+    state.hold = true; GATE.held = wideBox(GATE.hist) || GATE.box; GATE.flashAt = performance.now(); GATE.holds++; renderBadge();
     withStill(function () {
       if (!state.hold) return;
       if (useStill()) renderFrame();
       setTimeout(function () { if (state.hold && PHASE.now === 'scan' && !state.frozen) scan({ live: true, thumb: thumbOf() }); else release(); }, 750);   // after the flash
     });
   }
-  function release() { state.hold = false; GATE.held = null; GATE.anchor = null; GATE.since = Date.now(); renderBadge(); }
+  function release() { state.hold = false; GATE.held = null; GATE.anchor = null; GATE.wait = 0; GATE.since = Date.now(); renderBadge(); }
   // The faint box around the circuit, on the overlay. It eases to where the circuit is; while the picture is held it
   // is drawn where it was held, and it flashes once when the picture is taken.
   function drawGate(ctx, m, dpr, ts) {
@@ -1409,7 +1625,7 @@
     var now = Date.now(), t = thumbOf();
     var motion = LV.last ? diff(t, LV.last) : 99;
     LV.last = t;
-    if (PHASE.now === 'scan') { gateTick(now, motion, t); return; }   // the first read waits for the whole circuit to hold still
+    if (PHASE.now === 'scan') { gateTick(now); return; }   // the first read waits for the whole circuit to hold still
     if (motion > 5) {
       LV.stillSince = now; setStale(true);
       return;
@@ -1519,7 +1735,7 @@
         var r = last.result, circuit = r.circuit || {}, list = Array.isArray(circuit.components) ? circuit.components : [];
         if (opts.thumb) LV.scanned = opts.thumb;
         if (!list.length) {
-          if (opts.live) { inkStop(); if (careful) { GATE.blocked = opts.thumb; release(); } hudLog('– nothing read in this frame'); if (!comps().length) { els.meta.textContent = 'No circuit in view yet'; keepMeta = true; } return; }
+          if (opts.live) { inkStop(); if (careful) { GATE.blocked = GATE.held || GATE.box; release(); } hudLog('– nothing read in this frame'); if (!comps().length) { els.meta.textContent = 'No circuit in view yet'; keepMeta = true; } return; }
           throw new Error((r.summary && r.kind === 'unclear' ? r.summary + ' ' : '') + 'No circuit could be read from this frame. Lay the paper flat under the camera, zoom in on the drawing and try again.');
         }
         var first = careful && PHASE.now === 'scan';

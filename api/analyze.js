@@ -18,6 +18,11 @@ const effort = () => process.env.CLAUDE_EFFORT || 'low';
 // The description and the conversation may have to work an exam problem out, so they think harder than a read.
 const answerEffort = () => process.env.ANSWER_EFFORT || 'high';
 const carefulEffort = () => process.env.CAREFUL_EFFORT || 'medium';   // the first read of a new drawing
+// The first read's thinking can be shown while it runs: 'summarized' streams a readable summary of it, 'omitted' (the
+// model's default) streams nothing until the answer. CAREFUL_SPEED=fast runs it in fast mode (Opus 5.5: the same model,
+// output up to 2.5x faster, twice the price per token), falling back to standard speed when fast mode is busy.
+const carefulDisplay = () => process.env.CAREFUL_DISPLAY || '';
+const carefulSpeed = () => process.env.CAREFUL_SPEED || '';
 const MAX_IMAGE_BYTES = 5 * 1024 * 1024;
 const MODES = new Set(['auto', 'schematic', 'resistor', 'board']);
 // Live frames arrive every few seconds, so ask for a compact answer: the schematic matters, long prose does not.
@@ -280,9 +285,23 @@ module.exports = async (req, res) => {
     // what to pull out of the text as it streams: the parts and wires of a drawing, the paragraphs of the notes or a reply
     const strings = (want === 'describe' ? ['description', 'question', 'answer'] : want === 'chat' ? ['reply'] : []).map((field) => ({ field, tap: new JsonStringTap(field) }));
     taps = streaming ? { strings, components: want === 'describe' ? null : new JsonArrayTap('components'), wires: new JsonArrayTap('wires'), labels: new JsonArrayTap('labels') } : null;
-    const stream = client.beta.messages.stream(params(withSchema));
-    if (streaming) stream.on('text', onText);
-    return stream.finalMessage();
+    const p = params(withSchema);
+    const run = (body) => {
+      const stream = client.beta.messages.stream(body, body.speed ? { maxRetries: 0 } : undefined);
+      if (streaming) {
+        stream.on('text', onText);
+        stream.on('thinking', (delta) => { if (delta) emit({ type: 'thinking', delta }); });
+      }
+      return stream.finalMessage();
+    };
+    // Fast mode has its own rate limit: when it is busy, read at standard speed rather than wait.
+    return run(p).catch((err) => {
+      if (!p.speed || !(err instanceof Anthropic.RateLimitError || (err instanceof Anthropic.APIError && err.status === 529))) throw err;
+      const { speed, ...rest } = p;
+      taps = streaming ? { strings: taps.strings.map((f) => ({ field: f.field, tap: new JsonStringTap(f.field) })), components: taps.components && new JsonArrayTap('components'), wires: new JsonArrayTap('wires'), labels: new JsonArrayTap('labels') } : null;
+      emit({ type: 'status', phase: 'thinking', speed: 'standard' });
+      return run(rest);
+    });
   };
   // careful: the first read of a new drawing. It is shown only once it is complete, so it may take longer: it thinks first.
   const careful = body.careful === true && want === 'circuit';
@@ -295,7 +314,8 @@ module.exports = async (req, res) => {
     betas: ['server-side-fallback-2026-07-01'],
     fallbacks: 'default',
     system: [{ type: 'text', text: SYSTEM_PROMPT, cache_control: { type: 'ephemeral' } }],
-    ...(thinks ? { thinking: { type: 'adaptive' } } : {}),
+    ...(thinks ? { thinking: careful && carefulDisplay() ? { type: 'adaptive', display: carefulDisplay() } : { type: 'adaptive' } } : {}),
+    ...(careful && carefulSpeed() === 'fast' ? { speed: 'fast' } : {}),
     output_config: withSchema ? { effort: useEffort, format: { type: 'json_schema', schema } } : { effort: useEffort },
     messages: [{
       role: 'user',
@@ -349,6 +369,8 @@ module.exports = async (req, res) => {
         input: message.usage.input_tokens,
         output: message.usage.output_tokens,
         cache_read: message.usage.cache_read_input_tokens || 0,
+        cache_write: message.usage.cache_creation_input_tokens || 0,
+        speed: message.usage.speed || 'standard',
       },
     });
   } catch (err) {

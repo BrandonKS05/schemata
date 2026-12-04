@@ -35,7 +35,16 @@ with the right values in 10–16 s, medium took about 30 s, and Sonnet misread a
    schematic. First the whole circuit has to be in view: a faint box with corner marks follows the
    circuit (its biggest connected piece of ink plus every piece touching it, so writing set apart from
    the drawing stays outside), and the pill says what is missing (*Show the whole circuit*, *Move closer*)
-   or counts down *hold still · 3, 2, 1*. Any movement of the page or the box starts the 3 s over. Then the
+   or counts down *hold still · 3, 2, 1*. Only the page really moving starts the 3 s over. Movement is
+   judged from where the drawn lines are, never from brightness: the page has moved when ink is missing
+   where the circuit was *and* ink has turned up where there was none (about 3.5% of the frame or more),
+   on three looks within two seconds. A nudge of a few millimetres, a hand's shadow, a change of light or a
+   blurred frame does not count; a shadow that hides part of the drawing only makes the picture wait until
+   the drawing is back (after 1.5 s of that, or of the box changing shape because something was added, the
+   3 s start over on the circuit as it is then). Only drawn lines are ink for this step: a line has lighter
+   paper on both of its sides, so the edge of a shadow, a hand or the page (dark on one side only) never
+   stretches the box, and neither do specks or lines that run along the frame's border. The picture is
+   taken on a look where nothing moved and all of the circuit is to be seen. Then the
    box flashes once, softly, and the picture is held: frames stop, and the read, the line and the camera's
    zoom all stay on that picture and inside that box. After the hand-off the held picture becomes the
    frozen one (editing and the notes on it); **Start over** goes back to the live camera. The first read
@@ -290,6 +299,12 @@ by resampling one picture through it and comparing with the other (`dvprobe --on
 stops moving the matrix, which is why the outline stays put while the desk picture goes black.
 `SCHEMATA_SMOKE=desk SCHEMATA_SMOKE_START=4000` waits on the start screen, reports it, presses Start and
 reports the desk (`home` and `camStatus` in `SMOKE_DESK`); without it the check now stays on the start screen.
+`SMOKE_DESK` also carries the hold-still step as numbers (no picture is saved, and a read the page tries is
+refused in the page): `gate` (the pill's message or the time left, `settled`, `cov`, `out`, drawn-line and edge
+pixels, the box, `holds`, and `restarts` by reason: `moved`, `changed`, `bad`, `gap`) and `gateLog`, one
+entry a second for the length of `SCHEMATA_SMOKE_WAIT`. They stay at zero while the start screen is up: the
+check presses **Start Desk View** only, so with the screen tilted away or no page in the outline (the button
+is off then) nothing is looked at.
 The helper also reads the display's hinge angle from the HID sensor some MacBooks have (`lid` in status,
 shown in the ⌥D readout; Apple's guidance for a MacBook is an upright screen), which needs no permission.
 The angle is the one set-up step software cannot do: the camera sits in the screen, and a screen that
@@ -311,8 +326,8 @@ second reader of the camera sees meanwhile). It needs the camera, so it runs ins
 helper puts the camera on its set-up picture, and the answer lists the picture type it saw every quarter
 second afterwards (all 2 when the running capture brought the desk back at once) while `SMOKE_DESK`
 shows `desk.starts` at 1. `SCHEMATA_TRACE=1` is for the real app: an ordinary run with the saved
-settings that also prints `trace: picture=…`, each ready/error/exit line from the helper and one status
-line every 5 s for five minutes (`open -n --env SCHEMATA_TRACE=1 --stdout LOG --stderr LOG
+settings that also prints `trace: picture=…`, each ready/error/exit line from the helper, one status
+line every 5 s and, while the hold-still step runs, one `gate: …` line every 2 s, for five minutes (`open -n --env SCHEMATA_TRACE=1 --stdout LOG --stderr LOG
 /Applications/Schemata.app`). Driving Apple's app through the Accessibility API (open it, press its buttons)
 was built first and removed: it needed a permission and a window, for the same camera setting.
 

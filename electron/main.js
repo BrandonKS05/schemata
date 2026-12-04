@@ -63,12 +63,20 @@ function settingsView() {
 
 let win = null;
 let serverUrl = null;
+// What the hold-still step sees, as numbers only (the launch check and SCHEMATA_TRACE print it): the pill's message
+// or the time left, how settled the ink is, how much of the circuit is where it was (cov), how much ink is somewhere
+// new (out), drawn-line and edge pixels, and how often and why the 3 s started over.
+const GATE_JS = `(() => { const c = window.__cs; if (!c) return null; const G = c.GATE;
+  return { phase: c.PHASE.now, held: !!c.state.hold, msg: G.msg, left: Math.round(G.left), looks: G.looks, holds: G.holds, settled: +G.settled.toFixed(2), cov: +G.cov.toFixed(2), out: +G.out.toFixed(2),
+           lines: G.lines, edges: G.edges, restarts: G.resets, box: G.box ? [G.box.x0, G.box.y0, G.box.x1, G.box.y1].map((v) => +v.toFixed(2)) : null }; })()`;
+const gateProbe = () => (win && !win.isDestroyed() ? win.webContents.executeJavaScript(GATE_JS).catch(() => null) : Promise.resolve(null));
 
 function createWindow() {
   win = new BrowserWindow({
     width: 1100, height: 840, minWidth: 420, minHeight: 640,
     title: 'Schemata', backgroundColor: '#151310', show: false,
-    webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, nodeIntegration: false, sandbox: true },
+    // (the launch check's window is never shown: its page must keep running at full pace all the same)
+    webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, nodeIntegration: false, sandbox: true, ...(process.env.SCHEMATA_SMOKE ? { backgroundThrottling: false } : {}) },
   });
   win.once('ready-to-show', () => { if (!process.env.SCHEMATA_SMOKE) win.show(); });   // the launch check stays out of sight
   win.loadURL(serverUrl);
@@ -92,7 +100,12 @@ app.whenReady().then(async () => {
   const started = await listen({ host: '127.0.0.1', port: 0 });
   serverUrl = started.url;
   createWindow();
-  if (TRACE) console.log('trace: picture=' + captureSource() + ' camera=' + cameraPermission());
+  if (TRACE) {
+    console.log('trace: picture=' + captureSource() + ' camera=' + cameraPermission());
+    let gateLeft = 150;   // and the hold-still step, every 2 s for the first 5 minutes
+    const gateTimer = setInterval(async () => { if (--gateLeft < 0) return clearInterval(gateTimer); const g = await gateProbe(); if (g && g.phase === 'scan') console.log('gate: ' + JSON.stringify(g)); }, 2000);
+    gateTimer.unref();
+  }
   if (SMOKE) {
     win.webContents.on('did-finish-load', async () => {
       try {
@@ -114,6 +127,8 @@ app.whenReady().then(async () => {
             console.log('SMOKE_KICK ' + await new Promise((resolve) => execFile(DESKVIEW, ['dvprobe', '--only', 'kick', '--alone'], { timeout: 30000 },
               (err, stdout) => resolve(String(stdout).trim() + (err ? ' ERR ' + String(err.message).split('\n')[0] : '')))));
           }
+          // The check never sends a picture anywhere: a read the page tries is refused here, in the page.
+          await win.webContents.executeJavaScript(`(() => { const real = window.fetch; window.fetch = (u, o) => (String(u).indexOf('/api/analyze') >= 0 && o && o.method === 'POST' ? Promise.reject(new Error('launch check: no read')) : real(u, o)); })()`);
           let home = null;
           if (process.env.SCHEMATA_SMOKE_START) {   // the start screen: wait, note what it shows, then press Start Desk View
             await new Promise((r) => setTimeout(r, Number(process.env.SCHEMATA_SMOKE_START) || 3000));
@@ -124,13 +139,19 @@ app.whenReady().then(async () => {
               document.getElementById('homeStart').click(); return o; })()`);
             home.before = before;
           }
-          await new Promise((r) => setTimeout(r, Number(process.env.SCHEMATA_SMOKE_WAIT || 7000)));
+          const gateLog = [];   // the hold-still step, once a second while waiting
+          for (let left = Number(process.env.SCHEMATA_SMOKE_WAIT || 7000); left > 0; left -= 1000) {
+            await new Promise((r) => setTimeout(r, Math.min(1000, left)));
+            const g = await gateProbe();
+            if (g) gateLog.push(g.phase !== 'scan' ? g.phase : g.held ? 'held' : g.msg ? g.msg : Math.ceil(g.left / 1000) + ' s' + g.settled + ' c' + g.cov + ' o' + g.out);
+          }
+          const gate = await gateProbe();
           const d = await win.webContents.executeJavaScript(`(() => { const c = document.getElementById('frame'), m = document.getElementById('cameraMsg');
             return { w: c.width, h: c.height, hidden: c.hidden, msg: m.textContent, msgHidden: m.hidden, data: c.width ? c.toDataURL('image/jpeg', 0.8) : '' }; })()`);
           const out = process.env.SCHEMATA_SMOKE_OUT;
           if (out && d.data) fs.writeFileSync(out, Buffer.from(d.data.split(',')[1], 'base64'));
           console.log('SMOKE_DESK ' + JSON.stringify({ w: d.w, h: d.h, hidden: d.hidden, msg: d.msg, msgHidden: d.msgHidden, saved: !!(out && d.data),
-                                                     capture: captureSource(), home, cam: camSmoke ? camSmoke.type : null, camFrames: cam ? cam.frames : 0, camStills, camStatus: camLast }));
+                                                     capture: captureSource(), home, cam: camSmoke ? camSmoke.type : null, camFrames: cam ? cam.frames : 0, camStills, camStatus: camLast, gate, gateLog }));
         }
         cameraStop();
         app.exit(probe.bridge === 'object' && probe.gear && probe.apiStatus === 405 ? 0 : 3);

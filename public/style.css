@@ -346,7 +346,7 @@ main.phased .hud, main.phased .hud-log { display: none !important; }
 @keyframes wireIn { from { opacity: 0; } }
 .paper svg g.comp, .paper svg g.lbl { transition: opacity .45s ease; }
 /* while the line traces: the schematic is large and empty, and each part pops in as the line reaches it */
-.paper.tracing svg .wait, .paper.tracing svg > circle, .paper.tracing svg g.free { opacity: 0; animation: none; }
+.paper.tracing svg .wait, .paper.tracing svg g.free { opacity: 0; animation: none; }
 .paper svg .pop { animation: popIn .55s cubic-bezier(.2,.9,.3,1) both; }
 .paper svg polyline.wire.pop { animation: wireIn .5s ease both; }
 @keyframes popIn { from { opacity: 0; } 40% { opacity: 1; } }
@@ -365,6 +365,8 @@ main.phase-trace .tag .lab { font-size: 10px; }
   padding: 3px 6px; border-radius: 4px; background: rgba(15,12,9,.72); border-left: 2px solid var(--hud); opacity: 0; transform: translateX(-4px);
   transition: opacity .3s .25s, transform .3s .25s; }
 .tag.big .lab { left: 30px; top: 20px; }
+.tag.flip .lab { left: auto; right: 20px; border-left: 0; border-right: 2px solid var(--hud); text-align: right; }
+.tag.big.flip .lab { right: 30px; }
 .tag .lab i { font-style: normal; color: var(--accent-glow); margin-left: 6px; font-weight: 500; }
 .tag.on .lab { opacity: 1; transform: none; }
 .tag .lab .role { display: block; margin-top: 2px; font: 500 10px/1.2 -apple-system, BlinkMacSystemFont, sans-serif; color: rgba(244,230,214,.78); letter-spacing: .01em; }

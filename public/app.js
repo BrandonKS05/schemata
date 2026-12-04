@@ -813,7 +813,7 @@
       var px = (tags[i].sx - r.x) / r.w, py = (tags[i].sy - r.y) / r.h, el = nodes[i];
       var inside = px >= 0 && px <= 1 && py >= 0 && py <= 1;
       el.style.display = inside ? '' : 'none';
-      if (inside) { el.style.left = (ox + px * dw).toFixed(1) + 'px'; el.style.top = (oy + py * dh).toFixed(1) + 'px'; }
+      if (inside) { var lx = ox + px * dw; el.style.left = lx.toFixed(1) + 'px'; el.style.top = (oy + py * dh).toFixed(1) + 'px'; el.classList.toggle('flip', lx > box.width * 0.6); }   // labels near the right edge go on the left
     }
   }
   function setStale(stale) { els.tags.classList.toggle('stale', !!stale); if (HUD.stale !== !!stale) { HUD.stale = !!stale; renderHud(); } }
@@ -1049,64 +1049,75 @@
     });
     return mask;
   }
+  // All the lines of the circuit, not only the wires the model named: every connected piece of the held picture's
+  // skeleton that touches a confirmed wire or a part, or that is long enough to be a line rather than a letter.
+  // Handwriting (short separate strokes) stays out. `base` is the confirmed mask, or null.
+  function inkWhole(S, circuit, base) {
+    var W = S.W, H = S.H, n = W * H, sk = S.sk, mask = base ? new Uint8Array(base) : new Uint8Array(n), seen = new Uint8Array(n), q = new Int32Array(n), any = false;
+    var spots = (circuit.components || []).filter(placed).map(function (c) { return [c.px * W, c.py * H]; }), R = W * 0.035, LONG = Math.max(12, W * 0.05);
+    for (var i = 0; i < n; i++) {
+      if (!sk[i] || seen[i]) continue;
+      var h = 0, t = 0, touch = false, near = false, bx0 = W, by0 = H, bx1 = -1, by1 = -1; q[t++] = i; seen[i] = 1;
+      while (h < t) {
+        var p = q[h++], x = p % W, y = (p / W) | 0;
+        if (base && base[p]) touch = true;
+        if (!near) near = spots.some(function (o) { return (x - o[0]) * (x - o[0]) + (y - o[1]) * (y - o[1]) <= R * R; });
+        if (x < bx0) bx0 = x; if (x > bx1) bx1 = x; if (y < by0) by0 = y; if (y > by1) by1 = y;
+        for (var dy = -1; dy <= 1; dy++) for (var dx = -1; dx <= 1; dx++) {
+          var nx = x + dx, ny = y + dy; if ((!dx && !dy) || nx < 0 || ny < 0 || nx >= W || ny >= H) continue;
+          var k = ny * W + nx; if (sk[k] && !seen[k]) { seen[k] = 1; q[t++] = k; }
+        }
+      }
+      if (touch || near || Math.max(bx1 - bx0, by1 - by0) >= LONG) { for (var j = 0; j < t; j++) mask[q[j]] = 1; any = true; }
+    }
+    return any || base ? mask : null;
+  }
   // Start the line on the read circuit. Without any ink to follow (a dark picture), the boxes still come one by one,
   // left to right, at the same steady pace.
   function inkStart(shot, circuit, snap) {
     inkStop(true);
-    var S = inkSkel(snap), mask = S && inkMask(S, circuit);
-    var W = S ? S.W : 448, H = S ? S.H : 336, n = W * H, arr = new Float32Array(n).fill(-1), order = [], maxT = 0;
+    var S = inkSkel(snap), mask = S && inkWhole(S, circuit, inkMask(S, circuit));
+    var W = S ? S.W : 448, H = S ? S.H : 336, n = W * H, arr = new Float32Array(n).fill(-1), order = [], maxT = 0, D = null;
     if (mask) {
-      // The line comes in from the outside: it starts at once at every end of the confirmed ink and at the ink nearest
-      // each corner of every connected piece, and the fronts run inward along the wires until they meet.
-      var q = new Int32Array(n), seen = new Uint8Array(n), t = 0;
-      var nbrs = function (p) {
-        var x = p % W, y = (p / W) | 0, out = [];
-        for (var dy = -1; dy <= 1; dy++) for (var dx = -1; dx <= 1; dx++) {
-          var nx = x + dx, ny = y + dy; if ((!dx && !dy) || nx < 0 || ny < 0 || nx >= W || ny >= H) continue;
-          var k = ny * W + nx; if (mask[k]) out.push(k);
-        }
-        return out;
-      };
-      var seed = function (p) { if (arr[p] < 0) { arr[p] = 0; q[t++] = p; } };
-      // Never at a part: the stubs of a symbol (battery plates, LED arrows) are line ends too, and a line that started
-      // there would reach the part at once. Seeds keep clear of every part by a few percent of the picture.
+      // The line comes in from the corners: it starts at the ink nearest each corner of the circuit and runs along
+      // every line from there, all fronts at once, until it has covered the whole drawing. A step along the ink costs 1;
+      // a step across blank paper costs 4, so the line jumps the small gaps of a hand-drawn line and reaches every piece.
+      var x0 = W, y0 = H, x1 = -1, y1 = -1;
+      for (var i = 0; i < n; i++) if (mask[i]) { var xi = i % W, yi = (i / W) | 0; if (xi < x0) x0 = xi; if (xi > x1) x1 = xi; if (yi < y0) y0 = yi; if (yi > y1) y1 = yi; }
+      // never at a part: a corner seed keeps clear of every part's symbol by a few percent of the picture
       var spots = (circuit.components || []).filter(placed).map(function (c) { return [c.px * W, c.py * H]; }), CLR = W * 0.08;
       var clear = function (p) { var x = p % W, y = (p / W) | 0; return spots.every(function (o) { return (x - o[0]) * (x - o[0]) + (y - o[1]) * (y - o[1]) > CLR * CLR; }); };
-      var pq = new Int32Array(n);
-      for (var i = 0; i < n; i++) {   // each connected piece: its line ends and the ink nearest its four corners
-        if (!mask[i] || seen[i]) continue;
-        var ph = 0, pt = 0, x0 = W, y0 = H, x1 = -1, y1 = -1, t0 = t, ends = []; pq[pt++] = i; seen[i] = 1;
-        while (ph < pt) {
-          var p = pq[ph++], x = p % W, y = (p / W) | 0, nb = nbrs(p);
-          if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y;
-          if (nb.length === 1 && clear(p)) ends.push(p);
-          nb.forEach(function (k) { if (!seen[k]) { seen[k] = 1; pq[pt++] = k; } });
+      var bx0 = Math.max(0, x0 - 4), by0 = Math.max(0, y0 - 4), bx1 = Math.min(W - 1, x1 + 4), by1 = Math.min(H - 1, y1 + 4);
+      D = new Int32Array(n).fill(-1);
+      var buckets = [[]];
+      [[x0, y0], [x1, y0], [x0, y1], [x1, y1]].forEach(function (cn) {
+        var best = -1, bd = Infinity, any = -1, ad = Infinity;
+        for (var k = 0; k < n; k++) {
+          if (!mask[k]) continue;
+          var ddx = k % W - cn[0], ddy = ((k / W) | 0) - cn[1], dd = ddx * ddx + ddy * ddy;
+          if (dd < ad) { ad = dd; any = k; }
+          if (dd < bd && clear(k)) { bd = dd; best = k; }
         }
-        // line ends on the outside of the circuit (near the edge of its box), not a break in a wire inside it
-        var mx = Math.max(4, (x1 - x0) * 0.15), my = Math.max(4, (y1 - y0) * 0.15);
-        ends.forEach(function (p) { var ex = p % W, ey = (p / W) | 0; if (ex - x0 <= mx || x1 - ex <= mx || ey - y0 <= my || y1 - ey <= my) seed(p); });
-        [[x0, y0], [x1, y0], [x0, y1], [x1, y1]].forEach(function (cn) {   // the ink nearest each corner, clear of the parts
-          var best = -1, bd = Infinity;
-          for (var j = 0; j < pt; j++) { var pp = pq[j], ddx = pp % W - cn[0], ddy = ((pp / W) | 0) - cn[1], dd = ddx * ddx + ddy * ddy; if (dd < bd && clear(pp)) { bd = dd; best = pp; } }
-          if (best >= 0) seed(best);
-        });
-        if (t === t0) {   // a piece that is all parts: start where it is farthest from them
-          var far = pq[0], fd = -1;
-          for (var j2 = 0; j2 < pt; j2++) { var p3 = pq[j2], x3 = p3 % W, y3 = (p3 / W) | 0, m3 = Infinity;
-            spots.forEach(function (o) { m3 = Math.min(m3, (x3 - o[0]) * (x3 - o[0]) + (y3 - o[1]) * (y3 - o[1])); });
-            if (m3 > fd) { fd = m3; far = p3; } }
-          seed(far);
+        var sd = best >= 0 ? best : any; if (sd >= 0 && D[sd] < 0) { D[sd] = 0; buckets[0].push(sd); }
+      });
+      for (var d = 0; d < buckets.length; d++) {
+        var bk = buckets[d]; if (!bk) continue;
+        for (var b = 0; b < bk.length; b++) {
+          var p = bk[b]; if (D[p] !== d) continue;
+          var x = p % W, y = (p / W) | 0;
+          for (var dy = -1; dy <= 1; dy++) for (var dx = -1; dx <= 1; dx++) {
+            var nx = x + dx, ny = y + dy; if ((!dx && !dy) || nx < bx0 || ny < by0 || nx > bx1 || ny > by1) continue;
+            var q2 = ny * W + nx, nd = d + (mask[q2] ? 1 : 4);
+            if (D[q2] < 0 || nd < D[q2]) { D[q2] = nd; (buckets[nd] || (buckets[nd] = [])).push(q2); }
+          }
         }
       }
-      for (var h = 0; h < t; h++) {   // all fronts at once
-        var p2 = q[h], a = arr[p2];
-        nbrs(p2).forEach(function (k) { if (arr[k] < 0) { arr[k] = a + 1; if (a + 1 > maxT) maxT = a + 1; q[t++] = k; } });
-      }
-      for (var j = 0; j < n; j++) if (arr[j] >= 0) order.push(j);
+      for (var j = 0; j < n; j++) if (mask[j] && D[j] >= 0) { arr[j] = D[j]; if (D[j] > maxT) maxT = D[j]; order.push(j); }
       order.sort(function (u, v) { return arr[u] - arr[v]; });
+      INK.stats = { maskPx: order.length, maxT: maxT, box: [x0, y0, x1, y1] };
     }
     var parts = (circuit.components || []).filter(placed);   // every part gets a time; only real parts get a box
-    INK.W = W; INK.H = H; INK.arr = arr; INK.order = order; INK.n = order.length; INK.next = 0; INK.t = 0; INK.maxT = maxT; INK.total = parts.filter(realPart).length;
+    INK.W = W; INK.H = H; INK.D = D; INK.arr = arr; INK.order = order; INK.n = order.length; INK.next = 0; INK.t = 0; INK.maxT = maxT; INK.total = parts.filter(realPart).length;
     // slowly enough to watch, the fronts running together: a whole page takes 4 to 7 s; without ink, about half a second a part
     INK.speed = mask ? maxT / clamp(maxT / 40, 4, 7) : W / clamp(parts.length * 0.55, 2, 7);
     INK.cv.width = W; INK.cv.height = H; INK.ctx = INK.cv.getContext('2d'); INK.img = INK.ctx.createImageData(W, H);
@@ -1122,7 +1133,8 @@
     for (var y = Math.max(0, cy - R); y <= Math.min(H - 1, cy + R); y++) for (var x = Math.max(0, cx - R); x <= Math.min(W - 1, cx + R); x++) {
       var a = INK.arr[y * W + x], d2 = (x - cx) * (x - cx) + (y - cy) * (y - cy); if (a >= 0 && d2 < bd) { bd = d2; best = a; }
     }
-    INK.parts[c.id] = { c: c, at: best >= 0 ? best : cx, shown: false };
+    if (best < 0 && INK.D) { var dc = INK.D[clamp(cy, 0, H - 1) * W + clamp(cx, 0, W - 1)]; if (dc >= 0) best = dc; }   // no ink at the part: when the front passes its place
+    INK.parts[c.id] = { c: c, at: best >= 0 ? Math.min(best, INK.maxT) : cx, shown: false };
   }
   function inkTags() {
     var list = []; Object.keys(INK.parts).forEach(function (id) { var p = INK.parts[id]; if (p.shown && realPart(p.c)) list.push(p.c); });
@@ -1168,7 +1180,7 @@
     var pending = INK.on && (INK.next < INK.n || Object.keys(INK.parts).some(function (id) { return !INK.parts[id].shown; }));
     if (pending) return;
     var w = INK.waiters; INK.waiters = [];
-    setTimeout(function () { w.forEach(function (f) { f(); }); }, 700);   // a moment on the last box
+    setTimeout(function () { w.forEach(function (f) { f(); }); }, 1600);   // a moment to read the last boxes
   }
   function inkStop(keep) {
     INK.on = false; INK.head = null; if (!keep) INK.fade = 1;
@@ -1193,8 +1205,8 @@
   function follow() {
     var box = els.viewfinder.getBoundingClientRect(), m = TR.map, dpr = Math.min(2, window.devicePixelRatio || 1);
     var ts = 1, tx = 0, ty = 0;
-    if (INK.on && INK.head && m && box.width) {
-      ts = PHASE.now === 'trace' ? 1.15 : 1.4;   // a gentler lean-in in the smaller panel beside the schematic
+    if (INK.on && INK.head && m && box.width && PHASE.now !== 'trace') {   // beside the schematic the whole circuit stays in view, every box with it
+      ts = 1.4;
       var hx = (m.ox + (INK.head[0] + .5) / INK.W * m.dw) / dpr, hy = (m.oy + (INK.head[1] + .5) / INK.H * m.dh) / dpr;
       var gb = GATE.held;   // the camera never looks outside the circuit's box
       if (gb) {
@@ -1222,6 +1234,7 @@
       var id = g.getAttribute('data-id'), on = !!REVEAL.ids[id];
       g.classList.toggle('wait', !on); if (on && fresh && fresh[id]) g.classList.add('pop');
     });
+    $$('circle', els.paper).forEach(function (dot) { if (!dot.closest('g.comp, g.lbl, g.free, g.pins')) dot.classList.add('wait'); });   // the joints come in at the end
     $$('polyline.wire, polyline.wire-hit', els.paper).forEach(function (pl) {
       var w = ws[Number(pl.getAttribute('data-w'))], on = !!w && !!REVEAL.ids[wireEnd(w.from)] && !!REVEAL.ids[wireEnd(w.to)];
       if (on && pl.classList.contains('wait')) pl.classList.add('pop');

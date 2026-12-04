@@ -498,9 +498,12 @@ final class Engine: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate {
     let k = CIFilter.colorMatrix(); k.inputImage = fit.clampedToExtent()
     let b0 = CGFloat(personBoost)
     k.rVector = CIVector(x: b0, y: 0, z: 0, w: 0); k.gVector = CIVector(x: b0, y: 0, z: 0, w: 0); k.bVector = CIVector(x: b0, y: 0, z: 0, w: 0)
-    let grow = CIFilter.morphologyMaximum(); grow.inputImage = k.outputImage; grow.radius = 10
-    let soft = CIFilter.gaussianBlur(); soft.inputImage = grow.outputImage; soft.radius = 8
-    let one = CIFilter.colorClamp(); one.inputImage = soft.outputImage   // boosted above 1 a blend would overshoot
+    // grown and blurred a long way (at a quarter size: about 60 and 45 px), so what is left is a vague smudge, not
+    // their outline
+    let q4 = CGAffineTransform(scaleX: 0.25, y: 0.25)
+    let grow = CIFilter.morphologyMaximum(); grow.inputImage = k.outputImage?.transformed(by: q4); grow.radius = 15
+    let soft = CIFilter.gaussianBlur(); soft.inputImage = grow.outputImage; soft.radius = 11
+    let one = CIFilter.colorClamp(); one.inputImage = soft.outputImage?.transformed(by: q4.inverted())   // boosted above 1 a blend would overshoot
     one.minComponents = CIVector(x: 0, y: 0, z: 0, w: 1); one.maxComponents = CIVector(x: 1, y: 1, z: 1, w: 1)
     guard let mask = one.outputImage?.cropped(to: ext) else { return img }
     // Filled with the room around them, not a silhouette: the picture without the person, blurred, divided by the

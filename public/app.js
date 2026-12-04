@@ -475,58 +475,27 @@
     HOMEK.m = m;
     return m;
   }
-  // The person at the desk, drawn as a skeleton: the helper paints them out of the set-up picture and sends their body
-  // joints (0–1 of the mirrored picture); here they become a thin line figure, POSE_SCALE of their size, centred on them.
-  var POSE_SCALE = 0.6;
-  var BONES = [['neck', 'lsho'], ['neck', 'rsho'], ['lsho', 'lelb'], ['lelb', 'lwri'], ['rsho', 'relb'], ['relb', 'rwri'],
-    ['neck', 'root'], ['root', 'lhip'], ['root', 'rhip'], ['lhip', 'lkne'], ['lkne', 'lank'], ['rhip', 'rkne'], ['rkne', 'rank']];
-  function poseSvg(poses, map) {
-    var out = '';
-    (poses || []).forEach(function (p) {
-      var j = {}; Object.keys(p).forEach(function (k) { j[k] = map(p[k]); });
-      var mid = function (a, b) { return j[a] && j[b] ? [(j[a][0] + j[b][0]) / 2, (j[a][1] + j[b][1]) / 2] : null; };
-      if (!j.neck) j.neck = mid('lsho', 'rsho');
-      if (!j.root) j.root = mid('lhip', 'rhip');
-      // only what hangs together from the neck: a knee found without its hip would float on its own
-      var reach = {}, todo = j.neck ? ['neck'] : [];
-      while (todo.length) { var n0 = todo.pop(); if (reach[n0]) continue; reach[n0] = true; BONES.forEach(function (b) { if (b[0] === n0 && j[b[1]]) todo.push(b[1]); if (b[1] === n0 && j[b[0]]) todo.push(b[0]); }); }
-      ['nose', 'leye', 'reye', 'lear', 'rear'].forEach(function (k) { if (j[k]) reach[k] = true; });   // the face joins the neck by the head
-      Object.keys(j).forEach(function (k) { if (!reach[k]) j[k] = null; });
-      var names = Object.keys(j).filter(function (k) { return j[k]; });
-      if (names.length < 3) return;
-      // shrink toward the figure's middle
-      var cx = 0, cy = 0; names.forEach(function (k) { cx += j[k][0]; cy += j[k][1]; }); cx /= names.length; cy /= names.length;
-      names.forEach(function (k) { j[k] = [cx + (j[k][0] - cx) * POSE_SCALE, cy + (j[k][1] - cy) * POSE_SCALE]; });
-      var d = function (a, b) { return Math.hypot(a[0] - b[0], a[1] - b[1]); };
-      var g = '';
-      BONES.forEach(function (b) { if (j[b[0]] && j[b[1]]) g += '<line x1="' + j[b[0]][0].toFixed(1) + '" y1="' + j[b[0]][1].toFixed(1) + '" x2="' + j[b[1]][0].toFixed(1) + '" y2="' + j[b[1]][1].toFixed(1) + '"/>'; });
-      // the head: a ring on the face, sized from the shoulders (or the eyes), joined to the neck
-      var face = j.nose || mid('leye', 'reye') || mid('lear', 'rear');
-      if (face) {
-        var r = j.lsho && j.rsho ? d(j.lsho, j.rsho) * 0.32 : j.leye && j.reye ? d(j.leye, j.reye) * 1.6 : 14;
-        r = Math.max(6, r);
-        g += '<circle class="head" cx="' + face[0].toFixed(1) + '" cy="' + face[1].toFixed(1) + '" r="' + r.toFixed(1) + '"/>';
-        if (j.neck && d(face, j.neck) > r) {
-          var t = r / d(face, j.neck), hx = face[0] + (j.neck[0] - face[0]) * t, hy = face[1] + (j.neck[1] - face[1]) * t;
-          g += '<line x1="' + hx.toFixed(1) + '" y1="' + hy.toFixed(1) + '" x2="' + j.neck[0].toFixed(1) + '" y2="' + j.neck[1].toFixed(1) + '"/>';
-        }
-      }
-      ['neck', 'lsho', 'rsho', 'lelb', 'relb', 'lwri', 'rwri', 'root', 'lhip', 'rhip', 'lkne', 'rkne', 'lank', 'rank'].forEach(function (k) {
-        if (j[k]) g += '<circle class="joint" cx="' + j[k][0].toFixed(1) + '" cy="' + j[k][1].toFixed(1) + '" r="3"/>';
-      });
-      out += '<g>' + g + '</g>';
-    });
-    return out;
+  // Someone at the desk: the helper paints them out of the set-up picture and sends where their body is (joints, 0–1
+  // of the mirrored picture); here that is only a small pulsing dot where their head is, a sign someone is there.
+  function presenceAt(poses, map) {
+    var p = (poses || [])[0]; if (!p) return null;
+    var pick = function (names) {
+      var pts = names.filter(function (k) { return p[k]; }).map(function (k) { return map(p[k]); });
+      if (!pts.length) return null;
+      return [pts.reduce(function (t, q) { return t + q[0]; }, 0) / pts.length, pts.reduce(function (t, q) { return t + q[1]; }, 0) / pts.length];
+    };
+    return pick(['nose', 'leye', 'reye', 'lear', 'rear']) || pick(['neck', 'lsho', 'rsho']) || pick(Object.keys(p));
   }
   function homeDraw() {   // the outline and the angle badge on it, from the current size
     var s = CAM.status, o = s && s.outline, b = state.bitmap, box = els.viewfinder.getBoundingClientRect(), badge = document.getElementById('homeBadge');
-    var pose = document.getElementById('homePose');
-    if (!b || !box.width) { pose.innerHTML = ''; }
-    else {   // the picture covers the window and keeps its bottom edge (where the desk is) in view
+    var dot = document.getElementById('homePresence'), at = null;
+    if (b && box.width) {   // the picture covers the window and keeps its bottom edge (where the desk is) in view
       var sc0 = Math.max(box.width / b.width, box.height / b.height), dw0 = b.width * sc0, dh0 = b.height * sc0, ox0 = (box.width - dw0) / 2, oy0 = box.height - dh0;
       els.homeOutline.setAttribute('viewBox', '0 0 ' + box.width + ' ' + box.height);
-      pose.innerHTML = poseSvg(s && s.poses, function (p) { return [ox0 + p[0] * dw0, oy0 + p[1] * dh0]; });
+      at = presenceAt(s && s.poses, function (p) { return [ox0 + p[0] * dw0, oy0 + p[1] * dh0]; });
     }
+    dot.classList.toggle('on', !!at);
+    if (at) dot.style.transform = 'translate(' + at[0].toFixed(1) + 'px,' + at[1].toFixed(1) + 'px)';
     if (!o || !b || !box.width) { els.homePoly.setAttribute('points', ''); badge.hidden = true; return; }
     var sc = Math.max(box.width / b.width, box.height / b.height), dw = b.width * sc, dh = b.height * sc, ox = (box.width - dw) / 2, oy = box.height - dh;
     var q = homeQuad(o, HOMEK.k).map(function (p) { return [ox + p[0] * dw, oy + p[1] * dh]; });

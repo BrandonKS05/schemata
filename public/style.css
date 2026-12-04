@@ -337,9 +337,11 @@ main { max-width: 1400px; margin: 0 auto; padding: 16px 18px 0; display: grid; g
 .home { position: absolute; inset: 0; z-index: 6; display: flex; align-items: center; justify-content: center; background: radial-gradient(ellipse at 50% 42%, rgba(0,0,0,.5), rgba(0,0,0,.28) 60%, rgba(0,0,0,.18)); color: #fff; }
 .home[hidden] { display: none; }
 .home-outline { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
-.home-outline .pose line, .home-outline .pose .head { fill: none; stroke: rgba(140,225,255,.9); stroke-width: 2.4; stroke-linecap: round; }
-.home-outline .pose .joint { fill: #e9fbff; stroke: rgba(140,225,255,.9); stroke-width: 1.5; }
-.home-outline .pose { filter: drop-shadow(0 0 6px rgba(110,210,255,.75)); }
+.home-outline .presence { opacity: 0; transition: opacity .4s, transform .25s ease-out; filter: drop-shadow(0 0 6px rgba(110,210,255,.8)); }
+.home-outline .presence.on { opacity: 1; }
+.home-outline .presence .core { fill: #dff7ff; }
+.home-outline .presence .halo { fill: none; stroke: rgba(140,225,255,.85); stroke-width: 2; transform-box: fill-box; transform-origin: center; animation: presence 2.2s ease-out infinite; }
+@keyframes presence { from { transform: scale(.45); opacity: .9; } to { transform: scale(1.5); opacity: 0; } }
 .home-outline polygon { fill: rgba(var(--glow-rgb),.14); stroke: var(--accent-glow); stroke-width: 4; stroke-linejoin: round; stroke-dasharray: 12 10; filter: drop-shadow(0 1px 6px rgba(0,0,0,.45)); transition: fill .25s, stroke .25s; }
 .home-outline.ok polygon { stroke-dasharray: none; fill: rgba(var(--glow-rgb),.24); filter: drop-shadow(0 0 10px rgba(var(--glow-rgb),.7)); }
 .home-outline.warn polygon { fill: rgba(var(--glow-rgb),.05); stroke: rgba(var(--glow-rgb),.5); }

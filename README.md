@@ -463,5 +463,5 @@ in a throwaway config directory, so it reports no key even when the real app has
 
 The start screen shows the camera's set-up picture, which has whoever sits at the desk in it. They are not shown:
 the helper finds them with Vision (person segmentation, about 20 ms a frame), paints them out with the room around
-them, and sends their body joints in the status; the app draws them as a small glowing stick skeleton
-(`POSE_SCALE`, 0.6 of their size). `deskview persontest IN.jpg OUT.jpg` runs the same on a photo.
+them, and sends their body joints in the status; the app shows only a small pulsing dot where their head is, a
+sign someone is there. `deskview persontest IN.jpg OUT.jpg` runs the same on a photo.

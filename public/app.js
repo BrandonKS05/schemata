@@ -957,7 +957,8 @@
   // ---------- layout: the schematic has the shape of the drawing
   // The model says where each part sits in the photo (px, py); that place is kept in source pixels of the full
   // picture (so zoom levels agree) and the schematic grid is a scaled copy of those places, with the scale chosen
-  // so that the closest two symbols just clear each other. Wires are routed by the renderer, so the model's own
+  // from the typical spacing between parts (the lower quarter of each part's nearest neighbour), so that one pair
+  // drawn close together does not spread the rest thin. Wires are routed by the renderer, so the model's own
   // grid positions only serve parts that were never seen in a photo.
   var LAY = { near: 14, small: 8, min: 60, max: 180 };   // grid units: spacing for two symbols, for a symbol and a dot, and the drawing's span
   function bigPart(c) { return !/^(junction|node|terminal|ground|supply)/.test(c.type || ''); }

@@ -2305,8 +2305,10 @@
     if (desktop && !state.frozen) els.chat.hidden = !comps().length;   // the ask bar sits under the schematic once there is one
     if (!state.circuit || !comps().length) { els.meta.textContent = state.live ? 'Nothing read yet' : 'Live reading is paused'; return; }
     var n = comps().filter(function (c) { return !isNet(c); }).length;
-    var unsure = comps().filter(function (c) { return c.unclear; }).length;   // parts the model could not read for sure
-    els.meta.textContent = n + ' part' + (n === 1 ? '' : 's') + ' · ' + wires().length + ' wires · read ' + ago(state.readAt) + (unsure ? ' · ' + unsure + ' to check' : '') + (state.frozen ? ' · editing' : '');
+    var unsure = comps().filter(function (c) { return c.unclear; }).length;   // parts the model could not read for sure: a click goes to the next
+    var html = escapeHtml(n + ' part' + (n === 1 ? '' : 's') + ' · ' + wires().length + ' wires · read ' + ago(state.readAt)) +
+      (unsure ? ' · <button class="to-check" type="button" title="Show the next part to check">' + unsure + ' to check</button>' : '') + (state.frozen ? ' · editing' : '');
+    if (els.meta.innerHTML !== html) els.meta.innerHTML = html;   // unchanged, the button stays put under the pointer
   }
   function showError(msg) { els.errorBox.hidden = !msg; $('.err-text', els.errorBox).textContent = msg || ''; }
 
@@ -2924,6 +2926,12 @@
     els.retakeBtn.addEventListener('click', retake);
     els.errRetry.addEventListener('click', function () { if (state.frozen) scan({ frozen: true, thumb: thumbOf() }).then(function () { if (state.frozen && comps().length) describe(); }); else { LV.failedAt = 0; LV.scanned = null; } showError(null); });
     els.descRefresh.addEventListener('click', function () { describe(true); });
+    els.meta.addEventListener('click', function (e) {   // "N to check": the next part the model was unsure of, after the one selected
+      if (!e.target.closest || !e.target.closest('.to-check')) return;
+      var list = comps().filter(function (c) { return c.unclear; }); if (!list.length) return;
+      var cur = state.sel && state.sel.kind === 'comp' ? list.findIndex(function (c) { return c.id === state.sel.id; }) : -1;
+      select({ kind: 'comp', id: list[(cur + 1) % list.length].id });
+    });
     // A part named in the notes or the chat: pointing at the name lights the part on the schematic, clicking selects it.
     var refLit = '';
     var refLight = function (id) {

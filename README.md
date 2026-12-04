@@ -195,7 +195,7 @@ and `window.__cs.TR` the tracer.
 **Values to check.** Each part also comes back with `unclear`: empty when the model read it with certainty, else
 what it is unsure of in a few words ("2k or 7k?", "unit cut off", "diode or LED?"). Such a part is amber: its
 target box says what to check in place of its role, its label on the schematic carries a "?", the header counts
-"N to check", and the inspector shows the note with a **Looks right** button. Typing a value in clears it too.
+"N to check" (a click selects the next one), and the inspector shows the note with a **Looks right** button. Typing a value in clears it too.
 Exports (PNG, LaTeX) never show the marks. The notes' worked answer names any value it had to assume this way.
 After a hand edit that changes the circuit (a part, a value or a wire; not moving things around), the notes dim
 and say so, and their header, pinned at the top, offers **Update** to write them again for the schematic as it is.

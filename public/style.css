@@ -459,3 +459,5 @@ main.phase-trace .phase-badge, main.phase-trace .vf-zoom { display: none !import
 .paper g.comp.ref-hl polygon { fill: var(--accent-ink) !important; stroke: var(--accent-ink) !important; }
 .paper g.lbl.ref-hl text { fill: var(--accent-ink) !important; }
 .paper g.comp.ref-hl { filter: drop-shadow(0 0 3px rgba(var(--accent-rgb),.55)); }
+.to-check { font: inherit; color: #f6c27f; background: rgba(240,164,67,.12); border: 1px solid rgba(240,164,67,.4); border-radius: 999px; padding: 0 7px; cursor: pointer; }
+.to-check:hover { background: rgba(240,164,67,.24); }

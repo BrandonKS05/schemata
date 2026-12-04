@@ -1,0 +1,29 @@
+% Reference snippet based on the sample circuit's resolved wire paths.
+% Requires \usepackage[american]{circuitikz} in the document preamble.
+\begin{circuitikz}[american]
+  \ctikzset{voltage dir/noold,bipoles/length=1.4cm,
+    sources/symbol/sign rotation/.try=auto}
+
+  \draw (0,4.32) to[battery] (0,2.16);
+  \draw (2.52,6.48) to[nos] (4.68,6.48);
+  \draw (6.12,6.48) to[R] (8.28,6.48);
+  \draw (10.8,4.32) to[leD] (10.8,2.16);
+  \node[ground] at (5.4,-0.72) {};
+
+  \draw (0,4.32) -- (0,6.48) -- (2.52,6.48);
+  \draw (4.68,6.48) -- (6.12,6.48);
+  \draw (8.28,6.48) -- (10.8,6.48) -- (10.8,4.32);
+  \draw (10.8,2.16) -- (10.8,0) -- (5.4,0);
+  \draw (0,2.16) -- (0,0) -- (5.4,0);
+  \draw (5.4,0) -- (5.4,-0.72);
+  \fill (5.4,0) circle[radius=1.4pt];
+
+  \node[anchor=base west,inner sep=0pt,font=\small\bfseries] at (0.792,3.384) {V1};
+  \node[anchor=base west,inner sep=0pt,font=\small] at (0.792,2.808) {9 V};
+  \node[anchor=base,inner sep=0pt,font=\small\bfseries] at (3.6,7.092) {S1};
+  \node[anchor=base,inner sep=0pt,font=\small] at (3.6,5.544) {SPST};
+  \node[anchor=base,inner sep=0pt,font=\small\bfseries] at (7.2,7.092) {R1};
+  \node[anchor=base,inner sep=0pt,font=\small] at (7.2,5.544) {330\,\ensuremath{\Omega}};
+  \node[anchor=base west,inner sep=0pt,font=\small\bfseries] at (11.988,3.384) {D1};
+  \node[anchor=base west,inner sep=0pt,font=\small] at (11.988,2.808) {red LED};
+\end{circuitikz}

@@ -162,7 +162,7 @@ main { max-width: 1400px; margin: 0 auto; padding: 16px 18px 0; display: grid; g
 .result-t { min-width: 0; }
 .result-h h2 { margin: 0; font-size: 14px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .meta { color: var(--muted); font-size: 12px; margin-top: 2px; }
-.tools { display: flex; gap: 6px; flex: none; }
+.tools { display: flex; gap: 6px; flex-wrap: wrap; justify-content: flex-end; flex: 0 1 auto; }
 .editbar { display: flex; align-items: center; gap: 8px; padding: 8px 14px; border-bottom: 1px solid var(--line); background: var(--panel2); font-size: 12.5px; }
 .editbar label { display: flex; align-items: center; gap: 6px; color: var(--muted); }
 .editbar select, .insp-tools select, .insp-tools input { background: var(--bg); border: 1px solid var(--line2); border-radius: 7px; padding: 5px 8px; color: var(--text); font-size: 12.5px; }
@@ -238,6 +238,18 @@ main { max-width: 1400px; margin: 0 auto; padding: 16px 18px 0; display: grid; g
 .row { display: flex; gap: 8px; justify-content: flex-end; margin-top: 6px; }
 .note { color: var(--muted); font-size: 12px; margin: 12px 0 0; }
 .note.first { margin: 0 0 12px; color: var(--accent-light); }
+
+/* LaTeX export */
+.latex-dialog { width: min(660px, calc(100% - 32px)); max-height: calc(100% - 32px); padding: 0; overflow: auto; background: var(--panel); color: var(--text); border: 1px solid var(--line2); border-radius: var(--radius); }
+.latex-dialog::backdrop { background: rgba(0,0,0,.55); }
+.latex-dialog .note.first { color: var(--muted); }
+.latex-dialog code { color: var(--accent-light); overflow-wrap: anywhere; }
+.latex-check { display: flex; align-items: center; gap: 7px; margin-bottom: 12px; font-size: 13px; cursor: pointer; }
+.latex-check input { accent-color: var(--accent-light); margin: 0; }
+.latex-dialog textarea { display: block; width: 100%; min-height: 100px; height: min(300px, 40vh); resize: vertical; padding: 12px; background: var(--bg); color: var(--text); border: 1px solid var(--line2); border-radius: 8px; line-height: 1.55; tab-size: 2; }
+.latex-warnings { padding-left: 20px; margin: 12px 0 0; color: var(--accent-glow); font-size: 12px; overflow-wrap: anywhere; max-height: 120px; overflow: auto; }
+.latex-actions { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 12px; }
+.latex-actions .sub { overflow-wrap: anywhere; }
 
 /* words copied from the page, and the description written after the shutter */
 .paper.editable g.free { cursor: grab; }

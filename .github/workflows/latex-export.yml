@@ -1,0 +1,70 @@
+name: LaTeX exporter
+
+on:
+  push:
+    branches: [latex-export]
+  pull_request:
+    paths:
+      - 'ocaml/**'
+      - 'scripts/build-latex-export.sh'
+      - 'tests/latex-export/**'
+      - 'public/schematic.js'
+      - 'public/app.js'
+      - 'public/index.html'
+      - 'public/style.css'
+      - 'public/latex-export.js'
+      - '.github/workflows/latex-export.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  build-and-test:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: ocaml/setup-ocaml@v3
+        with:
+          ocaml-compiler: '5.4.0'
+          opam-pin: false
+      - name: Install OCaml dependencies
+        working-directory: ocaml
+        run: opam install . --deps-only --yes
+      - name: Install LaTeX
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y texlive-latex-base texlive-latex-recommended texlive-pictures
+      - name: Format OCaml source
+        working-directory: ocaml
+        run: |
+          opam exec -- ocamlformat --inplace *.ml *.mli
+          opam exec -- ocamlformat --check *.ml *.mli
+      - name: Save formatting changes
+        run: |
+          mkdir -p "$RUNNER_TEMP/latex-export-results"
+          git diff -- ocaml > "$RUNNER_TEMP/latex-export-results/ocaml-format.patch"
+      - name: Build the JavaScript bundle
+        run: |
+          sh scripts/build-latex-export.sh
+          cp ocaml/_build/latex-export.js "$RUNNER_TEMP/latex-export-results/latex-export.js"
+      - name: Verify checked-in exporter bundle
+        run: |
+          git diff --exit-code -- ocaml
+          cmp ocaml/_build/latex-export.js public/latex-export.js
+      - name: Test geometry
+        run: node --test tests/latex-export/geometry.test.js
+      - name: Test generated LaTeX
+        env:
+          REQUIRE_TEX: '1'
+          LATEX_TEST_PDF: ${{ runner.temp }}/latex-export-results/generated.pdf
+        run: node --test tests/latex-export/export.test.js
+      - name: Upload build and test artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: latex-export-results
+          path: ${{ runner.temp }}/latex-export-results/
+          if-no-files-found: ignore

@@ -8,6 +8,8 @@
 
   var $ = function (sel, root) { return (root || document).querySelector(sel); };
   var $$ = function (sel, root) { return Array.prototype.slice.call((root || document).querySelectorAll(sel)); };
+  // A colour from the theme (style.css :root), as "r,g,b", for drawing on canvases.
+  function themeRgb(name, fallback) { var v = getComputedStyle(document.documentElement).getPropertyValue(name).trim(); return /^\d+\s*,\s*\d+\s*,\s*\d+$/.test(v) ? v : fallback; }
 
   var desktop = window.schemata || null;
   var LIVE_KEY = 'cs.live', WORDS_KEY = 'cs.words', DESC_PNG_KEY = 'cs.descpng', NOTES_KEY = 'cs.autonotes';
@@ -76,7 +78,7 @@
   var els = {};
 
   function bindEls() {
-    ['frame', 'overlay', 'viewfinder', 'tags', 'cameraMsg', 'cameraMsgText', 'openDeskBtn', 'restartBtn', 'privacyBtn', 'dbg', 'dbgStat', 'dbgGrid', 'dbgForget', 'dbgDefaults', 'setup', 'setupCard', 'setupOutline', 'setupPoly', 'setupHint', 'setupBar', 'setupScore', 'setupUse', 'setupSkip', 'home', 'homeOutline', 'homePoly', 'homeAngle', 'homeAngleRow', 'homeStart', 'homeBtn', 'phaseBadge', 'readCard', 'rcTitle', 'rcTime', 'rcSteps', 'rcThink', 'rcList', 'rcMini', 'rcFoot', 'fly', 'liveHint', 'liveHintText', 'liveHintBtn', 'setupBtn', 'hudStatus', 'hudMode', 'hudBar', 'hudInfo', 'hudStats', 'hudLog', 'zoomBar', 'zoomRange', 'zoomLabel', 'zoomReset',
+    ['frame', 'overlay', 'viewfinder', 'tags', 'cameraMsg', 'cameraMsgText', 'openDeskBtn', 'restartBtn', 'privacyBtn', 'dbg', 'dbgStat', 'dbgGrid', 'dbgForget', 'dbgDefaults', 'setup', 'setupCard', 'setupOutline', 'setupPoly', 'setupHint', 'setupBar', 'setupScore', 'setupUse', 'setupSkip', 'home', 'homeAngle', 'homeAngleRow', 'homeStart', 'homeBtn', 'homeLid', 'homeLidView', 'homeLidReadout', 'homeDeg', 'homeLidHint', 'homeMeter', 'homeMeterFill', 'phaseBadge', 'readCard', 'rcTitle', 'rcTime', 'rcSteps', 'rcThink', 'rcList', 'rcMini', 'rcFoot', 'fly', 'liveHint', 'liveHintText', 'liveHintBtn', 'setupBtn', 'hudStatus', 'hudMode', 'hudBar', 'hudInfo', 'hudStats', 'hudLog', 'zoomBar', 'zoomRange', 'zoomLabel', 'zoomReset',
       'settingsBtn', 'liveControls', 'frozenControls', 'shutterBtn', 'retakeBtn',
       'resultCard', 'title', 'meta', 'clearBtn', 'undoBtn', 'pngBtn', 'svgBtn', 'pdfBtn', 'steadyMark', 'recentBtn', 'recentDialog', 'recentClose', 'recentList', 'recentEmpty', 'latexBtn', 'latexDialog', 'latexClose', 'latexAnnotations', 'latexCode', 'latexWarnings', 'latexStatus', 'latexCopy', 'simBtn', 'spiceBtn', 'simPanel', 'simControls', 'simError', 'simWarn', 'simTable', 'simAssumeBox', 'simAssume', 'editbar', 'addType', 'addBtn', 'paper', 'errorBox', 'errRetry',
       'inspector', 'inspHint', 'inspComp', 'inspWire', 'popType', 'popId', 'popValue', 'popRole', 'popRotate', 'popDelete', 'wireLabel', 'wireDelete',
@@ -356,6 +358,15 @@
       if (s.manual && SETUP.manual && SETUP.drag == null) SETUP.manual = null;   // the helper now holds the dragged corners
       renderSetup(s); liveHints(s);
     }
+    else if (s.type === 'lid') {   // the hinge, the moment it moves (the start screen only)
+      if (CAM.status) CAM.status.lid = s.lid;
+      if (HOME.open) renderHome(CAM.status);
+    }
+    else if (s.type === 'seen') {   // the helper's look at the set-up picture: the person's body points, and a page
+      if (!HOME.open) return;
+      if (LID.view) LID.view.setPerson(s.pts || null);
+      pageLook(s); renderHome(CAM.status);
+    }
     else if (s.type === 'error') camFail(s.code, s.message);
     else if (s.type === 'exit' && !s.stopped) camFail('exit', 'The camera stopped (' + s.code + ').');
   }
@@ -417,13 +428,15 @@
   // hint at the top of the live picture when the page drifts.
   // ----- the start screen: the Desk View camera's own set-up picture (everything it sees, mirrored), which is what
   // Apple's Desk View app opens on, with the desk's outline from the camera's own numbers and the screen's angle read
-  // live. Nothing is traced or read while it shows: that picture has the room and the person in it. "Start Desk View"
-  // switches the camera to the desk.
+  // live. That picture has the room and the person in it, and it is not shown: no page is traced in it and nothing of
+  // it is kept. The helper reads the person's pose from it on the Mac (a dozen body points, for the figure in the 3D
+  // view) and the brightness checks below read it; nothing else does. "Start Desk View" switches the camera to the desk.
   var HOME = { open: false, done: false, wait: '' };   // wait: 'setup' | 'desk' until the camera reports that picture
   function openHome(force) {
     var c = camera(); if (HOME.open || (!force && (!c || state.source !== 'camera' || state.frozen))) return;
     if (SETUP.open) closeSetup(false);
-    HOME.open = true; HOME.wait = force ? '' : 'setup';
+    HOME.open = true; HOME.ready = false; HOME.wait = force ? '' : 'setup';
+    HPAGE.hits = 0; HPAGE.misses = 0; HPAGE.state = 'none'; HPAGE.uv = null;
     if (c) c.send({ cmd: 'view', v: 'setup' });
     state.zx = 0.5; state.zy = 0.5; setZoom(1); setFit(false);
     els.viewfinder.classList.add('home'); els.home.hidden = false; els.shutterBtn.disabled = true;
@@ -442,112 +455,107 @@
   }
   // The start screen's three rules, each with a tick: the camera shows a picture, the screen is upright, a white sheet
   // is on the desk. "Start scanning" works once all three hold ("Start anyway" is the way past a wrong reading).
-  // The outline is dashed over an empty desk and solid around a page: it eases in to fit the page it sees, and scroll
-  // or pinch sizes it by hand instead (double-click the picture hands it back). The screen's angle rides on the outline.
-  var HOMEK = { lift: 1, liftT: 1, k: 1, target: 1, manual: false, cv: null, ctx: null, at: 0, m: null, raf: 0 };
+  // The camera's picture is not shown here: the 3D view says where the page goes. The share of the desk the page takes
+  // (HOMEK.k) is still measured, so the desk view can zoom to it after Start.
+  var HOMEK = { k: 1, target: 1, manual: false, cv: null, ctx: null, at: 0, m: null, raf: 0, W: 96, H: 72, data: null };
   function homePoint(o, u, v) { return [(1 - u) * (1 - v) * o[0][0] + u * (1 - v) * o[1][0] + u * v * o[2][0] + (1 - u) * v * o[3][0], (1 - u) * (1 - v) * o[0][1] + u * (1 - v) * o[1][1] + u * v * o[2][1] + (1 - u) * v * o[3][1]]; }
-  function homeQuad(o, k) {   // the outline shrunk to k of the desk, about its middle (corners: near-left, near-right, far-right, far-left)
-    var lo = 0.5 - k / 2, hi = 0.5 + k / 2;
-    return [homePoint(o, lo, lo), homePoint(o, hi, lo), homePoint(o, hi, hi), homePoint(o, lo, hi)];
-  }
-  function homeMeasure(o) {   // { mean: the whole picture's brightness, white: share of the desk that is white paper, fit: the outline size that holds it }
+  function homeMeasure() {   // { mean: the whole picture's brightness }; keeps a small copy of it for the page check
     var now = Date.now(); if (now - HOMEK.at < 200 && HOMEK.m) return HOMEK.m;
     if (!state.bitmap) return null;
     HOMEK.at = now;
-    var W = 96, H = 72, G = 28;
+    var W = HOMEK.W, H = HOMEK.H;
     if (!HOMEK.cv) { HOMEK.cv = document.createElement('canvas'); HOMEK.cv.width = W; HOMEK.cv.height = H; HOMEK.ctx = HOMEK.cv.getContext('2d', { willReadFrequently: true }); }
     HOMEK.ctx.drawImage(state.bitmap, 0, 0, W, H);
-    var d = HOMEK.ctx.getImageData(0, 0, W, H).data, sum = 0, i;
-    for (i = 0; i < d.length; i += 4) sum += 0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2];
-    var m = { mean: sum / (W * H), white: 0, fit: 1 };
-    if (o) {   // walk the desk itself, cell by cell, and note how far from its middle the white reaches
-      var reach = [], n = 0;
-      for (var gy = 0; gy < G; gy++) for (var gx = 0; gx < G; gx++) {
-        var u = (gx + 0.5) / G, v = (gy + 0.5) / G, p = homePoint(o, u, v), x = Math.floor(p[0] * W), y = Math.floor(p[1] * H);
-        if (x < 0 || x >= W || y < 0 || y >= H) continue;
-        n++; i = (y * W + x) * 4;
-        var r = d[i], g = d[i + 1], b = d[i + 2];
-        if (0.299 * r + 0.587 * g + 0.114 * b >= 165 && Math.max(r, g, b) - Math.min(r, g, b) <= 48) reach.push(2 * Math.max(Math.abs(u - 0.5), Math.abs(v - 0.5)));
-      }
-      m.white = n ? reach.length / n : 0;
-      if (reach.length) { reach.sort(function (a, b) { return a - b; }); m.fit = clamp(reach[Math.floor(reach.length * 0.95)] + 0.12, 0.3, 1); }
-    }
-    HOMEK.m = m;
-    return m;
+    var d = HOMEK.ctx.getImageData(0, 0, W, H).data, sum = 0;
+    for (var i = 0; i < d.length; i += 4) sum += 0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2];
+    HOMEK.data = d;
+    HOMEK.m = { mean: sum / (W * H) };
+    return HOMEK.m;
   }
-  // Someone at the desk: the helper paints them out of the set-up picture and sends where their body is (joints, 0–1
-  // of the mirrored picture); here that is only a small pulsing dot where their head is, a sign someone is there.
-  function presenceAt(poses, map) {
-    var p = (poses || [])[0]; if (!p) return null;
-    var pick = function (names) {
-      var pts = names.filter(function (k) { return p[k]; }).map(function (k) { return map(p[k]); });
-      if (!pts.length) return null;
-      return [pts.reduce(function (t, q) { return t + q[0]; }, 0) / pts.length, pts.reduce(function (t, q) { return t + q[1]; }, 0) / pts.length];
-    };
-    return pick(['nose', 'leye', 'reye', 'lear', 'rear']) || pick(['neck', 'lsho', 'rsho']) || pick(Object.keys(p));
-  }
-  // The desk in 3D: the camera's desk outline is a real perspective (a homography from the unit square), so a grid
-  // laid on the desk plane through it sits on the desk itself, running on past the outline and fading into the room.
-  var REDUCED_MOTION = !!(window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches);
-  function squareToQuad(q) {   // (0,0) (1,0) (1,1) (0,1) → q[0] q[1] q[2] q[3]
+  // The page. The helper's document finder says where it sees one; here it counts as the page only if it is on the
+  // part of the desk the camera's desk picture covers (or near it: "outside"), page-sized there, and mostly white
+  // paper in the picture. It has to hold for three looks in a row and is let go after six misses (about half a
+  // second), so one stray reading neither ticks the box nor clears it.
+  var HPAGE = { hits: 0, misses: 0, state: 'none', uv: null };
+  function squareToQuad(q) {   // the projective map from the unit square to q (corners for (0,0) (1,0) (1,1) (0,1))
     var x0 = q[0][0], y0 = q[0][1], x1 = q[1][0], y1 = q[1][1], x2 = q[2][0], y2 = q[2][1], x3 = q[3][0], y3 = q[3][1];
     var dx1 = x1 - x2, dx2 = x3 - x2, dx3 = x0 - x1 + x2 - x3, dy1 = y1 - y2, dy2 = y3 - y2, dy3 = y0 - y1 + y2 - y3;
-    var g = 0, h = 0, den = dx1 * dy2 - dx2 * dy1;
-    if (Math.abs(dx3) + Math.abs(dy3) > 1e-9 && Math.abs(den) > 1e-12) { g = (dx3 * dy2 - dx2 * dy3) / den; h = (dx1 * dy3 - dx3 * dy1) / den; }
-    var a = x1 - x0 + g * x1, b = x3 - x0 + h * x3, d = y1 - y0 + g * y1, e = y3 - y0 + h * y3;
-    return function (u, v) { var w = g * u + h * v + 1; return [(a * u + b * v + x0) / w, (d * u + e * v + y0) / w, w]; };
+    var den = dx1 * dy2 - dx2 * dy1, g = den ? (dx3 * dy2 - dx2 * dy3) / den : 0, h = den ? (dx1 * dy3 - dx3 * dy1) / den : 0;
+    return [x1 - x0 + g * x1, x3 - x0 + h * x3, x0, y1 - y0 + g * y1, y3 - y0 + h * y3, y0, g, h, 1];
   }
-  var GRID_FROM = -0.75, GRID_TO = 1.75, GRID_STEP = 0.125, GRID_BANDS = 5;
-  function homeGridPaths(q) {   // the grid as GRID_BANDS paths, brightest on the desk, fading with distance from it
-    var map = squareToQuad(q), bands = [], i, n = Math.round((GRID_TO - GRID_FROM) / GRID_STEP);
-    for (i = 0; i < GRID_BANDS; i++) bands.push('');
-    for (var dir = 0; dir < 2; dir++) for (i = 0; i <= n; i++) {
-      var t = GRID_FROM + i * GRID_STEP;
-      for (var j = 0; j < n; j++) {
-        var s0 = GRID_FROM + j * GRID_STEP, s1 = s0 + GRID_STEP;
-        var p0 = dir ? map(s0, t) : map(t, s0), p1 = dir ? map(s1, t) : map(t, s1);
-        if (p0[2] < 0.05 || p1[2] < 0.05) continue;   // at or past the horizon
-        var far = Math.max(Math.abs(t - 0.5), Math.abs((s0 + s1) / 2 - 0.5));   // 0.5 is the desk's own edge
-        var band = far <= 0.5 ? 0 : Math.min(GRID_BANDS - 1, 1 + Math.floor((far - 0.5) / 0.75 * (GRID_BANDS - 1)));
-        bands[band] += 'M' + p0[0].toFixed(1) + ' ' + p0[1].toFixed(1) + 'L' + p1[0].toFixed(1) + ' ' + p1[1].toFixed(1);
+  function invert3(m) {
+    var a = m[0], b = m[1], c = m[2], d = m[3], e = m[4], f = m[5], g = m[6], h = m[7], i = m[8];
+    var A = e * i - f * h, B = -(d * i - f * g), C = d * h - e * g, det = a * A + b * B + c * C;
+    if (Math.abs(det) < 1e-12) return null;
+    return [A / det, -(b * i - c * h) / det, (b * f - c * e) / det, B / det, (a * i - c * g) / det, -(a * f - c * d) / det,
+            C / det, -(a * h - b * g) / det, (a * e - b * d) / det];
+  }
+  function mapH(m, p) { var w = m[6] * p[0] + m[7] * p[1] + m[8]; return [(m[0] * p[0] + m[1] * p[1] + m[2]) / w, (m[3] * p[0] + m[4] * p[1] + m[5]) / w]; }
+  function pageWhite(q) {   // share of points inside the quad (picture terms) that look like white paper
+    var d = HOMEK.data, W = HOMEK.W, H = HOMEK.H, m = HOMEK.m;
+    if (!d || !m) return 0;
+    var n = 0, white = 0, bar = Math.max(120, m.mean * 1.15);
+    for (var a = 0; a < 6; a++) for (var b = 0; b < 6; b++) {
+      var u = 0.15 + 0.7 * a / 5, v = 0.15 + 0.7 * b / 5, p = homePoint(q, u, v), x = Math.floor(p[0] * W), y = Math.floor(p[1] * H);
+      if (x < 0 || x >= W || y < 0 || y >= H) continue;
+      var i = (y * W + x) * 4, r = d[i], g = d[i + 1], bl = d[i + 2];
+      n++;
+      if (0.299 * r + 0.587 * g + 0.114 * bl >= bar && Math.max(r, g, bl) - Math.min(r, g, bl) <= 55) white++;
+    }
+    return n ? white / n : 0;
+  }
+  function pageLook(s) {
+    var o = CAM.status && CAM.status.outline, look = null;
+    homeMeasure();
+    if (s.page && o) {
+      var inv = invert3(squareToQuad(o)), uv = inv && s.page.map(function (p) { return mapH(inv, p); });
+      if (uv && uv.every(function (p) { return isFinite(p[0]) && isFinite(p[1]); })) {
+        var cu = 0, cv = 0, area = 0;
+        uv.forEach(function (p, i) { var q = uv[(i + 1) % 4]; cu += p[0] / 4; cv += p[1] / 4; area += (p[0] * q[1] - q[0] * p[1]) / 2; });
+        area = Math.abs(area);
+        var near = cu > -0.4 && cu < 1.4 && cv > -0.4 && cv < 1.4, inside = cu > 0.04 && cu < 0.96 && cv > 0.04 && cv < 0.96;
+        if (near && area >= 0.03 && area <= 1.2 && pageWhite(s.page) >= 0.55) look = { uv: uv, inside: inside };
       }
     }
-    return bands.map(function (d, k) { return d ? '<path class="g' + k + '" d="' + d + '"/>' : ''; }).join('');
+    if (look) { HPAGE.hits++; HPAGE.misses = 0; HPAGE.uv = look.uv; if (HPAGE.hits >= 3) HPAGE.state = look.inside ? 'found' : 'outside'; }
+    else { HPAGE.misses++; HPAGE.hits = 0; if (HPAGE.misses >= 6) { HPAGE.state = 'none'; HPAGE.uv = null; } }
+    if (LID.view) LID.view.setPage({ state: HPAGE.state, uv: HPAGE.uv });
   }
-  function pts(q) { return q.map(function (p) { return p[0].toFixed(1) + ',' + p[1].toFixed(1); }).join(' '); }
-  function homeDraw() {   // the outline and the angle badge on it, from the current size
-    var s = CAM.status, o = s && s.outline, b = state.bitmap, box = els.viewfinder.getBoundingClientRect();
-    var dot = document.getElementById('homePresence'), at = null;
-    if (b && box.width) {   // the picture covers the window and keeps its bottom edge (where the desk is) in view
-      var sc0 = Math.max(box.width / b.width, box.height / b.height), dw0 = b.width * sc0, dh0 = b.height * sc0, ox0 = (box.width - dw0) / 2, oy0 = box.height - dh0;
-      els.homeOutline.setAttribute('viewBox', '0 0 ' + box.width + ' ' + box.height);
-      at = presenceAt(s && s.poses, function (p) { return [ox0 + p[0] * dw0, oy0 + p[1] * dh0]; });
+
+  // The 3D lid view (lid-angle-view.js), fed with the hinge sensor's angle, and the bar under it: red when the angle is
+  // far off, through yellow, to green, darkest green right at 90°.
+  var LID = { view: null, lid: null };
+  var LID_STOPS = [[0, [196, 80, 58]], [0.45, [227, 174, 85]], [0.75, [156, 194, 122]], [1, [63, 122, 46]]];   // quality -> colour
+  function lidQuality(a) { return clamp(1 - Math.abs(a - 90) / 30, 0, 1); }   // 1 at 90°, 0 at 30° or more away
+  function lidColor(q) {
+    for (var i = 1; i < LID_STOPS.length; i++) if (q <= LID_STOPS[i][0]) {
+      var a = LID_STOPS[i - 1], b = LID_STOPS[i], t = (q - a[0]) / (b[0] - a[0]);
+      return 'rgb(' + a[1].map(function (v, k) { return Math.round(v + (b[1][k] - v) * t); }).join(',') + ')';
     }
-    dot.classList.toggle('on', !!at);
-    if (at) dot.style.transform = 'translate(' + at[0].toFixed(1) + 'px,' + at[1].toFixed(1) + 'px)';
-    var grid = document.getElementById('homeGrid'), sides = document.getElementById('homeSlabSides'), shadow = document.getElementById('homeSlabShadow');
-    if (!o || !b || !box.width) { els.homePoly.setAttribute('points', ''); grid.innerHTML = ''; sides.innerHTML = ''; shadow.setAttribute('points', ''); return; }
-    var sc = Math.max(box.width / b.width, box.height / b.height), dw = b.width * sc, dh = b.height * sc, ox = (box.width - dw) / 2, oy = box.height - dh;
-    var q = homeQuad(o, HOMEK.k).map(function (p) { return [ox + p[0] * dw, oy + p[1] * dh]; });
-    els.homeOutline.setAttribute('viewBox', '0 0 ' + box.width + ' ' + box.height);
-    grid.innerHTML = homeGridPaths(homeQuad(o, 1).map(function (p) { return [ox + p[0] * dw, oy + p[1] * dh]; }));
-    // the outline as a tile raised off the desk: each corner lifted in proportion to how near it is (the far edge is
-    // drawn shorter, so it lifts less), with its sides and its shadow on the desk; it lands once the page is there
-    var near = Math.hypot(q[1][0] - q[0][0], q[1][1] - q[0][1]), farLen = Math.hypot(q[2][0] - q[3][0], q[2][1] - q[3][1]);
-    var L = near * 0.06 * HOMEK.lift, f = near ? farLen / near : 1;
-    var top = q.map(function (p, i) { return [p[0], p[1] - L * (i < 2 ? 1 : f)]; });
-    shadow.setAttribute('points', L > 0.5 ? pts(q) : ''); shadow.style.opacity = Math.min(1, HOMEK.lift).toFixed(2);
-    sides.innerHTML = L > 0.5 ? '<polygon class="side" points="' + pts([q[3], q[0], top[0], top[3]]) + '"/><polygon class="side" points="' + pts([q[1], q[2], top[2], top[1]]) + '"/>'
-      + '<polygon class="front" points="' + pts([q[0], q[1], top[1], top[0]]) + '"/>' : '';
-    els.homePoly.setAttribute('points', pts(top));
+    return 'rgb(' + LID_STOPS[LID_STOPS.length - 1][1].join(',') + ')';
   }
-  function homeTick() {   // eases the outline toward the page, a little each frame
+  function initHomeLid() {
+    if (window.createLidAngleView) LID.view = window.createLidAngleView(els.homeLidView, { onStatus: lidStatus, onFrame: lidFrame });
+  }
+  function lidStatus(st) {   // the view's verdict: green within 90 ±5°, otherwise which way to tilt
+    var gate = LID.lid != null && LID.lid <= 100, q = lidQuality(st.angle);   // gate: what the checklist and Start go by
+    els.homeLidReadout.classList.toggle('ok', st.ok); els.homeLidReadout.classList.toggle('bad', !st.ok && !gate);   // red text only where scanning will not work
+    els.homeLidHint.textContent = st.ok ? 'Good angle: the camera can see the page'
+      : st.direction === 'toward' ? (gate ? 'Usable. Tilt toward you a little for the best view' : 'Tilt the screen toward you')
+      : (gate ? 'Usable. Tilt back a little for the best view' : 'Tilt the screen back a little');
+    els.homeMeter.setAttribute('aria-valuenow', String(st.angle));
+    els.homeMeter.setAttribute('aria-valuetext', st.angle + '°, ' + (st.ok ? 'best' : q >= 0.6 ? 'close' : q >= 0.35 ? 'off' : 'far off'));
+  }
+  function lidFrame(a) {   // every frame the lid moves on screen: the degrees and the bar go with it
+    var q = lidQuality(a);
+    els.homeDeg.textContent = Math.round(a) + '°';
+    els.homeMeterFill.style.width = Math.max(4, q * 100).toFixed(1) + '%';
+    els.homeMeterFill.style.background = lidColor(q);
+  }
+  function homeTick() {   // eases the page's share of the desk toward what the camera sees (the zoom after Start uses it)
     HOMEK.raf = 0;
     if (!HOME.open) return;
-    var moved = false;
-    if (!HOMEK.manual && Math.abs(HOMEK.target - HOMEK.k) > 0.002) { HOMEK.k += (HOMEK.target - HOMEK.k) * 0.035; moved = true; }
-    if (Math.abs(HOMEK.liftT - HOMEK.lift) > 0.003) { HOMEK.lift += (HOMEK.liftT - HOMEK.lift) * (REDUCED_MOTION ? 1 : 0.08); moved = true; }
-    if (moved) homeDraw();
+    if (Math.abs(HOMEK.target - HOMEK.k) > 0.002) HOMEK.k += (HOMEK.target - HOMEK.k) * 0.035;
     HOMEK.raf = requestAnimationFrame(homeTick);
   }
   function renderHome(s) {
@@ -557,20 +565,31 @@
     els.homeAngle.textContent = lid == null ? 'Tilt the screen upright so the camera can see your desk.'
       : far ? 'Tilt the screen toward you, to about 90°.' : 'Good: the camera can see your desk.';
     els.homeAngleRow.classList.toggle('warn', far); els.homeAngleRow.classList.toggle('ok', angleOk);
-    $id('homeDeg').textContent = lid == null ? '–' : lid + '°';
-    $id('homeLaptop').style.setProperty('--lid', clamp(lid == null ? 90 : lid, 45, 135));   // the little laptop's lid opens as far as the real one
-    $id('homeBadge').classList.toggle('ok', angleOk); $id('homeBadge').hidden = lid == null;
-    var o = s && s.outline, m = homeMeasure(o);
-    var camOk = !!m && m.mean >= 12, paperOk = camOk && !!o && m.white >= 0.03;
+    LID.lid = lid;
+    els.homeLid.classList.toggle('no-sensor', lid == null);   // no hinge sensor (yet): the view waits at the target angle
+    if (lid != null && LID.view) LID.view.setAngle(lid);
+    if (LID.view) LID.view.setOutline(s && s.outline);   // what the camera's desk picture covers, for the 3D view
+    var m = homeMeasure();
+    var camOk = !!m && m.mean >= 12, paperOk = camOk && HPAGE.state === 'found', outside = camOk && HPAGE.state === 'outside';
     $id('homeLight').textContent = !m ? 'Waiting for the camera…' : camOk ? 'Good: the camera is on and can see.' : 'The picture is black. Uncover the camera or turn on a light.';
     $id('homeLightRow').classList.toggle('ok', camOk); $id('homeLightRow').classList.toggle('warn', !!m && !camOk);
-    $id('homePaper').textContent = paperOk ? 'Good: the outline is on your page. Scroll or pinch to adjust it.' : 'Lay a white sheet inside the dashed outline.';
-    $id('homePaperRow').classList.toggle('ok', paperOk);
+    $id('homePaper').textContent = paperOk ? 'Page found: the camera can see it.'
+      : outside ? 'There is a page, but outside what the camera sees. Slide it into the lit area.'
+      : 'No page on the desk yet. Lay a white sheet where the dashed outline is.';
+    $id('homePaperRow').classList.toggle('ok', paperOk); $id('homePaperRow').classList.toggle('warn', camOk && !paperOk);
     var all = camOk && angleOk && paperOk;
     els.homeStart.disabled = !all; $id('homeAnyway').hidden = all;
-    els.homeOutline.classList.toggle('warn', far); els.homeOutline.classList.toggle('ok', paperOk && !far);
-    HOMEK.target = paperOk ? m.fit : 1; HOMEK.liftT = paperOk && !far ? 0 : 1;   // the tile settles onto the page once it is there
-    homeDraw();
+    if (all && HOME.ready === false) {   // just turned ready: one soft glow on Start
+      els.homeStart.classList.remove('just-ready'); void els.homeStart.offsetWidth; els.homeStart.classList.add('just-ready');
+    }
+    HOME.ready = all;
+    // the 3D view, in words, for screen readers (it's a picture otherwise)
+    var cm = LID.view && LID.view.reach ? LID.view.reach() : null;
+    var said = (lid == null ? 'Laptop screen angle not known yet.' : 'Laptop screen at ' + Math.round(lid) + ' degrees; best is about 90.')
+      + (paperOk ? ' The camera sees the page.' : outside ? ' There is a page, outside what the camera sees.' : ' No page on the desk yet.')
+      + (cm ? ' You are about ' + cm + ' cm from the screen.' : '');
+    if (els.homeLidView.getAttribute('aria-label') !== said) els.homeLidView.setAttribute('aria-label', said);
+    HOMEK.target = paperOk ? clamp(HPAGE.uv.reduce(function (r, p) { return Math.max(r, 2 * Math.abs(p[0] - 0.5), 2 * Math.abs(p[1] - 0.5)); }, 0) + 0.12, 0.3, 1) : 1;
     if (!HOMEK.raf) HOMEK.raf = requestAnimationFrame(homeTick);
   }
   var SETUP = { open: false, done: false, warp: true, steadySince: 0, last: null, manual: null, drag: null, quality: 0, liveHint: '', liveCount: 0, sample: null, sctx: null, sampledAt: 0, light: null };
@@ -710,18 +729,14 @@
     els.homeBtn.addEventListener('click', function () { openHome(false); });
     els.homeStart.addEventListener('click', function () { closeHome(); });
     document.getElementById('homeAnyway').addEventListener('click', function () { closeHome(); });
-    els.home.addEventListener('wheel', function (e) {   // scroll or pinch: the outline grows and shrinks, the picture stays put
-      e.preventDefault(); e.stopPropagation();
-      HOMEK.manual = true; HOMEK.k = clamp(HOMEK.k * Math.exp(-e.deltaY * (e.ctrlKey ? 0.012 : 0.0025)), 0.3, 1);
-      homeDraw();
-    }, { passive: false });
-    els.home.addEventListener('pointermove', function (e) {   // the card and the laptop turn a little toward the pointer
-      var r = els.home.getBoundingClientRect(); if (!r.width) return;
-      els.home.style.setProperty('--px', clamp((e.clientX - r.left) / r.width * 2 - 1, -1, 1).toFixed(3));
-      els.home.style.setProperty('--py', clamp((e.clientY - r.top) / r.height * 2 - 1, -1, 1).toFixed(3));
+    document.addEventListener('keydown', function (e) {   // Return starts scanning once all three checks are green
+      if (!HOME.open || e.key !== 'Enter' || e.repeat || els.homeStart.disabled || e.metaKey || e.ctrlKey || e.altKey) return;
+      var tag = (e.target.tagName || '').toLowerCase();
+      if (tag === 'button' || tag === 'input' || tag === 'select' || tag === 'textarea' || tag === 'a') return;   // they handle Return themselves
+      e.preventDefault(); closeHome();
     });
-    els.home.addEventListener('pointerleave', function () { els.home.style.setProperty('--px', 0); els.home.style.setProperty('--py', 0); });
-    els.home.addEventListener('dblclick', function (e) { if (e.target.closest('button')) return; HOMEK.manual = false; });   // back to fitting the page on its own
+    els.home.addEventListener('wheel', function (e) { e.stopPropagation(); }, { passive: true });   // the set-up screen scrolls; no zooming under it
+    initHomeLid();
     els.liveHintBtn.addEventListener('click', function () { openSetup(); });
     els.setup.addEventListener('wheel', function (e) { e.stopPropagation(); }, { passive: true });   // no zooming under the outline
     window.addEventListener('resize', function () { if (SETUP.open) renderSetup(CAM.status); if (HOME.open) renderHome(CAM.status); });
@@ -1711,7 +1726,7 @@
     if (FLY.W !== W || FLY.H !== H) { FLY.W = W; FLY.H = H; cv.width = Math.round(W * dpr); cv.height = Math.round(H * dpr); FLY.ctx = null; }
     var ctx = FLY.ctx || (FLY.ctx = cv.getContext('2d'));
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0); ctx.clearRect(0, 0, W, H);
-    var GO = 480, END = 1150;
+    var GO = 480, END = 1150, glow = themeRgb('--glow-rgb', '216,174,130');   // the theme's accent glow (style.css)
     FLY.items = FLY.items.filter(function (it) { return ts - it.t0 < END; });
     FLY.items.forEach(function (it) {
       var age = Math.max(0, ts - it.t0), k = clamp(age / GO, 0, 1), e = 1 - Math.pow(1 - k, 3), fade = age < GO ? 1 : 1 - (age - GO) / (END - GO);
@@ -1719,11 +1734,11 @@
       var pt = function (t) { var u = 1 - t; return [u * u * it.x0 + 2 * u * t * mx + t * t * it.x1, u * u * it.y0 + 2 * u * t * my + t * t * it.y1]; };
       ctx.beginPath();
       for (var i = 0; i <= 28; i++) { var p = pt(e * i / 28); if (i) ctx.lineTo(p[0], p[1]); else ctx.moveTo(p[0], p[1]); }
-      ctx.strokeStyle = 'rgba(216,174,130,' + (0.85 * fade).toFixed(3) + ')'; ctx.lineWidth = 1.5; ctx.stroke();
+      ctx.strokeStyle = 'rgba(' + glow + ',' + (0.85 * fade).toFixed(3) + ')'; ctx.lineWidth = 1.5; ctx.stroke();
       var h = pt(e);
-      ctx.save(); ctx.shadowColor = 'rgba(216,174,130,1)'; ctx.shadowBlur = 10;
+      ctx.save(); ctx.shadowColor = 'rgb(' + glow + ')'; ctx.shadowBlur = 10;
       ctx.beginPath(); ctx.arc(h[0], h[1], 3.2, 0, Math.PI * 2); ctx.fillStyle = 'rgba(255,244,232,' + fade.toFixed(3) + ')'; ctx.fill(); ctx.restore();
-      if (k >= 1) { var r = 6 + 22 * (age - GO) / (END - GO); ctx.beginPath(); ctx.arc(it.x1, it.y1, r, 0, Math.PI * 2); ctx.strokeStyle = 'rgba(216,174,130,' + (0.8 * fade).toFixed(3) + ')'; ctx.lineWidth = 1.5; ctx.stroke(); }
+      if (k >= 1) { var r = 6 + 22 * (age - GO) / (END - GO); ctx.beginPath(); ctx.arc(it.x1, it.y1, r, 0, Math.PI * 2); ctx.strokeStyle = 'rgba(' + glow + ',' + (0.8 * fade).toFixed(3) + ')'; ctx.lineWidth = 1.5; ctx.stroke(); }
     });
     FLY.raf = FLY.items.length ? requestAnimationFrame(flyLoop) : 0;
     if (!FLY.raf) ctx.clearRect(0, 0, W, H);

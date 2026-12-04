@@ -32,38 +32,42 @@ with the right values in 10–16 s, medium took about 30 s, and Sonnet misread a
    be read while this screen shows, since the picture has the room and you in it. The **Desk** button
    beside the zoom brings it back.
    **Scan layout.** Until the first drawing is read the camera fills the window and there is no
-   schematic. First the whole circuit has to be in view: a faint box with corner marks follows the
+   schematic. First the whole circuit has to be in view: a faint box with corner marks jumps onto the circuit at the first look and follows the
    circuit (its biggest connected piece of ink plus every piece touching it, so writing set apart from
    the drawing stays outside), and the pill says what is missing (*Show the whole circuit*, *Move closer*)
-   or counts down *hold still · 3, 2, 1*. Only the page really moving starts the 3 s over. Movement is
+   or counts down *Hold still · 2, 1*. Only the page really moving starts the 2 s over. Movement is
    judged from where the drawn lines are, never from brightness: the page has moved when ink is missing
    where the circuit was *and* ink has turned up where there was none (about 3.5% of the frame or more),
    on three looks within two seconds. A nudge of a few millimetres, a hand's shadow, a change of light or a
    blurred frame does not count; a shadow that hides part of the drawing only makes the picture wait until
    the drawing is back (after 1.5 s of that, or of the box changing shape because something was added, the
-   3 s start over on the circuit as it is then). Only drawn lines are ink for this step: a line has lighter
+   2 s start over on the circuit as it is then). Only drawn lines are ink for this step: a line has lighter
    paper on both of its sides, so the edge of a shadow, a hand or the page (dark on one side only) never
    stretches the box, and neither do specks or lines that run along the frame's border. The picture is
    taken on a look where nothing moved and all of the circuit is to be seen. Then the
    box flashes once, softly, and the picture is held: frames stop, and the read, the line and the camera's
-   zoom all stay on that picture and inside that box. After the hand-off the held picture becomes the
+   zoom all stay on that picture and inside that box. After the trace the held picture becomes the
    frozen one (editing and the notes on it); **Start over** goes back to the live camera. The first read
    is careful: the model thinks it through first (`careful` in the
    request: effort `CAREFUL_EFFORT`, default medium, with adaptive thinking), and nothing is drawn on the
-   camera until its whole answer is in; a small pill only says *Analyzing the circuit · 12 s*, then how
-   many parts and wires it has found. Then a brown line traces, slowly (a page takes 6 to 11 s), only the
+   camera until its whole answer is in; a small pill only says *Reading…*, then *Tracing* (no ticking
+   timers or counts). Then a brown line traces (a page takes 4 to 7 s), only the
    wires the model confirmed: for each wire it names, the cheapest path along the ink between the two
    parts it joins (a step off the ink costs six times as much, so small gaps in a hand-drawn line are
    bridged; a path that is mostly not ink is dropped), plus the ink of each joined part's own symbol.
-   Handwriting and stray marks are never traced. The line starts at the left and branches where the
-   circuit branches (each connected piece starts when a front moving left to right reaches its leftmost
-   point, then the line spreads along it pixel by pixel). If no wire can be followed on the ink (a dark
-   picture), the boxes still come one by one, left to right. The camera leans in on the line's tip.
-   Each part gets its target box (with its name and value) when the line reaches it. When the line has
-   covered every confirmed wire and every part has its box, the camera steps aside, small, and the
-   schematic takes most of the window: the wires fade in first, then each box is carried across, left to
-   right, and the part appears where it lands. Nothing else moves on its own (no status readout, event
-   log, twinkling marks or blinking). The camera only fills the window again after **Start over**.
+   Handwriting and stray marks are never traced. The line comes in from the outside: it starts at once at
+   every free end of the confirmed ink near the circuit's edge and at the ink nearest each corner of every
+   connected piece (never at a part's own symbol, whose stubs are line ends too), and the fronts run inward
+   along the wires, pixel by pixel, until they meet. If no wire can be followed on the ink (a dark
+   picture), the boxes still come one by one, left to right. The camera leans in gently on the line's tip.
+   As soon as the answer is in, the camera steps aside and the white schematic opens large beside it,
+   empty. When the line reaches a part (the ink nearest the part's centre), the part gets its target box
+   (its name, value and two to four words on what it does) and, at the same moment, appears on the
+   schematic, carried across by a short arc; a wire appears there once both of its ends are in. When the
+   line has covered every confirmed wire, anything it did not reach (a part out of view) and the junction
+   dots come in, and the camera shrinks a little further. Nothing else moves on its own (no status
+   readout, event log, twinkling marks or blinking). The camera only fills the window again after
+   **Start over**.
 1. **Live Desk View.** Put the paper on the desk in front of the Mac. Schemata runs the Mac's
    Desk View camera itself (the same top-down picture Apple's Desk View app shows, at its full 1920×1440),
    finds the sheet of paper in it and shows that sheet flattened, square-on and lightly sharpened, so the

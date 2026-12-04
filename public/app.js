@@ -439,13 +439,17 @@
     HPAGE.hits = 0; HPAGE.misses = 0; HPAGE.state = 'none'; HPAGE.uv = null;
     if (c) c.send({ cmd: 'view', v: 'setup' });
     state.zx = 0.5; state.zy = 0.5; setZoom(1); setFit(false);
-    els.viewfinder.classList.add('home'); els.home.hidden = false; els.shutterBtn.disabled = true;
+    els.viewfinder.classList.add('home'); els.home.hidden = false; els.shutterBtn.disabled = true; homeInert(true);
     renderHome(CAM.status);
+  }
+  function homeInert(on) {   // while the set-up screen covers the window, Tab stays in it: everything around it is inert
+    for (var e = els.home; e && e !== document.body; e = e.parentElement)
+      [].forEach.call(e.parentElement.children, function (x) { if (x !== e && !/^(SCRIPT|DIALOG)$/.test(x.tagName) && x.id !== 'settingsSheet') x.inert = on; });
   }
   function closeHome() {
     if (!HOME.open) return;
     HOME.open = false; HOME.done = true; HOME.wait = 'desk';
-    els.viewfinder.classList.remove('home'); els.home.hidden = true;
+    els.viewfinder.classList.remove('home'); els.home.hidden = true; homeInert(false);
     if (state.bitmap) { state.bitmap.close(); state.bitmap = null; }
     state.frames = 0; els.frame.width = els.frame.width;   // the set-up picture is gone from the screen before the desk arrives
     setFit(SETUP.done ? SETUP.warp : false);
@@ -587,7 +591,7 @@
     var cm = LID.view && LID.view.reach ? LID.view.reach() : null;
     var said = (lid == null ? 'Laptop screen angle not known yet.' : 'Laptop screen at ' + Math.round(lid) + ' degrees; best is about 90.')
       + (paperOk ? ' The camera sees the page.' : outside ? ' There is a page, outside what the camera sees.' : ' No page on the desk yet.')
-      + (cm ? ' You are about ' + cm + ' cm from the screen.' : '');
+      + (cm ? ' You are about ' + cm + ' cm from the screen.' : ' Nobody seen in front of the laptop yet.');
     if (els.homeLidView.getAttribute('aria-label') !== said) els.homeLidView.setAttribute('aria-label', said);
     HOMEK.target = paperOk ? clamp(HPAGE.uv.reduce(function (r, p) { return Math.max(r, 2 * Math.abs(p[0] - 0.5), 2 * Math.abs(p[1] - 0.5)); }, 0) + 0.12, 0.3, 1) : 1;
     if (!HOMEK.raf) HOMEK.raf = requestAnimationFrame(homeTick);

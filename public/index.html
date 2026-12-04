@@ -132,10 +132,16 @@
           <button class="btn small" id="clearBtn" title="Forget everything read so far and start a new drawing">Start over</button>
           <button class="btn small" id="undoBtn" hidden>Undo edits</button>
           <button class="btn small" id="simBtn" aria-pressed="false" title="Solve the circuit: voltages on every wire, current flowing along it (S)">Simulate</button>
-          <button class="btn small" id="spiceBtn" title="Save a SPICE netlist (.cir) for LTspice or ngspice">SPICE</button>
-          <button class="btn small" id="latexBtn" title="Export editable CircuiTikZ code">LaTeX</button>
-          <button class="btn small" id="svgBtn" title="Save the schematic as a vector drawing (.svg): sharp at any size; opens in Illustrator, Inkscape, Figma, Word and browsers">SVG</button>
-          <button class="btn small" id="pdfBtn" title="Save the schematic as a PDF, titled, on a Letter page" hidden>PDF</button>
+          <!-- the other ways to save it, in one menu so the toolbar fits a narrow window -->
+          <div class="menu" id="exportMenu">
+            <button class="btn small" id="exportBtn" aria-haspopup="menu" aria-expanded="false" aria-controls="exportList">Export<svg class="menu-caret" viewBox="0 0 10 6" width="10" height="6" aria-hidden="true"><path d="M1 1l4 4 4-4"/></svg></button>
+            <div class="menu-list" id="exportList" role="menu" aria-label="Export" hidden>
+              <button class="menu-item" role="menuitem" id="svgBtn" title="Save the schematic as a vector drawing (.svg): sharp at any size; opens in Illustrator, Inkscape, Figma, Word and browsers"><b>SVG</b><small>Vector drawing, sharp at any size</small></button>
+              <button class="menu-item" role="menuitem" id="pdfBtn" title="Save the schematic as a PDF, titled, on a Letter page" hidden><b>PDF</b><small>Titled, on a Letter page</small></button>
+              <button class="menu-item" role="menuitem" id="latexBtn" title="Export editable CircuiTikZ code"><b>LaTeX</b><small>Editable CircuiTikZ code</small></button>
+              <button class="menu-item" role="menuitem" id="spiceBtn" title="Save a SPICE netlist (.cir) for LTspice or ngspice"><b>SPICE</b><small>Netlist for LTspice or ngspice</small></button>
+            </div>
+          </div>
           <button class="btn small primary" id="pngBtn">Save PNG</button>
         </div>
       </div>

@@ -207,9 +207,29 @@ main { max-width: 1400px; margin: 0 auto; padding: 16px 18px 0; display: grid; g
 /* schematic panel */
 .result-h { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; padding: 12px 14px; border-bottom: 1px solid var(--line); }
 .result-t { min-width: 0; }
+/* a narrow schematic panel: the title on its own line, the buttons under it (they'd squash it to "Voltage di…") */
+.panel.result { container-type: inline-size; }
+@container (max-width: 560px) {
+  .result-h { flex-direction: column; align-items: stretch; gap: 10px; }
+  .result-h .tools { justify-content: flex-start; }
+}
 .result-h h2 { margin: 0; font-size: 14px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .meta { color: var(--muted); font-size: 12px; margin-top: 2px; }
 .tools { display: flex; gap: 6px; flex-wrap: wrap; justify-content: flex-end; flex: 0 1 auto; }
+/* Export: SVG, PDF, LaTeX and SPICE in one small menu under its button */
+.menu { position: relative; display: inline-flex; }
+.menu-caret { margin-left: 7px; vertical-align: 1px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; transition: transform .15s; }
+#exportBtn[aria-expanded="true"] { border-color: var(--accent); }
+#exportBtn[aria-expanded="true"] .menu-caret { transform: rotate(180deg); }
+.menu-list { position: absolute; right: 0; top: calc(100% + 6px); z-index: 30; min-width: 236px; padding: 5px; display: flex; flex-direction: column; gap: 2px;
+  background: var(--panel); border: 1px solid var(--line2); border-radius: 11px; box-shadow: 0 12px 32px rgba(var(--scrim-rgb),.35); }
+.menu-list[hidden] { display: none; }
+.menu-item { display: flex; flex-direction: column; align-items: flex-start; gap: 1px; width: 100%; padding: 7px 10px; border: 0; border-radius: 7px; background: none; color: var(--text); text-align: left; cursor: pointer; }
+.menu-item[hidden] { display: none; }
+.menu-item b { font-size: 13px; font-weight: 600; }
+.menu-item small { font-size: 11.5px; color: var(--muted); }
+.menu-item:hover, .menu-item:focus-visible { background: rgba(var(--accent-rgb),.14); outline: none; }
+.menu-item:disabled { opacity: .45; cursor: default; background: none; }
 .editbar { display: flex; align-items: center; gap: 8px; padding: 8px 14px; border-bottom: 1px solid var(--line); background: var(--panel2); font-size: 12.5px; }
 .editbar label { display: flex; align-items: center; gap: 6px; color: var(--muted); }
 .editbar select, .insp-tools select, .insp-tools input { background: var(--bg); border: 1px solid var(--line2); border-radius: 7px; padding: 5px 8px; color: var(--text); font-size: 12.5px; }

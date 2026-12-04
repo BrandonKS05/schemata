@@ -3031,6 +3031,7 @@
     els.pngBtn.addEventListener('click', savePng);
     els.svgBtn.addEventListener('click', saveSvg);
     els.pdfBtn.hidden = !(desktop && desktop.exportPdf);
+    initExportMenu();
     els.pdfBtn.addEventListener('click', savePdf);
     initLatexExport();
     initSim();
@@ -3249,6 +3250,36 @@
     els.simBtn.setAttribute('aria-pressed', state.sim ? 'true' : 'false');
   }
 
+  // Export menu: SVG / PDF / LaTeX / SPICE under one button. Each item keeps its own click handler; the menu only
+  // opens, closes (pick, Escape, click elsewhere) and moves focus with the arrow keys.
+  function initExportMenu() {
+    var btn = document.getElementById('exportBtn'), list = document.getElementById('exportList');
+    if (!btn || !list) return;
+    var items = function () { return [].slice.call(list.querySelectorAll('.menu-item')).filter(function (b) { return !b.hidden && !b.disabled; }); };
+    function open(focusFirst) {
+      list.hidden = false; btn.setAttribute('aria-expanded', 'true');
+      if (focusFirst) { var it = items(); if (it[0]) it[0].focus(); }
+    }
+    function close(refocus) {
+      if (list.hidden) return;
+      list.hidden = true; btn.setAttribute('aria-expanded', 'false');
+      if (refocus) btn.focus();
+    }
+    btn.addEventListener('click', function () { if (list.hidden) open(false); else close(false); });
+    btn.addEventListener('keydown', function (e) {
+      if (e.key === 'ArrowDown') { e.preventDefault(); open(true); }
+      else if (e.key === 'Escape' && !list.hidden) { e.preventDefault(); e.stopPropagation(); close(true); }
+    });
+    list.addEventListener('click', function (e) { if (e.target.closest('.menu-item')) close(false); });   // after the item's own handler
+    list.addEventListener('keydown', function (e) {
+      var it = items(), i = it.indexOf(document.activeElement);
+      if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); var n = it.length; if (n) it[(i + (e.key === 'ArrowDown' ? 1 : n - 1)) % n].focus(); }
+      else if (e.key === 'Home' || e.key === 'End') { e.preventDefault(); if (it.length) it[e.key === 'Home' ? 0 : it.length - 1].focus(); }
+      else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); close(true); }
+      else if (e.key === 'Tab') close(false);
+    });
+    document.addEventListener('pointerdown', function (e) { if (!list.hidden && !e.target.closest('#exportMenu')) close(false); });
+  }
   function savePng() {
     if (!state.circuit || !comps().length) { toast('Nothing to save yet'); return; }
     var d = Schematic.render(state.circuit);

@@ -32,22 +32,22 @@ with the right values in 10–16 s, medium took about 30 s, and Sonnet misread a
    be read while this screen shows, since the picture has the room and you in it. The **Desk** button
    beside the zoom brings it back.
    **Scan layout.** Until the first drawing is read the camera fills the window and there is no
-   schematic. First the whole circuit has to be in view: a faint box with corner marks follows the
+   schematic. First the whole circuit has to be in view: a faint box with corner marks jumps onto the circuit at the first look and follows the
    circuit (its biggest connected piece of ink plus every piece touching it, so writing set apart from
    the drawing stays outside), and the pill says what is missing (*Show the whole circuit*, *Move closer*)
-   or counts down *hold still · 3, 2, 1*. Only the page really moving starts the 3 s over. Movement is
+   or counts down *Hold still · 2, 1*. Only the page really moving starts the 2 s over. Movement is
    judged from where the drawn lines are, never from brightness: the page has moved when ink is missing
    where the circuit was *and* ink has turned up where there was none (about 3.5% of the frame or more),
    on three looks within two seconds. A nudge of a few millimetres, a hand's shadow, a change of light or a
    blurred frame does not count; a shadow that hides part of the drawing only makes the picture wait until
    the drawing is back (after 4 s of that, or 1.5 s of the box changing shape because something was added,
-   the 3 s start over on the circuit as it is then; after two such fresh starts in a row the next 3 s run
+   the 2 s start over on the circuit as it is then; after two such fresh starts in a row the next 2 s run
    through whatever the picture does, so a busy desk still gets read). Only drawn lines are ink for this step: a line has lighter
    paper on both of its sides, so the edge of a shadow, a hand or the page (dark on one side only) never
    stretches the box, and neither do specks or lines that run along the frame's border. The picture is
    taken on a look where nothing moved and all of the circuit is to be seen. Then the
    box flashes once, softly, and the picture is held: frames stop, and the read, the line and the camera's
-   zoom all stay on that picture and inside that box. After the hand-off the held picture becomes the
+   zoom all stay on that picture and inside that box. After the trace the held picture becomes the
    frozen one (editing and the notes on it); **Start over** goes back to the live camera. The first read
    is quick and shown live. It runs in fast mode with a lean answer (see *The first read* below): on
    three test drawings it took about 3 s instead of 14 s, at about 1.2 times the price, with the same
@@ -67,10 +67,21 @@ with the right values in 10–16 s, medium took about 30 s, and Sonnet misread a
    Parts and wires often arrive in a burst, so they are shown one after another at a steady pace (faster
    when many are waiting). Pointing at a part, in the picture, the list or the small schematic, marks it
    in all three. When the answer is in and the last line has run, the card shows the circuit's title
-   and the read time, then the camera steps aside, small, and the schematic takes most of the window:
-   the wires fade in first, then each box is carried across, left to right, and the part appears where
-   it lands. Nothing else moves on its own (no status readout, event
-   log, twinkling marks or blinking). The camera only fills the window again after **Start over**.
+   and the read time and slides away, and the **trace** starts: the camera steps aside and the white
+   schematic opens large beside it, empty, while a brown line (a page takes 4 to 7 s) comes in from the
+   circuit's four corners (the ink nearest each, never a part's own symbol) and runs along every line of
+   the circuit: every connected stroke inside the box that touches a wire the model named or a part, or
+   is long enough to be a line rather than a letter, so the writing stays out. A step across blank paper
+   costs four times a step along the ink, so the line jumps the small gaps of a hand-drawn line. When it
+   reaches a part (the ink nearest the part's centre), the part gets its target box (its name, value and
+   two to four words on what it does) and, at the same moment, appears on the schematic, carried across
+   by a short arc; a wire appears there once both of its ends are in. When the line has covered the
+   drawing, anything it did not reach (a part out of view) and the junction dots come in, and the camera
+   shrinks a little further. Each label takes a free place around its box (a corner, beside, above or below),
+   never over another; with more than six boxes up, only the four reached last keep their few words. The pill
+   only ever says a few steady words (*Hold still · 2, 1*), and steps aside with the zoom bar during the trace.
+   Nothing else moves on its own (no status readout, event log, twinkling marks or blinking). The camera
+   only fills the window again after **Start over**.
 1. **Live Desk View.** Put the paper on the desk in front of the Mac. Schemata runs the Mac's
    Desk View camera itself (the same top-down picture Apple's Desk View app shows, at its full 1920×1440),
    finds the sheet of paper in it and shows that sheet flattened, square-on and lightly sharpened, so the
@@ -183,7 +194,17 @@ pushes any canvas or video into the viewfinder as if it were a camera frame (cal
 page sees a still picture), `window.__cs.scanNow()` forces a read, `window.__cs.state` exposes the state
 and `window.__cs.TR` the tracer.
 
-**HUD.** Each part comes back with a `role` (three to seven words on what it does, asked for in
+**Values to check.** Each part also comes back with `unclear`: empty when the model read it with certainty, else
+what it is unsure of in a few words ("2k or 7k?", "unit cut off", "diode or LED?"). Such a part is amber: its
+target box says what to check in place of its role, its label on the schematic carries a "?", the header counts
+"N to check" (a click selects the next one), and the inspector shows the note with a **Looks right** button. Typing a value in clears it too.
+Exports (PNG, LaTeX) never show the marks. The notes' worked answer names any value it had to assume this way.
+After a hand edit that changes the circuit (a part, a value or a wire; not moving things around), the notes dim
+and say so, and their header, pinned at the top, offers **Update** to write them again for the schematic as it is.
+Every part named in the notes or the chat (RD, C1, or `$R_D$` and `$R_D = 2\,\text{k}\Omega$` in the math) is a
+link: pointing at it lights the part on the schematic, clicking it selects the part for editing.
+
+**HUD.** Each part comes back with a `role` (two to four words on what it does, shown under its target box, asked for in
 `lib/prompt.js` and part of `CIRCUIT_SCHEMA`), which the inspector and the schematic tooltips show. `Trace.Tracer.features()` in `public/trace.js` finds the skeleton's line
 ends and junctions (by crossing number) for the twinkling marks and the "nodes / ends" counts;
 `renderHud`, `hudTick` and `hudLog` in `public/app.js` drive the status block and the console strip,

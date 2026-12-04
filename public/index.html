@@ -221,11 +221,11 @@
         <h3 class="set-h">Anthropic</h3>
         <label class="field">API key
           <span class="key-row">
-            <input id="setKey" type="password" autocomplete="off" spellcheck="false" placeholder="sk-ant-…">
+            <input id="setKey" type="password" autocomplete="off" spellcheck="false" placeholder="sk-ant-…" aria-describedby="keyHint">
             <button class="btn small" id="setTest" type="button" title="Check the key with Anthropic (no tokens are used)">Test</button>
           </span>
         </label>
-        <div class="key-hint" id="keyHint" role="status" hidden>Anthropic keys usually start with “sk-ant-”. Check you copied all of it; you can still save it as it is.</div>
+        <div class="key-hint" id="keyHint" role="status" hidden>Anthropic keys start with “sk-ant-”. Check you copied all of it: Save works once it looks like one.</div>
         <div class="sub key-status"><span id="keyStatus"></span> <button class="link" id="setRemove" hidden>Remove key</button></div>
         <div class="key-test" id="keyTest" hidden></div>
 
@@ -330,6 +330,7 @@
   <script src="/latex-export.js"></script>
   <script src="/lid-angle-view.js"></script>
   <script src="/vendor/katex/katex.min.js"></script>
+  <script src="/keyshape.js"></script>
   <script src="/app.js"></script>
 </body>
 </html>

@@ -3474,7 +3474,7 @@
     $('#setKey').placeholder = st.hasKey ? 'Leave blank to keep the saved key' : 'sk-ant-…';
     $('#keyStatus').textContent = st.hasKey ? 'Saved key ending in ' + st.keyHint.slice(-4) + (st.keyFromConfig ? '' : ' (from the environment)') : 'No key saved yet';
     $('#setRemove').hidden = !st.keyFromConfig;
-    $('#keySteps').hidden = !!st.hasKey; $('#keyHint').hidden = true;
+    $('#keySteps').hidden = !!st.hasKey; $('#keyHint').hidden = true; $('#setSave').disabled = false;
     if (state.noKey !== !st.hasKey) { state.noKey = !st.hasKey; renderPaper(); }
     $('#setFast').checked = st.fastFirst !== false;
     $('#setThinking').checked = st.showThinking !== false;
@@ -3502,7 +3502,8 @@
     if (wordsOn !== !!state.words) setWords(wordsOn);
     else if (notesOn && state.frozen && comps().length && !state.description && !state.describing) describe();
     renderDesc();
-    var key = $('#setKey').value.trim();
+    var key = KeyShape.clean($('#setKey').value);
+    if (key && !KeyShape.ok(key)) { $('#keyHint').hidden = false; $('#setKey').focus(); return; }   // Enter while the key can't be saved
     if (key) patch.key = key;
     desktop.saveSettings(patch).then(function (st) {
       renderSettings(st, null); closeSettings(); showError(null);
@@ -3523,7 +3524,7 @@
   function testKey() {
     var btn = $('#setTest');
     btn.disabled = true; showKeyTest({ busy: true, message: 'Checking with Anthropic…' });
-    desktop.testKey($('#setKey').value.trim(), $('#setModel').value)
+    desktop.testKey(KeyShape.clean($('#setKey').value), $('#setModel').value)
       .then(showKeyTest)
       .catch(function (e) { showKeyTest({ ok: false, message: e && e.message || 'Could not check the key' }); })
       .then(function () { btn.disabled = false; });
@@ -3537,7 +3538,7 @@
     $('#setSave').addEventListener('click', saveSettings);
     $('#setTest').addEventListener('click', testKey);
     $('#setReveal').addEventListener('click', function () { desktop.revealConfig(); });
-    $('#setKey').addEventListener('input', function () { showKeyTest(null); var v = this.value.trim(); $('#keyHint').hidden = !v || /^sk-ant-/.test(v); });   // a hint only: never blocks saving
+    $('#setKey').addEventListener('input', function () { showKeyTest(null); var v = KeyShape.clean(this.value), bad = !!v && !KeyShape.ok(v); $('#keyHint').hidden = !bad; $('#setSave').disabled = bad; });   // the main process saves only this shape
     els.paper.addEventListener('click', function (e) { if (e.target.closest('[data-open-settings]')) openSettings(null); });
     $('#setKey').addEventListener('keydown', function (e) { if (e.key === 'Enter') saveSettings(); });
     els.privacyBtn.addEventListener('click', function () { desktop.openPrivacy(state.source === 'camera' ? 'camera' : 'screen'); });

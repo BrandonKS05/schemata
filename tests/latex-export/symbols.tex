@@ -1,0 +1,86 @@
+\documentclass[a4paper]{article}
+\usepackage[margin=12mm]{geometry}
+\usepackage[american]{circuitikz}
+\pagestyle{empty}
+
+% Reference drawings, not generated application output. Pin labels make polarity
+% and the correspondence with Schemata's pins visible during review.
+\newcommand{\bipoleexample}[1]{%
+  \coordinate (pinone) at (-1.08,0);
+  \coordinate (pintwo) at (1.08,0);
+  \begin{scope}[reset cm]
+    \draw (pinone) to[#1] (pintwo);
+  \end{scope}}
+\newcommand{\pinmark}[3]{\node[font=\tiny,inner sep=1pt,fill=white] at (#1,#2) {#3};}
+\newcommand{\pairmarks}{\pinmark{-1.08}{0}{1}\pinmark{1.08}{0}{2}}
+\newcommand{\bipole}[1]{\bipoleexample{#1}\pairmarks}
+\newcommand{\bjt}[2]{%
+  \node[#1,transform shape,#2] (part) at (0,0) {};
+  \draw (part.B) -- (-1.08,0);
+  \draw (part.C) -- (0,1.08);
+  \draw (part.E) -- (0,-1.08);
+  \pinmark{-1.08}{0}{b}\pinmark{0}{1.08}{c}\pinmark{0}{-1.08}{e}}
+\newcommand{\fet}[2]{%
+  \node[#1,transform shape,#2] (part) at (0,0) {};
+  \draw (part.G) -- (-1.08,0);
+  \draw (part.D) -- (0,1.08);
+  \draw (part.S) -- (0,-1.08);
+  \pinmark{-1.08}{0}{g}\pinmark{0}{1.08}{d}\pinmark{0}{-1.08}{s}}
+\newcommand{\tile}[4]{%
+  \begin{scope}[shift={(#1,#2)}]
+    \begin{scope}[rotate=-\angle]
+      #4
+    \end{scope}
+    \node[font=\small] at (0,-1.40) {\texttt{#3}};
+  \end{scope}}
+
+\begin{document}
+\foreach \angle in {0,90,180,270}{%
+  \noindent\textbf{Schemata symbol reference: \angle\ degrees}\\[2mm]
+  \centering
+  \begin{circuitikz}[american]
+    \ctikzset{voltage dir/noold,bipoles/length=1.4cm,sources/symbol/sign rotation=auto}
+    \tile{0}{0}{resistor}{\bipole{R}}
+    \tile{4}{0}{potentiometer}{\bipoleexample{pR,name=pot}\draw (pot.wiper) -- (0,1.08);\pairmarks\pinmark{0}{1.08}{w}}
+    \tile{8}{0}{capacitor}{\bipole{C}}
+    \tile{12}{0}{capacitor\_polarized}{\bipole{eC}}
+    \tile{0}{-3.0}{inductor}{\bipole{L}}
+    \tile{4}{-3.0}{diode}{\bipole{D}}
+    \tile{8}{-3.0}{led}{\bipole{leD}}
+    \tile{12}{-3.0}{zener}{\bipole{zD}}
+    \tile{0}{-6.0}{battery}{\bipole{battery}}
+    \tile{4}{-6.0}{voltage\_source}{\bipole{V}}
+    \tile{8}{-6.0}{ac\_source}{\bipole{sV}}
+    \tile{12}{-6.0}{current\_source}{\bipole{I}}
+    \tile{0}{-9.0}{ground}{\node[ground,transform shape] at (0,0) {};\draw (0,0) -- (0,0.5);\pinmark{0}{0}{1}}
+    \tile{4}{-9.0}{switch}{\bipole{nos}}
+    \tile{8}{-9.0}{lamp}{\bipole{lamp}}
+    \tile{12}{-9.0}{fuse}{\bipole{fuse}}
+    \tile{0}{-12.0}{voltmeter}{\bipole{rmeter,t=V}}
+    \tile{4}{-12.0}{ammeter}{\bipole{rmeter,t=A}}
+    \tile{8}{-12.0}{opamp}{%
+      \node[op amp,noinv input down,transform shape] (amp) at (0,0) {};
+      \draw (amp.-) -- (-1.08,0.45);
+      \draw (amp.+) -- (-1.08,-0.45);
+      \draw (amp.out) -- (1.08,0);
+      \draw (amp.up) -- (0,1.08);
+      \draw (amp.down) -- (0,-1.08);
+      \pinmark{-1.08}{0.45}{inn}\pinmark{-1.08}{-0.45}{inp}
+      \pinmark{1.08}{0}{out}\pinmark{0}{1.08}{vp}\pinmark{0}{-1.08}{vn}}
+    \tile{12}{-12.0}{npn}{\bjt{npn}{}}
+    \tile{0}{-15.0}{pnp}{\bjt{pnp}{yscale=-1}}
+    \tile{4}{-15.0}{nmos}{\fet{nmos}{}}
+    \tile{8}{-15.0}{pmos}{\fet{pmos}{yscale=-1}}
+    \tile{12}{-15.0}{junction}{\draw (-0.6,0) -- (0.6,0);\fill (0,0) circle[radius=1.4pt];}
+    \tile{0}{-18.0}{node}{\draw (-0.6,0) -- (0.6,0);\coordinate (net) at (0,0);}
+    \tile{4}{-18.0}{terminal}{\draw (-0.6,0) -- (0,0);\draw[fill=white] (0,0) circle[radius=1.8pt];}
+    \tile{8}{-18.0}{supply}{\draw (0,0) -- (0,0.72) (-0.288,0.468) -- (0.288,0.972);}
+    \tile{12}{-18.0}{supply\_bar}{\draw (0,0) -- (0,0.72) (-0.396,0.72) -- (0.396,0.72);}
+    \tile{0}{-21.0}{supply\_circle}{\draw (0,0) -- (0,0.558);\draw (0,0.72) circle[radius=0.162cm];}
+    \tile{4}{-21.0}{supply\_arrow}{\draw[->] (0,0) -- (0,0.864);}
+    \tile{8}{-21.0}{other}{\bipole{generic}}
+    \tile{12}{-21.0}{escaped text}{\node[align=center,font=\small] {R\_1 \& 10\% \\ 330\,\ensuremath{\Omega} \\ 10\,\ensuremath{\mu}F};}
+  \end{circuitikz}\par
+  \ifnum\angle<270\clearpage\fi
+}
+\end{document}

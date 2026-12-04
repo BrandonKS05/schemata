@@ -167,7 +167,8 @@
   function labelSize(l) { return Math.max(1.6, Math.min(6, 2.4 * (num(l.size, 1) || 1))); }
 
   // ---- labels (global coordinates, never rotated)
-  function labelsFor(c) {
+  function labelsFor(c, drawText) {
+    drawText = drawText || text;
     var r = c.rotation, vertical = r === 90 || r === 270;
     var id = c.id, val = c.value ? String(c.value) : '';
     var idStyle = { 'font-weight': '700', 'font-size': u(2.6) };
@@ -175,30 +176,30 @@
     var start = { 'text-anchor': 'start' }, end = { 'text-anchor': 'end' };
     switch (c.type) {
       case 'junction': case 'ground': return '';
-      case 'node': return text(c.x + 1.4, c.y - 1.3, val || id, Object.assign({}, idStyle, start));
+      case 'node': return drawText(c.x + 1.4, c.y - 1.3, val || id, Object.assign({}, idStyle, start));
       case 'terminal':
-        return r === 180 ? text(c.x - 2, c.y + 0.9, val || id, Object.assign({}, idStyle, end)) : text(c.x + 2, c.y + 0.9, val || id, Object.assign({}, idStyle, start));
+        return r === 180 ? drawText(c.x - 2, c.y + 0.9, val || id, Object.assign({}, idStyle, end)) : drawText(c.x + 2, c.y + 0.9, val || id, Object.assign({}, idStyle, start));
       case 'supply': case 'supply_bar': case 'supply_circle': case 'supply_arrow':
-        return r === 180 ? text(c.x + 2.2, c.y + 5.4, val || id, Object.assign({}, idStyle, start)) : text(c.x + 2.2, c.y - 3.4, val || id, Object.assign({}, idStyle, start));
+        return r === 180 ? drawText(c.x + 2.2, c.y + 5.4, val || id, Object.assign({}, idStyle, start)) : drawText(c.x + 2.2, c.y - 3.4, val || id, Object.assign({}, idStyle, start));
       case 'opamp':
-        return text(c.x + 1.6, c.y - 5.6, id, Object.assign({}, idStyle, start)) + text(c.x + 1.6, c.y + 7.4, val, Object.assign({}, valStyle, start));
+        return drawText(c.x + 1.6, c.y - 5.6, id, Object.assign({}, idStyle, start)) + drawText(c.x + 1.6, c.y + 7.4, val, Object.assign({}, valStyle, start));
       case 'npn': case 'pnp': case 'nmos': case 'pmos':
-        return text(c.x + 4.4, c.y - 1.2, id, Object.assign({}, idStyle, start)) + text(c.x + 4.4, c.y + 2.2, val, Object.assign({}, valStyle, start));
+        return drawText(c.x + 4.4, c.y - 1.2, id, Object.assign({}, idStyle, start)) + drawText(c.x + 4.4, c.y + 2.2, val, Object.assign({}, valStyle, start));
       case 'potentiometer':
-        if (r === 0) return text(c.x, c.y + 4.8, id, idStyle) + text(c.x, c.y + 7.4, val, valStyle);
-        if (r === 180) return text(c.x, c.y - 6.4, id, idStyle) + text(c.x, c.y - 3.8, val, valStyle);
-        if (r === 90) return text(c.x - 4.4, c.y - 0.8, id, Object.assign({}, idStyle, end)) + text(c.x - 4.4, c.y + 2.4, val, Object.assign({}, valStyle, end));
-        return text(c.x + 4.4, c.y - 0.8, id, Object.assign({}, idStyle, start)) + text(c.x + 4.4, c.y + 2.4, val, Object.assign({}, valStyle, start));
+        if (r === 0) return drawText(c.x, c.y + 4.8, id, idStyle) + drawText(c.x, c.y + 7.4, val, valStyle);
+        if (r === 180) return drawText(c.x, c.y - 6.4, id, idStyle) + drawText(c.x, c.y - 3.8, val, valStyle);
+        if (r === 90) return drawText(c.x - 4.4, c.y - 0.8, id, Object.assign({}, idStyle, end)) + drawText(c.x - 4.4, c.y + 2.4, val, Object.assign({}, valStyle, end));
+        return drawText(c.x + 4.4, c.y - 0.8, id, Object.assign({}, idStyle, start)) + drawText(c.x + 4.4, c.y + 2.4, val, Object.assign({}, valStyle, start));
       case 'other':
-        return vertical ? text(c.x + 4.4, c.y + 0.8, val, Object.assign({}, valStyle, start)) : text(c.x, c.y + 5.2, val, valStyle);
+        return vertical ? drawText(c.x + 4.4, c.y + 0.8, val, Object.assign({}, valStyle, start)) : drawText(c.x, c.y + 5.2, val, valStyle);
       case 'led':
         // The light arrows sit top-right at rotation 0, so keep the text away from them.
-        if (vertical) return text(c.x + 6.6, c.y - 0.8, id, Object.assign({}, idStyle, start)) + text(c.x + 6.6, c.y + 2.4, val, Object.assign({}, valStyle, start));
-        if (r === 180) return text(c.x, c.y - 6.2, id, idStyle) + text(c.x, c.y - 3.6, val, valStyle);
-        return text(c.x, c.y + 5.4, id, idStyle) + text(c.x, c.y + 8, val, valStyle);
+        if (vertical) return drawText(c.x + 6.6, c.y - 0.8, id, Object.assign({}, idStyle, start)) + drawText(c.x + 6.6, c.y + 2.4, val, Object.assign({}, valStyle, start));
+        if (r === 180) return drawText(c.x, c.y - 6.2, id, idStyle) + drawText(c.x, c.y - 3.6, val, valStyle);
+        return drawText(c.x, c.y + 5.4, id, idStyle) + drawText(c.x, c.y + 8, val, valStyle);
       default:
-        if (vertical) return text(c.x + 4.4, c.y - 0.8, id, Object.assign({}, idStyle, start)) + text(c.x + 4.4, c.y + 2.4, val, Object.assign({}, valStyle, start));
-        return text(c.x, c.y - 3.4, id, idStyle) + text(c.x, c.y + 5.2, val, valStyle);
+        if (vertical) return drawText(c.x + 4.4, c.y - 0.8, id, Object.assign({}, idStyle, start)) + drawText(c.x + 4.4, c.y + 2.4, val, Object.assign({}, valStyle, start));
+        return drawText(c.x, c.y - 3.4, id, idStyle) + drawText(c.x, c.y + 5.2, val, valStyle);
     }
   }
 
@@ -264,12 +265,16 @@
     var labels = circuit && Array.isArray(circuit.labels) ? circuit.labels : [];
     var problems = [];
     var byId = {};
-    var list = [];
+    var list = [], exportWarnings = [];
     comps.forEach(function (raw, i) {
       if (!raw || typeof raw !== 'object') return;
       var id = String(raw.id || ('X' + (i + 1)));
       var c = { id: id, type: PINS[raw.type] ? raw.type : 'other', value: raw.value == null ? '' : String(raw.value), x: num(raw.x, 50), y: num(raw.y, 50), rotation: normRot(raw.rotation), notes: raw.notes || '' };
       if (!PINS[raw.type] && raw.type) c.value = c.value || String(raw.type);
+      if (opts.exportGeometry) {
+        if (Object.prototype.hasOwnProperty.call(byId, id.toLowerCase())) exportWarnings.push('Duplicate component ID: ' + id);
+        if (!PINS[raw.type] && raw.type) exportWarnings.push('Unknown component type for ' + id + ': ' + raw.type);
+      }
       byId[id.toLowerCase()] = c;
       list.push(c);
     });
@@ -354,10 +359,14 @@
         rect(-hit, -hit, 2 * hit, 2 * hit, { 'class': 'hit', fill: 'transparent', stroke: 'none' }) + draw(c, used[c.id] || {}) + '</g>');
       out.push('<g class="lbl" data-id="' + esc(c.id) + '">' + labelsFor(c) + '</g>');
     });
+    var connectionDots = [];
     Object.keys(counts).forEach(function (key) {
       var e = pinAt[key], n = counts[key];
       var dot = e.comp.type === 'junction' || e.comp.type === 'node' ? n >= 3 : n >= 2;
-      if (dot) out.push(circle(e.x, e.y, 0.7, { fill: INK, stroke: 'none' }));
+      if (dot) {
+        out.push(circle(e.x, e.y, 0.7, { fill: INK, stroke: 'none' }));
+        if (opts.exportGeometry) connectionDots.push({ x: e.x, y: e.y });
+      }
     });
     // The page's other writing (titles, notes, equations): plain text where it sits, a group per line for the editor.
     labels.forEach(function (l, i) {
@@ -370,7 +379,41 @@
 
     var svg = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="' + vx + ' ' + vy + ' ' + vw + ' ' + vh + '" width="' + vw + '" height="' + vh + '" font-family=\'' + FONT + '\'>' +
       '<g fill="none" stroke="' + INK + '" stroke-width="' + STROKE + '" stroke-linecap="round" stroke-linejoin="round">' + out.join('') + '</g></svg>';
-    return { svg: svg, width: vw, height: vh, problems: problems, nets: nets, componentCount: list.length, wireCount: polylines.length };
+    var result = { svg: svg, width: vw, height: vh, problems: problems, nets: nets, componentCount: list.length, wireCount: polylines.length };
+    if (opts.exportGeometry) {
+      var indices = new Map(list.map(function (c, i) { return [c, i]; }));
+      function ref(e) { return { component: indices.get(e.comp), pin: e.pin }; }
+      result.geometry = {
+        components: list.map(function (c) {
+          var componentLabels = [];
+          labelsFor(c, function (x, y, value, style) {
+            if (value !== '' && value != null) componentLabels.push({
+              x: x, y: y, text: String(value), size: style['font-size'] / U,
+              anchor: style['text-anchor'] || 'middle', bold: style['font-weight'] === '700',
+            });
+            return '';
+          });
+          return {
+            id: c.id, type: c.type, x: c.x, y: c.y, rotation: c.rotation,
+            pins: Object.keys(PINS[c.type]).map(function (name) {
+              var local = PINS[c.type][name], p = rot(local, c.rotation);
+              return { name: name, x: c.x + p.x, y: c.y + p.y, direction: rotDir(local.d, c.rotation) };
+            }),
+            labels: componentLabels,
+          };
+        }),
+        wires: polylines.map(function (pl, i) {
+          return { from: ref(wireEnds[i][0]), to: ref(wireEnds[i][1]), points: pl.pts };
+        }),
+        connectionDots: connectionDots,
+        labels: labels.filter(function (l) { return l && isFinite(+l.x) && isFinite(+l.y) && l.text; }).map(function (l) {
+          var fs = labelSize(l);
+          return { x: +l.x, y: +l.y + fs * 0.35, text: String(l.text), size: fs, anchor: 'middle', bold: num(l.size, 1) >= 1.5 };
+        }),
+        warnings: exportWarnings.concat(problems),
+      };
+    }
+    return result;
   }
 
   // ---- resistor colour bands
@@ -399,5 +442,7 @@
     return s;
   }
 
-  global.Schematic = { render: render, renderResistorBands: renderResistorBands, PINS: PINS };
+  function exportGeometry(circuit) { return render(circuit, { exportGeometry: true }).geometry; }
+
+  global.Schematic = { render: render, renderResistorBands: renderResistorBands, PINS: PINS, exportGeometry: exportGeometry };
 })(typeof window !== 'undefined' ? window : globalThis);

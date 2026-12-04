@@ -1,0 +1,25 @@
+% Hand-authored template smoke test, not generated OCaml output.
+\documentclass{article}
+\usepackage[american]{circuitikz}
+\begin{document}
+\begin{circuitikz}[american]
+  \ctikzset{voltage dir/noold,bipoles/length=1.4cm,
+    sources/symbol/sign rotation=auto}
+  \begin{scope}[shift={(2,2)},rotate=-90]
+    \node[pnp,yscale=-1,transform shape] (part0) at (0,0) {};
+  \end{scope}
+  \draw (part0.B) -- (2,3.08);
+  \draw (part0.C) -- (3.08,2);
+  \draw (part0.E) -- (0.92,2);
+  \begin{scope}[shift={(5,2)},rotate=-270]
+    \node[pmos,yscale=-1,transform shape] (part1) at (0,0) {};
+  \end{scope}
+  \draw (part1.G) -- (5,0.92);
+  \draw (part1.D) -- (3.92,2);
+  \draw (part1.S) -- (6.08,2);
+  \draw (1,0) to[pR,name=part2] (3.16,0);
+  \draw (part2.wiper) -- (2.08,1.08);
+  \node[anchor=base west,inner sep=0pt,font={\fontsize{9.6}{11.52}\selectfont\bfseries}] at (0,-1) {330 \ensuremath{\Omega} \& 5\% \textbackslash{}end\{circuitikz\}};
+  \node[anchor=base,inner sep=0pt,font={\fontsize{9.6}{11.52}\selectfont}] at (3,-2) {2\ensuremath{^{2}} \ensuremath{\le} 10 \ensuremath{\mu}F \textasciicircum{} \textasciitilde{} \textless{} \textgreater{}};
+\end{circuitikz}
+\end{document}

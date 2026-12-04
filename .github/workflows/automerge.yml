@@ -62,7 +62,13 @@ jobs:
             if [ "$(jq -r .head.repo.full_name <<<"$pr")" != "$GH_REPO" ]; then echo "#$n: branch is not in this repository, skipped"; continue; fi
             if [ "$(jq -r .draft <<<"$pr")" = true ]; then echo "#$n: draft, skipped"; continue; fi
             if ! jq -e '[.labels[].name] | index("automerge")' <<<"$pr" >/dev/null; then echo "#$n: no automerge label, skipped"; continue; fi
-            if gh api --paginate "repos/$GH_REPO/pulls/$n/files?per_page=100" --jq '.[].filename' | grep -q '^\.github/workflows/'; then
+            # the whole list first (a failed call stops the job: set -e), then look in it; a list shorter than the pull
+            # request's own count (the files API stops at 3000) is not trusted
+            files=$(gh api --paginate "repos/$GH_REPO/pulls/$n/files?per_page=100" --jq '.[].filename')
+            if [ "$(grep -c . <<<"$files" || true)" -ne "$(jq -r .changed_files <<<"$pr")" ]; then
+              echo "#$n: could not read every changed file, skipped"; continue
+            fi
+            if grep -q '^\.github/workflows/' <<<"$files"; then
               echo "#$n: workflow changes: merge by hand (GITHUB_TOKEN cannot, and the gate must not judge itself), skipped"; continue
             fi
             m=UNKNOWN

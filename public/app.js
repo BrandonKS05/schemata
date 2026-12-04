@@ -813,8 +813,34 @@
       var px = (tags[i].sx - r.x) / r.w, py = (tags[i].sy - r.y) / r.h, el = nodes[i];
       var inside = px >= 0 && px <= 1 && py >= 0 && py <= 1;
       el.style.display = inside ? '' : 'none';
-      if (inside) { var lx = ox + px * dw; el.style.left = lx.toFixed(1) + 'px'; el.style.top = (oy + py * dh).toFixed(1) + 'px'; el.classList.toggle('flip', lx > box.width * 0.6); }   // labels near the right edge go on the left
+      if (inside) { el.style.left = (ox + px * dw).toFixed(1) + 'px'; el.style.top = (oy + py * dh).toFixed(1) + 'px'; }
     }
+    placeLabels(box);
+  }
+  // Each label goes on the first corner of its reticle (below right, below left, above right, above left) where it
+  // covers no other label, no other reticle and none of the camera's own controls, and stays inside the camera;
+  // if no corner is free, the one that covers least. Left to right, so the labels settle the same way every time.
+  function placeLabels(box) {
+    var nodes = Array.prototype.slice.call(els.tags.children).filter(function (el) { return el.style.display !== 'none' && el.lastChild && el.lastChild.offsetWidth; });
+    if (!nodes.length) return;
+    var vb = els.viewfinder.getBoundingClientRect(), keep = [];
+    $$('.phase-badge:not([hidden]), .vf-zoom', els.viewfinder).forEach(function (n) {
+      var r = n.getBoundingClientRect(); if (r.width) keep.push({ x0: r.left - vb.left - 4, y0: r.top - vb.top - 4, x1: r.right - vb.left + 4, y1: r.bottom - vb.top + 4 });
+    });
+    var pts = nodes.map(function (el) { return { el: el, x: parseFloat(el.style.left) || 0, y: parseFloat(el.style.top) || 0, big: el.classList.contains('big') }; });
+    pts.forEach(function (p) { var h = p.big ? 26 : 16; keep.push({ x0: p.x - h, y0: p.y - h, x1: p.x + h, y1: p.y + h, own: p }); });
+    var over = function (a, b) { return Math.max(0, Math.min(a.x1, b.x1) - Math.max(a.x0, b.x0)) * Math.max(0, Math.min(a.y1, b.y1) - Math.max(a.y0, b.y0)); };
+    pts.slice().sort(function (a, b) { return a.x - b.x || a.y - b.y; }).forEach(function (p) {
+      var lab = p.el.lastChild, w = lab.offsetWidth, h = lab.offsetHeight, dx = p.big ? 30 : 20, dy = p.big ? 20 : 12, best = null;
+      [[0, 0], [1, 0], [0, 1], [1, 1]].forEach(function (c) {
+        var x0 = c[0] ? p.x - dx - w : p.x + dx, y0 = c[1] ? p.y - dy - h : p.y + dy, r = { x0: x0, y0: y0, x1: x0 + w, y1: y0 + h };
+        var cost = 20 * ((Math.max(0, -r.x0) + Math.max(0, r.x1 - box.width)) * h + (Math.max(0, -r.y0) + Math.max(0, r.y1 - box.height)) * w);   // cut off is worst
+        keep.forEach(function (k) { if (k.own !== p) cost += over(r, k); });
+        if (!best || cost < best.cost - 1) best = { cost: cost, c: c, r: r };
+      });
+      p.el.classList.toggle('flip', !!best.c[0]); p.el.classList.toggle('up', !!best.c[1]);
+      keep.push(best.r);
+    });
   }
   function setStale(stale) { els.tags.classList.toggle('stale', !!stale); if (HUD.stale !== !!stale) { HUD.stale = !!stale; renderHud(); } }
 

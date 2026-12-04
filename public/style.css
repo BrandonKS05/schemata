@@ -367,6 +367,8 @@ main.phase-trace .tag .lab { font-size: 10px; }
 .tag.big .lab { left: 30px; top: 20px; }
 .tag.flip .lab { left: auto; right: 20px; border-left: 0; border-right: 2px solid var(--hud); text-align: right; }
 .tag.big.flip .lab { right: 30px; }
+.tag.up .lab { top: auto; bottom: 12px; }
+.tag.big.up .lab { bottom: 20px; }
 .tag .lab i { font-style: normal; color: var(--accent-glow); margin-left: 6px; font-weight: 500; }
 .tag.on .lab { opacity: 1; transform: none; }
 .tag .lab .role { display: block; margin-top: 2px; font: 500 10px/1.2 -apple-system, BlinkMacSystemFont, sans-serif; color: rgba(244,230,214,.78); letter-spacing: .01em; }
@@ -432,3 +434,5 @@ main.phase-locked .tag .lab { display: none; }
 .msg.ai .eq .katex-display, .desc-text .eq .katex-display, .desc-q .eq .katex-display, .desc-a .eq .katex-display { margin: 0; }
 .msg .katex, .desc .katex { font-size: 1.08em; }
 .desc-a .eq:last-child { background: rgba(var(--accent-rgb),.2); }
+/* during the trace the header says what is happening; the picture is held, so zooming does nothing: the labels get the whole picture */
+main.phase-trace .phase-badge, main.phase-trace .vf-zoom { display: none !important; }

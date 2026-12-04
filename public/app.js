@@ -1865,7 +1865,8 @@
       }
     }
     var e = W * (running ? 0.004 : 0.012), pad = W * 0.03, area = running ? 0.08 : 0.1, side = running ? 0.36 : 0.4;
-    var cut = { l: px0 < e, t: py0 < e, r: px1 > W - 1 - e, b: py1 > H - 1 - e };
+    var v = shownPart();   // the camera crops the picture to fill its window: cut off is judged on what is shown
+    var cut = { l: px0 < v.x0 * W + e, t: py0 < v.y0 * H + e, r: px1 > v.x1 * W - 1 - e, b: py1 > v.y1 * H - 1 - e };
     return {
       settled: tot >= 8 ? hit / tot : 0,
       edge: cut.l || cut.t || cut.r || cut.b, cut: cut,
@@ -2030,6 +2031,12 @@
   // on two opposite sides, arrows at both point inward (it is too big: zoom out or move back); too small, arrows at its
   // corners point outward (bring it closer). The pill says the same in words. Nothing moves: the cue fades in and out.
   var NUDGE = { msg: '', cut: null, a: 0 };
+  // The part of the traced picture the camera window shows (0..1 each way); all of it when nothing is known yet.
+  function shownPart() {
+    var m = TR.map, cw = els.overlay && els.overlay.width, ch = els.overlay && els.overlay.height;
+    if (!m || !cw || !ch || !m.dw || !m.dh) return { x0: 0, y0: 0, x1: 1, y1: 1 };
+    return { x0: Math.max(0, -m.ox / m.dw), y0: Math.max(0, -m.oy / m.dh), x1: Math.min(1, (cw - m.ox) / m.dw), y1: Math.min(1, (ch - m.oy) / m.dh) };
+  }
   function nudgeWhy(cut) {
     var dx = (cut.l ? 1 : 0) - (cut.r ? 1 : 0), dy = (cut.t ? 1 : 0) - (cut.b ? 1 : 0), words = [];
     NUDGE.cut = cut;

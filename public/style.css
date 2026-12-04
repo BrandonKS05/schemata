@@ -291,6 +291,13 @@ main { max-width: 1400px; margin: 0 auto; padding: 16px 18px 0; display: grid; g
 /* LaTeX export */
 .latex-dialog { width: min(660px, calc(100% - 32px)); max-height: calc(100% - 32px); padding: 0; overflow: auto; background: var(--panel); color: var(--text); border: 1px solid var(--line2); border-radius: var(--radius); }
 .latex-dialog::backdrop { background: rgba(0,0,0,.55); }
+.recent-list { display: flex; flex-direction: column; gap: 8px; }
+.recent-row { display: flex; align-items: center; gap: 12px; padding: 8px; border: 1px solid var(--line2); border-radius: 8px; }
+.recent-pic { flex: none; width: 96px; height: 64px; background: #fff; border-radius: 6px; overflow: hidden; display: flex; align-items: center; justify-content: center; }
+.recent-pic svg { width: 100%; height: 100%; }
+.recent-info { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.recent-info b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.recent-info small { color: var(--muted); font-size: 12px; }
 .latex-dialog .note.first { color: var(--muted); }
 .latex-dialog code { color: var(--accent-light); overflow-wrap: anywhere; }
 .latex-check { display: flex; align-items: center; gap: 7px; margin-bottom: 12px; font-size: 13px; cursor: pointer; }

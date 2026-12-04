@@ -78,7 +78,7 @@
   function bindEls() {
     ['frame', 'overlay', 'viewfinder', 'tags', 'cameraMsg', 'cameraMsgText', 'openDeskBtn', 'restartBtn', 'privacyBtn', 'dbg', 'dbgStat', 'dbgGrid', 'dbgForget', 'dbgDefaults', 'setup', 'setupCard', 'setupOutline', 'setupPoly', 'setupHint', 'setupBar', 'setupScore', 'setupUse', 'setupSkip', 'home', 'homeOutline', 'homePoly', 'homeAngle', 'homeAngleRow', 'homeStart', 'homeBtn', 'phaseBadge', 'readCard', 'rcTitle', 'rcTime', 'rcSteps', 'rcThink', 'rcList', 'rcMini', 'rcFoot', 'fly', 'liveHint', 'liveHintText', 'liveHintBtn', 'setupBtn', 'hudStatus', 'hudMode', 'hudBar', 'hudInfo', 'hudStats', 'hudLog', 'zoomBar', 'zoomRange', 'zoomLabel', 'zoomReset',
       'settingsBtn', 'liveControls', 'frozenControls', 'shutterBtn', 'retakeBtn',
-      'resultCard', 'title', 'meta', 'clearBtn', 'undoBtn', 'pngBtn', 'svgBtn', 'latexBtn', 'latexDialog', 'latexClose', 'latexAnnotations', 'latexCode', 'latexWarnings', 'latexStatus', 'latexCopy', 'simBtn', 'spiceBtn', 'simPanel', 'simControls', 'simError', 'simWarn', 'simTable', 'simAssumeBox', 'simAssume', 'editbar', 'addType', 'addBtn', 'paper', 'errorBox', 'errRetry',
+      'resultCard', 'title', 'meta', 'clearBtn', 'undoBtn', 'pngBtn', 'svgBtn', 'recentBtn', 'recentDialog', 'recentClose', 'recentList', 'recentEmpty', 'latexBtn', 'latexDialog', 'latexClose', 'latexAnnotations', 'latexCode', 'latexWarnings', 'latexStatus', 'latexCopy', 'simBtn', 'spiceBtn', 'simPanel', 'simControls', 'simError', 'simWarn', 'simTable', 'simAssumeBox', 'simAssume', 'editbar', 'addType', 'addBtn', 'paper', 'errorBox', 'errRetry',
       'inspector', 'inspHint', 'inspComp', 'inspWire', 'popType', 'popId', 'popValue', 'popRole', 'popRotate', 'popDelete', 'wireLabel', 'wireDelete',
       'chat', 'chatLog', 'askbar', 'askInput', 'askBtn', 'problems', 'toast', 'inspLabel', 'popText', 'popSize', 'labelDelete', 'descBox', 'descText', 'descRefresh', 'descInPng', 'descQa', 'descQ', 'descA'].forEach(function (id) { els[id] = document.getElementById(id); });
   }
@@ -2109,6 +2109,7 @@
     if (shot.crop) setTags(r.circuit.components, shot); else setTags([], { crop: { x: 0, y: 0, w: 1, h: 1 } });
     setStale(false);
     if (opts.chat) histPush(); else histReset();   // a change the conversation made can be undone; a new read starts over
+    saveRecentSoon();
     renderPaper();
     if (fresh.length && comps().length > fresh.length) {   // parts added by this read light up briefly
       $$('g.comp', els.paper).forEach(function (g) { if (fresh.indexOf(g.getAttribute('data-id')) >= 0) g.classList.add('fresh'); });
@@ -2163,7 +2164,68 @@
     els.undoBtn.hidden = !on;
     if (on) renderInspector();
   }
+  // ---------- recent drawings: the last RECENT_MAX schematics (with their notes), kept on this computer so a quit or
+  // Start over loses nothing. The drawing on screen is saved a moment after each read or edit; Start over begins a new one.
+  var RECENT_KEY = 'cs.recent', RECENT_MAX = 20, recentTimer = null;
+  function recentList() { try { var l = JSON.parse(localStorage.getItem(RECENT_KEY) || '[]'); return Array.isArray(l) ? l : []; } catch (e) { return []; } }
+  function recentWrite(list) {
+    for (var n = list.length; n > 0; n--) {   // when storage is full, drop the oldest until it fits
+      try { localStorage.setItem(RECENT_KEY, JSON.stringify(list.slice(0, n))); return; } catch (e) {}
+    }
+  }
+  function saveRecentSoon() { clearTimeout(recentTimer); recentTimer = setTimeout(saveRecent, 800); }
+  function saveRecent() {
+    if (!state.circuit || !comps().length) return;
+    if (!state.drawId) state.drawId = Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+    var item = { id: state.drawId, title: state.title || 'Schematic', at: Date.now(), circuit: copy(state.circuit),
+      notes: state.description ? { description: state.description, question: state.question, answer: state.answer } : null };
+    var list = recentList().filter(function (x) { return x && x.id !== item.id; });
+    list.unshift(item);
+    recentWrite(list.slice(0, RECENT_MAX));
+  }
+  function openRecent(item) {
+    if (state.busy) { toast('Still reading, one moment'); return; }
+    saveRecent();   // the drawing on screen goes into the list before it is replaced
+    if (state.live && !state.frozen) setLive(false);   // a live read would merge the page under the camera into it
+    state.circuit = copy(item.circuit); state.original = copy(item.circuit); state.title = item.title; state.drawId = item.id;
+    state.sel = null; state.wiring = null; state.readAt = item.at; state.scans = 1; state.layout = null; state.src = {};
+    state.chat = []; renderChat(); els.tags.innerHTML = ''; LV.scanned = null; clearDesc();
+    if (item.notes) { state.description = item.notes.description || ''; state.question = item.notes.question || ''; state.answer = item.notes.answer || ''; }
+    histReset();
+    renderPaper(); renderMeta(); renderDesc(); renderHud(); setPhase('locked');
+    els.recentDialog.close();
+    toast(state.frozen ? 'Opened ' + item.title : 'Opened ' + item.title + ' · live reading paused');
+  }
+  function renderRecent() {
+    var list = recentList(), box = els.recentList;
+    box.replaceChildren();
+    els.recentEmpty.hidden = list.length > 0;
+    list.forEach(function (item) {
+      var row = document.createElement('div'); row.className = 'recent-row';
+      var pic = document.createElement('div'); pic.className = 'recent-pic';
+      try { pic.innerHTML = Schematic.render(item.circuit).svg; } catch (e) {}
+      var info = document.createElement('div'); info.className = 'recent-info';
+      var t = document.createElement('b'); t.textContent = item.title || 'Schematic';
+      var n = (item.circuit.components || []).filter(function (c) { return !isNet(c); }).length;
+      var sub = document.createElement('small'); sub.textContent = n + ' part' + (n === 1 ? '' : 's') + ' · ' + new Date(item.at).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }) + (item.id === state.drawId ? ' · on screen' : '');
+      info.appendChild(t); info.appendChild(sub);
+      var open = document.createElement('button'); open.className = 'btn small primary'; open.textContent = 'Open';
+      open.disabled = item.id === state.drawId;
+      open.addEventListener('click', function () { openRecent(item); });
+      var del = document.createElement('button'); del.className = 'icon-btn'; del.textContent = '✕'; del.title = 'Remove from the list'; del.setAttribute('aria-label', 'Remove ' + (item.title || 'drawing'));
+      del.addEventListener('click', function () { recentWrite(recentList().filter(function (x) { return x.id !== item.id; })); renderRecent(); });
+      row.appendChild(pic); row.appendChild(info); row.appendChild(open); row.appendChild(del);
+      box.appendChild(row);
+    });
+  }
+  function initRecent() {
+    els.recentBtn.addEventListener('click', function () { saveRecent(); renderRecent(); els.recentDialog.showModal(); });
+    els.recentClose.addEventListener('click', function () { els.recentDialog.close(); });
+    window.addEventListener('beforeunload', function () { clearTimeout(recentTimer); saveRecent(); });
+  }
+
   function clearAll() {
+    clearTimeout(recentTimer); saveRecent(); state.drawId = null;   // the drawing so far stays in Recent
     state.circuit = null; state.original = null; state.title = ''; state.sel = null; state.wiring = null; state.tags = null; state.scans = 0;
     histReset();
     state.src = {}; state.layout = null; state.chat = []; renderChat();
@@ -2279,7 +2341,7 @@
       renderDesc();
     }).then(function (last) {
       if (ctrl !== descCtrl) return;
-      state.description = last.description || ''; state.question = last.question || ''; state.answer = last.answer || '';
+      state.description = last.description || ''; state.question = last.question || ''; state.answer = last.answer || ''; saveRecentSoon();
       hudLog(state.answer ? '✓ notes ready · question answered' : '✓ notes ready', 'ok');
     }).catch(function (err) { if (ctrl === descCtrl) state.descError = err && err.name === 'AbortError' ? 'The notes timed out. Try Refresh.' : (err && err.message) || 'Could not write the notes.'; })
       .then(function () { clearTimeout(timer); if (ctrl !== descCtrl) return; descCtrl = null; state.describing = false; state.descFresh = null; renderDesc(); renderHud(); });
@@ -2445,7 +2507,7 @@
     var html = types.map(function (t) { return '<option value="' + t + '">' + typeLabel(t) + '</option>'; }).join('');
     if (sel.innerHTML !== html) sel.innerHTML = html;
   }
-  function changed() { renderPaper(); renderMeta(); histPush(); }
+  function changed() { renderPaper(); renderMeta(); histPush(); saveRecentSoon(); }
 
   // ---------- edit history: every hand edit (and every change the conversation makes) can be stepped back and forward
   var HIST = { stack: [], i: -1 };
@@ -2467,7 +2529,7 @@
     if (state.sel && state.sel.kind === 'comp' && !findComp(state.sel.id)) state.sel = null;
     if (state.sel && state.sel.kind !== 'comp') state.sel = null;
     state.wiring = null;
-    renderPaper(); renderMeta();
+    renderPaper(); renderMeta(); saveRecentSoon();
     toast(d < 0 ? 'Undo' : 'Redo');
   }
 
@@ -2526,6 +2588,7 @@
     els.svgBtn.addEventListener('click', saveSvg);
     initLatexExport();
     initSim();
+    initRecent();
     els.clearBtn.addEventListener('click', function () { if (state.frozen) retake(); clearAll(); toast('Cleared'); });
     els.askbar.addEventListener('submit', function (e) { e.preventDefault(); askAI(); });
 

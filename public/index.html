@@ -116,6 +116,7 @@
           <div class="meta" id="meta">Nothing read yet</div>
         </div>
         <div class="tools">
+          <button class="btn small" id="recentBtn" title="Drawings from before: reopen one">Recent</button>
           <button class="btn small" id="clearBtn" title="Forget everything read so far and start a new drawing">Start over</button>
           <button class="btn small" id="undoBtn" hidden>Undo edits</button>
           <button class="btn small" id="simBtn" aria-pressed="false" title="Solve the circuit: voltages on every wire, current flowing along it (S)">Simulate</button>
@@ -266,6 +267,14 @@
     </div>
   </div>
 
+  <dialog class="latex-dialog recent-dialog" id="recentDialog" aria-labelledby="recentTitle">
+    <div class="card-h"><span id="recentTitle">Recent drawings</span><button class="icon-btn" id="recentClose" aria-label="Close recent drawings" autofocus>✕</button></div>
+    <div class="card-b">
+      <p class="note first">The last 20 schematics, with their notes, kept on this computer. Opening one pauses live reading.</p>
+      <p class="sub" id="recentEmpty">Nothing yet: drawings appear here once something has been read.</p>
+      <div class="recent-list" id="recentList"></div>
+    </div>
+  </dialog>
   <dialog class="latex-dialog" id="latexDialog" aria-labelledby="latexTitle" aria-describedby="latexHelp">
     <div class="card-h"><span id="latexTitle">Export LaTeX</span><button class="icon-btn" id="latexClose" aria-label="Close LaTeX export" autofocus>✕</button></div>
     <div class="card-b">

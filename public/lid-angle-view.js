@@ -39,14 +39,14 @@
     var W = 1.5, D = 1.05, L = 1.05;          // base width, base depth, lid height (a 14" laptop)
     var ZMAX = 3.2;                           // don't draw the camera's view past this depth
     var DESK = [[-2.3, 0, -1.2], [2.3, 0, -1.2], [2.3, 0, 1.9], [-2.3, 0, 1.9]];   // its near edge ~39 cm from the hinge
-    var DESK_EDGE = 1.9;
     var YAW = 1.57, PITCH = 0.4, PERSP = 12, ZC = 1.1;    // viewing camera: side on (from the right), a little above
     // the camera: ~108° across, ~92° down the picture
     var KX = 2 * Math.tan(deg(54)), KY = 2 * Math.tan(deg(46));
     var OUTLINE0 = [[0.19, 1], [0.81, 1], [0.66, 0.844], [0.34, 0.844]];   // measured on a MacBook, lid at ~104°
     // the person, to scale
-    var SHW = 1.95, HEADR = 0.46, NECK = 0.22, UPPER = 1.4, FORE = 1.3, HIPY = -0.55;
-    var FIGURE = [[-1.8, -0.9, 1.6], [1.8, -0.9, 4.2], [-1.8, 3.0, 4.2], [1.8, 3.0, 1.6]];
+    var SHW = 1.95, HEADR = 0.46, NECK = 0.22, HIPY = -0.55;   // shoulder width ~40 cm, head, neck, seat height
+    // the space a seated person's head can be in, kept in the frame so the orb never leaves the view
+    var SEAT_SPACE = [[-1.8, -0.9, 1.6], [1.8, -0.9, 4.2], [-1.8, 3.0, 4.2], [1.8, 3.0, 1.6]];
 
     function deg(a) { return a * Math.PI / 180; }
     function clamp(v, a, b) { return Math.min(b, Math.max(a, v)); }
@@ -119,7 +119,7 @@
     function fit() {
       // Fit every angle the view can show, the person, and the laptop turned either way, so nothing ever runs off
       // the canvas and the framing doesn't zoom while things move.
-      var pts = DESK.concat(PAGE, baseQuad, FIGURE);
+      var pts = DESK.concat(PAGE, baseQuad, SEAT_SPACE);
       for (var a = o.minAngle; a <= o.maxAngle; a += 5) {
         var t = deg(a); pts = pts.concat(lidQuad(t), seenPatch(t), [lensAt(t)]);
       }
@@ -170,10 +170,11 @@
     function reduceMotion() { return !!(motionQuery && motionQuery.matches); }
 
     // ---- the person ------------------------------------------------------------
-    // Their joints in the scene (world terms, the laptop's turn applied), each eased; `hipZ` is learnt slowly, so
-    // leaning in moves the shoulders, not the chair.
+    // Where they are in the scene (world terms, the laptop's turn applied), eased: the middle of the shoulders (S),
+    // the head (where the orb goes, and the distance line starts) and the seat (hip; with S it gives bodyZ, where the
+    // camera's view of the desk stops). `hipZ` is learnt slowly, so leaning in moves the shoulders, not the chair.
     var fig = null, figGoal = null, figAlpha = 0, figSeenAt = -1e9, hipZ = null;
-    var KEYS = ['S', 'ls', 'rs', 'head', 'le', 're', 'lw', 'rw', 'hip'];
+    var KEYS = ['S', 'head', 'hip'];
     function personFrom(pts) {
       var a = pts.lsh, b = pts.rsh;
       if (!a || !b) return null;
@@ -182,15 +183,12 @@
       if (span < 0.03) return null;
       var dist = clamp((SHW / 2) / Math.tan(span / 2), 1.3, 7);   // shoulders ~40 cm across
       function at(p, k) { return add(lens, mul(camRay(t, p[0], p[1]), dist * (k || 1))); }
-      var ls = at(a), rs = at(b), S = mid(ls, rs), rel = sub(S, lens);
+      var S = mid(at(a), at(b)), rel = sub(S, lens);
       var turn = clamp(-Math.atan2(rel[0], rel[2]), -0.6, 0.6);    // the laptop's turn that puts them straight ahead
       var c = Math.cos(turn), s = Math.sin(turn);
       function W_(p) { return [p[0] * c + p[2] * s, p[1], -p[0] * s + p[2] * c]; }
       var g = { yaw: turn };
-      S = W_(S); ls = W_(ls); rs = W_(rs);
-      var half = mul(norm(sub(rs, ls)), SHW / 2), dy = clamp(half[1], -0.35, 0.35);   // keep the width; limit the tilt
-      half = mul(norm([half[0], dy, half[2]]), SHW / 2);
-      g.S = S; g.ls = sub(S, half); g.rs = add(S, half);
+      g.S = S = W_(S);
       hipZ = hipZ == null ? S[2] + 0.35 : hipZ + (S[2] + 0.35 - hipZ) * 0.02;
       g.hip = [S[0] * 0.6, HIPY, Math.max(hipZ, S[2] + 0.1)];
       var U = norm(sub(S, g.hip));
@@ -200,16 +198,6 @@
       var hd = hp ? norm(sub(W_(at(hp, 0.97)), S)) : U;
       if (hd[1] < 0.55) hd = norm([hd[0], 0.55, hd[2]]);          // a head stays above the shoulders
       g.head = add(add(S, mul(U, NECK)), mul(hd, HEADR + 0.12));
-      // arms: toward the elbows and wrists it sees, at their real lengths; at rest (hands on the desk) when unseen
-      [['l', a, pts.lel, pts.lwr, -1], ['r', b, pts.rel, pts.rwr, 1]].forEach(function (arm) {
-        var sh = g[arm[0] + 's'], el, wr;
-        el = arm[2] ? add(sh, mul(norm(sub(W_(at(arm[2], 0.95)), sh)), UPPER))
-          : add(sh, mul(norm([0.2 * arm[4], -1.25, -0.55]), UPPER));
-        var aim = arm[3] ? W_(at(arm[3], 0.88)) : [sh[0] * 0.35, 0.1, S[2] - 1.7];
-        wr = add(el, mul(norm(sub(aim, el)), FORE));
-        if (wr[1] < 0.1 && wr[2] < DESK_EDGE) wr[1] = 0.1;          // hands rest on the desk, not in it
-        g[arm[0] + 'e'] = el; g[arm[0] + 'w'] = wr;
-      });
       return g;
     }
     function easeFig(k) {   // toward the reading; true while still moving
@@ -221,14 +209,12 @@
       });
       return moving;
     }
-    // Someone is there: a small glowing orb where their head is, nothing of their body. (`below` was the legs under
-    // the desk; there is nothing to draw there now.)
+    // Someone is there: a small glowing orb where their head is, nothing of their body.
     var ORB = 0.1;   // its radius, in scene units (about 2 cm)
-    function drawFigure(below) {
-      if (below || !fig || figAlpha < 0.01) return;
-      var c = toScreen(fig.head), r = Math.max(3, px(fig.head, ORB));
+    function drawOrb(at, alpha) {
+      var c = toScreen(at), r = Math.max(3, px(at, ORB));
       ctx.save();
-      ctx.globalAlpha = figAlpha;
+      ctx.globalAlpha = alpha;
       var glow = ctx.createRadialGradient(c[0], c[1], r * 0.6, c[0], c[1], r * 3.2);   // the soft light around it
       glow.addColorStop(0, rgba(o.colors.presenceGlow, 0.42)); glow.addColorStop(1, rgba(o.colors.presenceGlow, 0));
       ctx.fillStyle = glow; ctx.beginPath(); ctx.arc(c[0], c[1], r * 3.2, 0, Math.PI * 2); ctx.fill();
@@ -236,23 +222,22 @@
       ball.addColorStop(0, '#ffffff'); ball.addColorStop(0.45, o.colors.presence); ball.addColorStop(1, o.colors.presenceDeep);
       ctx.fillStyle = ball; ctx.beginPath(); ctx.arc(c[0], c[1], r, 0, Math.PI * 2); ctx.fill();
       ctx.restore();
+      return { c: c, r: r };
     }
-    // Nobody seen: a dim, hollow orb breathing where a head would be (where they were last, else a usual seat about
-    // 45 cm back), and a short line under it. It fades out as the real orb fades in.
+    function drawPresence() {
+      if (fig && figAlpha >= 0.01) drawOrb(fig.head, figAlpha);
+    }
+    // Nobody seen: the same orb, dim and slowly breathing, where a head would be (where they were last, else a usual
+    // seat about 45 cm back), with a short line under it. It fades out as the real one fades in.
     var SEAT_HEAD = [0, 1.85, 1.85];
     function drawWaiting(now) {
       var a = 1 - figAlpha;
       if (a < 0.01) return;
-      var at = fig ? fig.head : SEAT_HEAD, c = toScreen(at), r = Math.max(3, px(at, ORB));
       var k = reduceMotion() ? 0.5 : 0.5 + 0.5 * Math.sin(now / 650);
+      var o2 = drawOrb(fig ? fig.head : SEAT_HEAD, a * (0.22 + 0.12 * k)), c = o2.c;
+      var size = clamp(scale * 0.09, 11, 14), y = c[1] + o2.r * 3.2 + 6;
       ctx.save();
       ctx.globalAlpha = a;
-      var glow = ctx.createRadialGradient(c[0], c[1], r * 0.6, c[0], c[1], r * (2.4 + 0.8 * k));
-      glow.addColorStop(0, rgba(o.colors.presenceGlow, 0.1 + 0.08 * k)); glow.addColorStop(1, rgba(o.colors.presenceGlow, 0));
-      ctx.fillStyle = glow; ctx.beginPath(); ctx.arc(c[0], c[1], r * (2.4 + 0.8 * k), 0, Math.PI * 2); ctx.fill();
-      ctx.setLineDash([3, 3]); ctx.lineWidth = 1.3; ctx.strokeStyle = rgba(o.colors.presence, 0.35 + 0.25 * k);
-      ctx.beginPath(); ctx.arc(c[0], c[1], r, 0, Math.PI * 2); ctx.stroke(); ctx.setLineDash([]);
-      var size = clamp(scale * 0.09, 11, 14), y = c[1] + r * 3.2 + 6;
       ctx.font = '500 ' + size.toFixed(1) + 'px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
       ctx.textAlign = 'center'; ctx.textBaseline = 'top';
       ctx.lineWidth = 4; ctx.strokeStyle = 'rgba(30,25,20,0.85)'; ctx.strokeText('Sit in front of the laptop', c[0], y);
@@ -287,9 +272,8 @@
       var t = deg(shown), ok = Math.abs(goal - o.target) <= o.tolerance;
       var accent = ok ? o.colors.ok : o.colors.warn;
 
-      drawFigure(true);                                                        // legs, under the desk
       shape(DESK, o.colors.deskFill, o.colors.desk, [1.5, 5], 1);            // the desk
-      drawFigure(false);   // the person: before the laptop, so its camera's view and the page always show over them
+      drawPresence();   // the person: before the laptop, so its camera's view and the page always show over them
       shape(LWs(baseQuad), o.colors.laptopFill, o.colors.line);              // keyboard base
       shape(LWs(lidQuad(deg(o.target))), null, o.colors.ghost, [4, 4], 1);  // target lid
 

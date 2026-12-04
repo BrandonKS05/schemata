@@ -92,8 +92,8 @@ test('clearly wrong values are flagged with a short note', () => {
 });
 
 test('cleanComponent adds the note, and never over the model\'s own', () => {
-  assert.deepStrictEqual(cleanComponent({ id: 'R1', type: 'resistor', value: '47kk' }), { id: 'R1', type: 'resistor', value: '47kk', unclear: '47kk? doubled prefix' });
-  assert.deepStrictEqual(cleanComponent({ id: 'R1', type: 'resistor', value: 'R1 4.7u' }), { id: 'R1', type: 'resistor', value: '4.7u', unclear: '4.7u on a resistor?' });
+  assert.deepStrictEqual(cleanComponent({ id: 'R1', type: 'resistor', value: '47kk' }), { id: 'R1', type: 'resistor', value: '47kk', unclear: '47kk? doubled prefix', unclearBy: 'value' });
+  assert.deepStrictEqual(cleanComponent({ id: 'R1', type: 'resistor', value: 'R1 4.7u' }), { id: 'R1', type: 'resistor', value: '4.7u', unclear: '4.7u on a resistor?', unclearBy: 'value' });
   const own = { id: 'R1', type: 'resistor', value: '47kk', unclear: 'smudged: 47k or 4.7k?' };
   assert.strictEqual(cleanComponent(own), own);
   const fine = { id: 'C1', type: 'capacitor', value: '100n', unclear: '' };
@@ -119,4 +119,8 @@ test('European dot grouping is thousands, not two decimal points', () => {
   assert.strictEqual(valueNote('resistor', '2.200.000 Ω'), '');
   assert.strictEqual(valueNote('resistor', '4.7.5k'), '4.7.5k: two decimal points?');
   assert.strictEqual(valueNote('resistor', '1.000.5'), '1.000.5: two decimal points?');   // not pure grouping
+});
+
+test('the server and the page share one copy of the value check', () => {
+  assert.strictEqual(valueNote, require('../public/scanmath').valueNote);
 });

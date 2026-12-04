@@ -2725,7 +2725,18 @@
     var d; try { d = Schematic.render({ components: list, wires: wiresIn, labels: [] }); } catch (e) { return; }
     ScanMath.openPins(d.parts || [], d.connections || [], Schematic.PINS).forEach(function (o) {
       var c = list.filter(function (k) { return k.id === o.id; })[0];
-      if (c && !c.unclear) c.unclear = ScanMath.openPinNote(o, c, list);
+      if (c && !c.unclear) { c.unclear = ScanMath.openPinNote(o, c, list); c.unclearBy = 'pins'; }
+    });
+  }
+  // After a hand edit, the notes our checks wrote follow the fix: a pin note goes once the pin is wired, a value note
+  // once the value is sane, and a value typed in that cannot be right is flagged. The model's notes and "Looks right"
+  // stay as they are (ScanMath.recheckNotes has the rule). Run before the edit is kept, so undo brings a note back.
+  function recheckNotes() {
+    if (!state.circuit || !comps().length) return;
+    var d; try { d = Schematic.render(state.circuit); } catch (e) { return; }
+    ScanMath.recheckNotes(comps(), ScanMath.openPins(d.parts || [], d.connections || [], Schematic.PINS)).forEach(function (n) {
+      var c = findComp(n.id); if (!c) return;
+      if (n.note) { c.unclear = n.note; c.unclearBy = n.by; } else { c.unclear = ''; delete c.unclearBy; }
     });
   }
   // The parts of the schematic a text can name: their ids, longest first so "R10" is not read as "R1".
@@ -2986,6 +2997,7 @@
       if (document.activeElement !== els.popValue) els.popValue.value = comp.value || '';
       els.popRole.textContent = comp.role || ''; els.popRole.hidden = !comp.role;
       els.popUnsure.hidden = !comp.unclear; if (comp.unclear) els.popUnsureText.textContent = comp.unclear;
+      els.popUnsure.classList.toggle('ours', comp.unclearBy === 'value' || comp.unclearBy === 'pins');   // our checks' notes say "Check:", the model's "Check on the paper:"
     } else if (wire) {
       els.wireLabel.textContent = wire.from + ' → ' + wire.to;
     } else if (label) {
@@ -3001,7 +3013,7 @@
     var html = types.map(function (t) { return '<option value="' + t + '">' + typeLabel(t) + '</option>'; }).join('');
     if (sel.innerHTML !== html) sel.innerHTML = html;
   }
-  function changed() { renderPaper(); renderMeta(); histPush(); saveRecentSoon(); }
+  function changed() { recheckNotes(); renderPaper(); renderMeta(); histPush(); saveRecentSoon(); }
 
   // ---------- edit history: every hand edit (and every change the conversation makes) can be stepped back and forward
   var HIST = { stack: [], i: -1 };
@@ -3091,8 +3103,8 @@
 
     // inspector
     els.popType.addEventListener('change', function () { var c = state.sel && findComp(state.sel.id); if (c) { c.type = els.popType.value; changed(); } });
-    els.popValue.addEventListener('input', function () { var c = state.sel && findComp(state.sel.id); if (c) { c.value = els.popValue.value; if (c.unclear) { c.unclear = ''; renderInspector(); } changed(); } });   // a value typed in is checked
-    els.popSure.addEventListener('click', function () { var c = state.sel && findComp(state.sel.id); if (c) { c.unclear = ''; renderInspector(); changed(); toast(c.id + ' checked'); } });
+    els.popValue.addEventListener('input', function () { var c = state.sel && findComp(state.sel.id); if (c) { var had = c.unclear; c.value = els.popValue.value; if (c.unclear) { c.unclear = ''; delete c.unclearBy; } changed(); if (had || c.unclear) renderInspector(); } });   // a value typed in is checked
+    els.popSure.addEventListener('click', function () { var c = state.sel && findComp(state.sel.id); if (c) { c.unclear = ''; delete c.unclearBy; c.sureValue = c.value || ''; renderInspector(); changed(); toast(c.id + ' checked'); } });
     els.popId.addEventListener('change', function () { var c = state.sel && findComp(state.sel.id); if (c) renameComp(c, els.popId.value); });
     els.popId.addEventListener('keydown', function (e) { if (e.key === 'Enter') { e.preventDefault(); els.popId.blur(); } });
     els.popRotate.addEventListener('click', rotateSelected);

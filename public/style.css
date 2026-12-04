@@ -626,6 +626,7 @@ main.phase-trace .phase-badge, main.phase-trace .vf-zoom { display: none !import
 .insp-unsure { display: inline-flex; align-items: center; gap: 8px; padding: 3px 4px 3px 9px; border-radius: 6px; background: rgba(240,164,67,.14); border: 1px solid rgba(240,164,67,.45); color: #f6c27f; font-size: 12px; }
 .insp-unsure[hidden] { display: none; }
 .insp-unsure > span::before { content: 'Check on the paper: '; color: #d9a466; }
+.insp-unsure.ours > span::before { content: 'Check: '; }
 .rc-unsure { display: block; color: #ffc77d; font-size: 10.5px; }
 /* the notes after a hand edit that changed the circuit: dimmed until they are written again */
 .desc.stale .desc-text, .desc.stale .desc-qa { opacity: .55; }

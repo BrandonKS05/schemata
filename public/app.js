@@ -2396,6 +2396,53 @@
     if (!window.katex) return escapeHtml(display ? '$$' + tex + '$$' : '$' + tex + '$');
     try { return katex.renderToString(tex, { displayMode: display, throwOnError: false, output: 'html' }); } catch (e) { return escapeHtml(tex); }
   }
+  // ---------- checking the read: values the model was unsure of, notes that follow the schematic, part names that point at it
+  // After every change: the notes say whether they are out of date, and a checked part's reticle is no longer amber.
+  function checksFollow() {
+    descCheck();
+    $$('.tag', els.tags).forEach(function (t) { var c = findComp(t.getAttribute('data-id')); t.classList.toggle('unsure', !!(c && c.unclear)); });
+  }
+  // Its elements and listeners are set up on load, on their own (the shared start-up code is left as it is).
+  document.addEventListener('DOMContentLoaded', function () {
+    var byId = function (id) { return document.getElementById(id); };
+    ['popUnsure', 'popUnsureText', 'popSure', 'descStale'].forEach(function (id) { els[id] = byId(id); });
+    byId('meta').addEventListener('click', function (e) {   // "N to check": the next part the model was unsure of, after the one selected
+      if (!e.target.closest || !e.target.closest('.to-check')) return;
+      var list = comps().filter(function (c) { return c.unclear; }); if (!list.length) return;
+      var cur = state.sel && state.sel.kind === 'comp' ? list.findIndex(function (c) { return c.id === state.sel.id; }) : -1;
+      select({ kind: 'comp', id: list[(cur + 1) % list.length].id });
+    });
+    // A part named in the notes or the chat: pointing at the name lights the part on the schematic, clicking selects it.
+    var refLit = '';
+    var refLight = function (id) {
+      if (id === refLit) return; refLit = id;
+      $$('.ref-hl', els.paper).forEach(function (g) { g.classList.remove('ref-hl'); });
+      if (id) $$('g.comp, g.lbl', els.paper).forEach(function (g) { if (g.getAttribute('data-id') === id) g.classList.add('ref-hl'); });
+    };
+    [byId('descBox'), byId('chatLog')].forEach(function (box) {
+      if (!box) return;
+      box.addEventListener('mouseover', function (e) { var r = e.target.closest && e.target.closest('.pref'); refLight(r ? r.getAttribute('data-ref') : ''); });
+      box.addEventListener('mouseleave', function () { refLight(''); });
+      box.addEventListener('click', function (e) {
+        var r = e.target.closest && e.target.closest('.pref'), id = r && r.getAttribute('data-ref');
+        if (!id || !findComp(id)) return;
+        select({ kind: 'comp', id: id });
+        var g = $('g.comp[data-id="' + id.replace(/"/g, '') + '"]', els.paper);
+        if (g && g.scrollIntoView) els.paper.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+      });
+    });
+  });
+  // What the notes depend on: the parts, their values and the wires (not where things sit on the page).
+  function circuitSig() {
+    var cs = comps().map(function (c) { return [c.id, c.type, c.value || ''].join('|'); }).sort();
+    var ws = wires().map(function (w) { var a = String(w.from), b = String(w.to); return a < b ? a + '>' + b : b + '>' + a; }).sort();
+    return cs.join(';') + '#' + ws.join(';');
+  }
+  // After a hand edit that changes the circuit, the notes and the worked answer say they are out of date.
+  function descCheck() {
+    var stale = !!(state.frozen && state.descSig && !state.describing && (state.description || state.answer) && circuitSig() !== state.descSig);
+    if (stale !== !!state.descStale) { state.descStale = stale; renderDesc(); }
+  }
   // The parts of the schematic a text can name: their ids, longest first so "R10" is not read as "R1".
   function refIds() {
     var ids = comps().filter(function (c) { return realPart(c) && /^[A-Za-z][\w]{1,7}$/.test(c.id) && !/^(br|p|b|i)$/i.test(c.id); }).map(function (c) { return c.id; });
@@ -2658,53 +2705,6 @@
     if (sel.innerHTML !== html) sel.innerHTML = html;
   }
   function changed() { renderPaper(); renderMeta(); }
-  // ---------- checking the read: values the model was unsure of, notes that follow the schematic, part names that point at it
-  // After every change: the notes say whether they are out of date, and a checked part's reticle is no longer amber.
-  function checksFollow() {
-    descCheck();
-    $$('.tag', els.tags).forEach(function (t) { var c = findComp(t.getAttribute('data-id')); t.classList.toggle('unsure', !!(c && c.unclear)); });
-  }
-  // Its elements and listeners are set up on load, on their own (the shared start-up code is left as it is).
-  document.addEventListener('DOMContentLoaded', function () {
-    var byId = function (id) { return document.getElementById(id); };
-    ['popUnsure', 'popUnsureText', 'popSure', 'descStale'].forEach(function (id) { els[id] = byId(id); });
-    byId('meta').addEventListener('click', function (e) {   // "N to check": the next part the model was unsure of, after the one selected
-      if (!e.target.closest || !e.target.closest('.to-check')) return;
-      var list = comps().filter(function (c) { return c.unclear; }); if (!list.length) return;
-      var cur = state.sel && state.sel.kind === 'comp' ? list.findIndex(function (c) { return c.id === state.sel.id; }) : -1;
-      select({ kind: 'comp', id: list[(cur + 1) % list.length].id });
-    });
-    // A part named in the notes or the chat: pointing at the name lights the part on the schematic, clicking selects it.
-    var refLit = '';
-    var refLight = function (id) {
-      if (id === refLit) return; refLit = id;
-      $$('.ref-hl', els.paper).forEach(function (g) { g.classList.remove('ref-hl'); });
-      if (id) $$('g.comp, g.lbl', els.paper).forEach(function (g) { if (g.getAttribute('data-id') === id) g.classList.add('ref-hl'); });
-    };
-    [byId('descBox'), byId('chatLog')].forEach(function (box) {
-      if (!box) return;
-      box.addEventListener('mouseover', function (e) { var r = e.target.closest && e.target.closest('.pref'); refLight(r ? r.getAttribute('data-ref') : ''); });
-      box.addEventListener('mouseleave', function () { refLight(''); });
-      box.addEventListener('click', function (e) {
-        var r = e.target.closest && e.target.closest('.pref'), id = r && r.getAttribute('data-ref');
-        if (!id || !findComp(id)) return;
-        select({ kind: 'comp', id: id });
-        var g = $('g.comp[data-id="' + id.replace(/"/g, '') + '"]', els.paper);
-        if (g && g.scrollIntoView) els.paper.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
-      });
-    });
-  });
-  // What the notes depend on: the parts, their values and the wires (not where things sit on the page).
-  function circuitSig() {
-    var cs = comps().map(function (c) { return [c.id, c.type, c.value || ''].join('|'); }).sort();
-    var ws = wires().map(function (w) { var a = String(w.from), b = String(w.to); return a < b ? a + '>' + b : b + '>' + a; }).sort();
-    return cs.join(';') + '#' + ws.join(';');
-  }
-  // After a hand edit that changes the circuit, the notes and the worked answer say they are out of date.
-  function descCheck() {
-    var stale = !!(state.frozen && state.descSig && !state.describing && (state.description || state.answer) && circuitSig() !== state.descSig);
-    if (stale !== !!state.descStale) { state.descStale = stale; renderDesc(); }
-  }
 
   function addPart(type) {
     if (!state.circuit) state.circuit = { components: [], wires: [], labels: [] };

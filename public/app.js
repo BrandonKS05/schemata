@@ -973,14 +973,24 @@
   function layoutPoints(items) { return items.map(function (o) { var p = state.src[srcKey(o)]; return p ? { x: p.x, y: p.y, big: bigPart(o) } : null; }).filter(Boolean); }
   function fitLayout(pts) {   // the scale and offset that lay these source-pixel places onto the grid
     if (!pts.length) return null;
-    var minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity, tight = Infinity;
+    var minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity, tight = Infinity, near = [];
     pts.forEach(function (p) { minX = Math.min(minX, p.x); maxX = Math.max(maxX, p.x); minY = Math.min(minY, p.y); maxY = Math.max(maxY, p.y); });
-    for (var i = 0; i < pts.length; i++) for (var j = i + 1; j < pts.length; j++) {
-      var d = Math.hypot(pts[i].x - pts[j].x, pts[i].y - pts[j].y), need = pts[i].big && pts[j].big ? LAY.near : LAY.small;
-      if (d > 1) tight = Math.min(tight, d / need);
+    // Each part's nearest neighbour, as the distance over the room the two need. The scale comes from the typical
+    // spacing (the lower quarter of these), not from the single closest pair: one part drawn right beside another
+    // would otherwise spread the whole schematic thin. The closest pair still keeps at least half its room, and
+    // separate() pushes apart whatever ends up too close.
+    for (var i = 0; i < pts.length; i++) {
+      var best = Infinity;
+      for (var j = 0; j < pts.length; j++) {
+        if (i === j) continue;
+        var d = Math.hypot(pts[i].x - pts[j].x, pts[i].y - pts[j].y), need = pts[i].big && pts[j].big ? LAY.near : LAY.small;
+        if (d > 1) best = Math.min(best, d / need);
+      }
+      if (isFinite(best)) { near.push(best); tight = Math.min(tight, best); }
     }
+    if (near.length) { near.sort(function (a, b) { return a - b; }); tight = Math.min(near[Math.floor((near.length - 1) / 4)], tight * 2); }
     var span = Math.max(maxX - minX, maxY - minY, 1);
-    var sc = clamp(isFinite(tight) ? 1 / tight : 100 / span, LAY.min / span, LAY.max / span);   // the closest pair just clears
+    var sc = clamp(isFinite(tight) ? 1 / tight : 100 / span, LAY.min / span, LAY.max / span);
     return { s: sc, ox: 10 - minX * sc, oy: 10 - minY * sc };
   }
   function layoutOk(L, pts) {   // the current fit still works for these parts: nothing crowded, nothing sprawling

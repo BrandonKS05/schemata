@@ -249,9 +249,9 @@ function cameraList() {
 const TRACE = !!process.env.SCHEMATA_TRACE && !SMOKE;
 let camTraceAt = 0, camTraceLeft = 60;
 function camEmit(status) {
-  if (SMOKE) { if (status.type === 'status') camLast = status; else if (status.type !== 'lid' && status.type !== 'person') { camSmoke = status; console.log('camera: ' + JSON.stringify(status)); } }
+  if (SMOKE) { if (status.type === 'status') camLast = status; else if (status.type !== 'lid' && status.type !== 'seen') { camSmoke = status; console.log('camera: ' + JSON.stringify(status)); } }
   if (TRACE) {
-    if (status.type !== 'status' && status.type !== 'lid' && status.type !== 'person') console.log('camera: ' + JSON.stringify(status));
+    if (status.type !== 'status' && status.type !== 'lid' && status.type !== 'seen') console.log('camera: ' + JSON.stringify(status));
     else if (camTraceLeft > 0 && Date.now() - camTraceAt >= 5000) { camTraceAt = Date.now(); camTraceLeft--; console.log('camera: ' + JSON.stringify(status)); }
   }
   if (win && !win.isDestroyed()) win.webContents.send('cam:status', status);

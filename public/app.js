@@ -349,7 +349,11 @@
       if (CAM.status) CAM.status.lid = s.lid;
       if (HOME.open) renderHome(CAM.status);
     }
-    else if (s.type === 'person') { if (HOME.open && LID.view) LID.view.setPerson(s.pts || null); }   // body points, for the figure
+    else if (s.type === 'seen') {   // the helper's look at the set-up picture: the person's body points, and a page
+      if (!HOME.open) return;
+      if (LID.view) LID.view.setPerson(s.pts || null);
+      pageLook(s); renderHome(CAM.status);
+    }
     else if (s.type === 'error') camFail(s.code, s.message);
     else if (s.type === 'exit' && !s.stopped) camFail('exit', 'The camera stopped (' + s.code + ').');
   }
@@ -419,6 +423,7 @@
     var c = camera(); if (HOME.open || (!force && (!c || state.source !== 'camera' || state.frozen))) return;
     if (SETUP.open) closeSetup(false);
     HOME.open = true; HOME.wait = force ? '' : 'setup';
+    HPAGE.hits = 0; HPAGE.misses = 0; HPAGE.state = 'none'; HPAGE.uv = null;
     if (c) c.send({ cmd: 'view', v: 'setup' });
     state.zx = 0.5; state.zy = 0.5; setZoom(1); setFit(false);
     els.viewfinder.classList.add('home'); els.home.hidden = false; els.shutterBtn.disabled = true;
@@ -439,33 +444,71 @@
   // is on the desk. "Start scanning" works once all three hold ("Start anyway" is the way past a wrong reading).
   // The camera's picture is not shown here: the 3D view says where the page goes. The share of the desk the page takes
   // (HOMEK.k) is still measured, so the desk view can zoom to it after Start.
-  var HOMEK = { k: 1, target: 1, manual: false, cv: null, ctx: null, at: 0, m: null, raf: 0 };
+  var HOMEK = { k: 1, target: 1, manual: false, cv: null, ctx: null, at: 0, m: null, raf: 0, W: 96, H: 72, data: null };
   function homePoint(o, u, v) { return [(1 - u) * (1 - v) * o[0][0] + u * (1 - v) * o[1][0] + u * v * o[2][0] + (1 - u) * v * o[3][0], (1 - u) * (1 - v) * o[0][1] + u * (1 - v) * o[1][1] + u * v * o[2][1] + (1 - u) * v * o[3][1]]; }
-  function homeMeasure(o) {   // { mean: the whole picture's brightness, white: share of the desk that is white paper, fit: the outline size that holds it }
+  function homeMeasure() {   // { mean: the whole picture's brightness }; keeps a small copy of it for the page check
     var now = Date.now(); if (now - HOMEK.at < 200 && HOMEK.m) return HOMEK.m;
     if (!state.bitmap) return null;
     HOMEK.at = now;
-    var W = 96, H = 72, G = 28;
+    var W = HOMEK.W, H = HOMEK.H;
     if (!HOMEK.cv) { HOMEK.cv = document.createElement('canvas'); HOMEK.cv.width = W; HOMEK.cv.height = H; HOMEK.ctx = HOMEK.cv.getContext('2d', { willReadFrequently: true }); }
     HOMEK.ctx.drawImage(state.bitmap, 0, 0, W, H);
-    var d = HOMEK.ctx.getImageData(0, 0, W, H).data, sum = 0, i;
-    for (i = 0; i < d.length; i += 4) sum += 0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2];
-    var m = { mean: sum / (W * H), white: 0, fit: 1 };
-    if (o) {   // walk the desk itself, cell by cell, and note how far from its middle the white reaches
-      var reach = [], n = 0;
-      for (var gy = 0; gy < G; gy++) for (var gx = 0; gx < G; gx++) {
-        var u = (gx + 0.5) / G, v = (gy + 0.5) / G, p = homePoint(o, u, v), x = Math.floor(p[0] * W), y = Math.floor(p[1] * H);
-        if (x < 0 || x >= W || y < 0 || y >= H) continue;
-        n++; i = (y * W + x) * 4;
-        var r = d[i], g = d[i + 1], b = d[i + 2];
-        if (0.299 * r + 0.587 * g + 0.114 * b >= 165 && Math.max(r, g, b) - Math.min(r, g, b) <= 48) reach.push(2 * Math.max(Math.abs(u - 0.5), Math.abs(v - 0.5)));
-      }
-      m.white = n ? reach.length / n : 0;
-      if (reach.length) { reach.sort(function (a, b) { return a - b; }); m.fit = clamp(reach[Math.floor(reach.length * 0.95)] + 0.12, 0.3, 1); }
-    }
-    HOMEK.m = m;
-    return m;
+    var d = HOMEK.ctx.getImageData(0, 0, W, H).data, sum = 0;
+    for (var i = 0; i < d.length; i += 4) sum += 0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2];
+    HOMEK.data = d;
+    HOMEK.m = { mean: sum / (W * H) };
+    return HOMEK.m;
   }
+  // The page. The helper's document finder says where it sees one; here it counts as the page only if it is on the
+  // part of the desk the camera's desk picture covers (or near it: "outside"), page-sized there, and mostly white
+  // paper in the picture. It has to hold for three looks in a row and is let go after six misses (about half a
+  // second), so one stray reading neither ticks the box nor clears it.
+  var HPAGE = { hits: 0, misses: 0, state: 'none', uv: null };
+  function squareToQuad(q) {   // the projective map from the unit square to q (corners for (0,0) (1,0) (1,1) (0,1))
+    var x0 = q[0][0], y0 = q[0][1], x1 = q[1][0], y1 = q[1][1], x2 = q[2][0], y2 = q[2][1], x3 = q[3][0], y3 = q[3][1];
+    var dx1 = x1 - x2, dx2 = x3 - x2, dx3 = x0 - x1 + x2 - x3, dy1 = y1 - y2, dy2 = y3 - y2, dy3 = y0 - y1 + y2 - y3;
+    var den = dx1 * dy2 - dx2 * dy1, g = den ? (dx3 * dy2 - dx2 * dy3) / den : 0, h = den ? (dx1 * dy3 - dx3 * dy1) / den : 0;
+    return [x1 - x0 + g * x1, x3 - x0 + h * x3, x0, y1 - y0 + g * y1, y3 - y0 + h * y3, y0, g, h, 1];
+  }
+  function invert3(m) {
+    var a = m[0], b = m[1], c = m[2], d = m[3], e = m[4], f = m[5], g = m[6], h = m[7], i = m[8];
+    var A = e * i - f * h, B = -(d * i - f * g), C = d * h - e * g, det = a * A + b * B + c * C;
+    if (Math.abs(det) < 1e-12) return null;
+    return [A / det, -(b * i - c * h) / det, (b * f - c * e) / det, B / det, (a * i - c * g) / det, -(a * f - c * d) / det,
+            C / det, -(a * h - b * g) / det, (a * e - b * d) / det];
+  }
+  function mapH(m, p) { var w = m[6] * p[0] + m[7] * p[1] + m[8]; return [(m[0] * p[0] + m[1] * p[1] + m[2]) / w, (m[3] * p[0] + m[4] * p[1] + m[5]) / w]; }
+  function pageWhite(q) {   // share of points inside the quad (picture terms) that look like white paper
+    var d = HOMEK.data, W = HOMEK.W, H = HOMEK.H, m = HOMEK.m;
+    if (!d || !m) return 0;
+    var n = 0, white = 0, bar = Math.max(120, m.mean * 1.15);
+    for (var a = 0; a < 6; a++) for (var b = 0; b < 6; b++) {
+      var u = 0.15 + 0.7 * a / 5, v = 0.15 + 0.7 * b / 5, p = homePoint(q, u, v), x = Math.floor(p[0] * W), y = Math.floor(p[1] * H);
+      if (x < 0 || x >= W || y < 0 || y >= H) continue;
+      var i = (y * W + x) * 4, r = d[i], g = d[i + 1], bl = d[i + 2];
+      n++;
+      if (0.299 * r + 0.587 * g + 0.114 * bl >= bar && Math.max(r, g, bl) - Math.min(r, g, bl) <= 55) white++;
+    }
+    return n ? white / n : 0;
+  }
+  function pageLook(s) {
+    var o = CAM.status && CAM.status.outline, look = null;
+    homeMeasure();
+    if (s.page && o) {
+      var inv = invert3(squareToQuad(o)), uv = inv && s.page.map(function (p) { return mapH(inv, p); });
+      if (uv && uv.every(function (p) { return isFinite(p[0]) && isFinite(p[1]); })) {
+        var cu = 0, cv = 0, area = 0;
+        uv.forEach(function (p, i) { var q = uv[(i + 1) % 4]; cu += p[0] / 4; cv += p[1] / 4; area += (p[0] * q[1] - q[0] * p[1]) / 2; });
+        area = Math.abs(area);
+        var near = cu > -0.4 && cu < 1.4 && cv > -0.4 && cv < 1.4, inside = cu > 0.04 && cu < 0.96 && cv > 0.04 && cv < 0.96;
+        if (near && area >= 0.03 && area <= 1.2 && pageWhite(s.page) >= 0.55) look = { uv: uv, inside: inside };
+      }
+    }
+    if (look) { HPAGE.hits++; HPAGE.misses = 0; HPAGE.uv = look.uv; if (HPAGE.hits >= 3) HPAGE.state = look.inside ? 'found' : 'outside'; }
+    else { HPAGE.misses++; HPAGE.hits = 0; if (HPAGE.misses >= 6) { HPAGE.state = 'none'; HPAGE.uv = null; } }
+    if (LID.view) LID.view.setPage({ state: HPAGE.state, uv: HPAGE.uv });
+  }
+
   // The 3D lid view (lid-angle-view.js), fed with the hinge sensor's angle, and the bar under it: red when the angle is
   // far off, through yellow, to green, darkest green right at 90°.
   var LID = { view: null, lid: null };
@@ -512,15 +555,17 @@
     LID.lid = lid;
     els.homeLid.classList.toggle('no-sensor', lid == null);   // no hinge sensor (yet): the view waits at the target angle
     if (lid != null && LID.view) LID.view.setAngle(lid);
-    var o = s && s.outline, m = homeMeasure(o);
-    var camOk = !!m && m.mean >= 12, paperOk = camOk && !!o && m.white >= 0.03;
+    var m = homeMeasure();
+    var camOk = !!m && m.mean >= 12, paperOk = camOk && HPAGE.state === 'found', outside = camOk && HPAGE.state === 'outside';
     $id('homeLight').textContent = !m ? 'Waiting for the camera…' : camOk ? 'Good: the camera is on and can see.' : 'The picture is black. Uncover the camera or turn on a light.';
     $id('homeLightRow').classList.toggle('ok', camOk); $id('homeLightRow').classList.toggle('warn', !!m && !camOk);
-    $id('homePaper').textContent = paperOk ? 'Good: the camera can see your page.' : 'Lay a white sheet on the desk in front of the screen.';
-    $id('homePaperRow').classList.toggle('ok', paperOk);
+    $id('homePaper').textContent = paperOk ? 'Page found: the camera can see it.'
+      : outside ? 'There is a page, but outside what the camera sees. Slide it into the lit area.'
+      : 'No page on the desk yet. Lay a white sheet where the dashed outline is.';
+    $id('homePaperRow').classList.toggle('ok', paperOk); $id('homePaperRow').classList.toggle('warn', camOk && !paperOk);
     var all = camOk && angleOk && paperOk;
     els.homeStart.disabled = !all; $id('homeAnyway').hidden = all;
-    HOMEK.target = paperOk ? m.fit : 1;
+    HOMEK.target = paperOk ? clamp(HPAGE.uv.reduce(function (r, p) { return Math.max(r, 2 * Math.abs(p[0] - 0.5), 2 * Math.abs(p[1] - 0.5)); }, 0) + 0.12, 0.3, 1) : 1;
     if (!HOMEK.raf) HOMEK.raf = requestAnimationFrame(homeTick);
   }
   var SETUP = { open: false, done: false, warp: true, steadySince: 0, last: null, manual: null, drag: null, quality: 0, liveHint: '', liveCount: 0, sample: null, sctx: null, sampledAt: 0, light: null };

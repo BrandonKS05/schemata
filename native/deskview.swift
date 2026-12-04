@@ -471,7 +471,7 @@ final class Engine: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate {
     let now = Date(), dt = now.timeIntervalSince(fpsAt)
     if dt >= 1 { fpsNow = Double(fpsCount) / dt; fpsCount = 0; fpsAt = now }
     let t = CFAbsoluteTimeGetCurrent()
-    if !poseBusy && t - poseAt >= 0.045 { poseBusy = true; poseAt = t; detectPose(pb) }
+    if !poseBusy && t - poseAt >= 0.045 { poseBusy = true; poseAt = t; detectPose(pb, deskOutline) }
   }
   // The hinge, fast: see lidTimer.
   func lidWatch(_ on: Bool) {
@@ -494,12 +494,25 @@ final class Engine: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate {
   static let poseJoints: [(String, VNHumanBodyPoseObservation.JointName)] = [
     ("nose", .nose), ("leye", .leftEye), ("reye", .rightEye), ("lear", .leftEar), ("rear", .rightEar), ("neck", .neck),
     ("lsh", .leftShoulder), ("rsh", .rightShoulder), ("lel", .leftElbow), ("rel", .rightElbow), ("lwr", .leftWrist), ("rwr", .rightWrist)]
-  func detectPose(_ pb: CVPixelBuffer) {
+  // One look at the set-up picture, about 13 times a second: the person's body points, and a page on the desk.
+  // The page is looked for only inside the part of the desk the camera's desk picture covers (`outline`, mirrored,
+  // top-left), as a document Vision is fairly sure of; its corners go out in the same mirrored, top-left terms.
+  func detectPose(_ pb: CVPixelBuffer, _ outline: [[Double]]?) {
     poseQueue.async {
-      var msg: [String: Any] = ["type": "person"]
+      var msg: [String: Any] = ["type": "seen"]
       defer { status(msg); self.queue.async { self.poseBusy = false } }
       let req = VNDetectHumanBodyPoseRequest()
-      do { try VNImageRequestHandler(cvPixelBuffer: pb, orientation: .up, options: [:]).perform([req]) } catch { log("pose: \(error.localizedDescription)"); return }
+      var reqs: [VNRequest] = [req]
+      let doc = VNDetectDocumentSegmentationRequest()
+      var roi = CGRect(x: 0, y: 0, width: 1, height: 1)
+      if let o = outline, o.count == 4 {   // its bounding box, a little larger, in Vision's terms (unmirrored, origin bottom-left)
+        let xs = o.map { 1 - $0[0] }, ys = o.map { 1 - $0[1] }
+        roi = CGRect(x: xs.min()!, y: ys.min()!, width: xs.max()! - xs.min()!, height: ys.max()! - ys.min()!)
+          .insetBy(dx: -0.03, dy: -0.03).intersection(CGRect(x: 0, y: 0, width: 1, height: 1))
+        if roi.width > 0.05 && roi.height > 0.05 { doc.regionOfInterest = roi; reqs.append(doc) }
+      }
+      let h = VNImageRequestHandler(cvPixelBuffer: pb, orientation: .up, options: [:])
+      do { try h.perform(reqs) } catch { log("seen: \(error.localizedDescription)"); return }
       var best: [String: [Double]] = [:], bestW = -1.0
       for ob in req.results ?? [] {
         var pts: [String: [Double]] = [:]
@@ -512,8 +525,17 @@ final class Engine: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate {
         if w > bestW { bestW = w; best = pts }
       }
       if bestW > 0 { msg["pts"] = best }
+      if reqs.count > 1, let d = doc.results?.first, d.confidence >= 0.5 {
+        func full(_ p: CGPoint) -> [Double] {   // the region's terms -> the whole mirrored picture, origin top-left
+          let x = roi.minX + p.x * roi.width, y = roi.minY + p.y * roi.height
+          return [((1 - Double(x)) * 1000).rounded() / 1000, ((1 - Double(y)) * 1000).rounded() / 1000]
+        }
+        msg["page"] = [d.topLeft, d.topRight, d.bottomRight, d.bottomLeft].map(full)
+        msg["pageConf"] = (Double(d.confidence) * 100).rounded() / 100
+      }
     }
   }
+
   // Where the desk picture's four corners fall in the mirrored set-up picture (0–1, origin top-left), in the order
   // near-left, near-right, far-right, far-left as seen on screen. This is the white outline in Apple's set-up screen.
   var deskOutline: [[Double]]? {

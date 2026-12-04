@@ -792,12 +792,16 @@
         (function (e) { requestAnimationFrame(function () { e.classList.add('on'); }); })(el);
       }
       el.classList.toggle('ghost', !!(ghost && ghost[t.id])); el.classList.toggle('big', !!t.big); el.classList.toggle('unsure', !!t.unclear);
-      // a part the model could not read for sure says what to check in place of its role
-      var role = t.unclear ? String(t.unclear) : shortRole(t.role), labHtml = escapeHtml(t.label) + (t.value ? '<i>' + escapeHtml(t.value) + '</i>' : '') + (role ? '<span class="role">' + escapeHtml(role) + '</span>' : ''), lab = el.lastChild;
+      var labHtml = tagLabel(t), lab = el.lastChild;
       if (lab.innerHTML !== labHtml) lab.innerHTML = labHtml;
       var cur = els.tags.children[i]; if (cur !== el) els.tags.insertBefore(el, cur || null);
     });
     positionTags();
+  }
+  // A target box's label: name, value and what the part does; a part the model could not read for sure says what to check instead.
+  function tagLabel(t) {
+    var role = t.unclear ? String(t.unclear) : shortRole(t.role);
+    return escapeHtml(t.label) + (t.value ? '<i>' + escapeHtml(t.value) + '</i>' : '') + (role ? '<span class="role">' + escapeHtml(role) + '</span>' : '');
   }
   // The few words shown with a target box: at most four, whatever the model wrote.
   function shortRole(r) { return String(r || '').split(/[,;.(]/)[0].trim().split(/\s+/).slice(0, 4).join(' '); }
@@ -1477,7 +1481,7 @@
     var parts = (circuit.components || []).filter(placed);   // every part gets a time; only real parts get a box
     INK.W = W; INK.H = H; INK.D = D; INK.arr = arr; INK.order = order; INK.n = order.length; INK.next = 0; INK.t = 0; INK.maxT = maxT; INK.total = parts.filter(realPart).length;
     // slowly enough to watch, the fronts running together: a whole page takes 4 to 7 s; without ink, about half a second a part
-    INK.speed = mask ? maxT / clamp(maxT / 40, 4, 7) : W / clamp(parts.length * 0.55, 2, 7);
+    INK.speed = Math.max(1, mask ? maxT / clamp(maxT / 40, 4, 7) : W / clamp(parts.length * 0.55, 2, 7));
     INK.cv.width = W; INK.cv.height = H; INK.ctx = INK.cv.getContext('2d'); INK.img = INK.ctx.createImageData(W, H);
     INK.parts = {}; INK.shot = shot; INK.on = true; INK.fade = 1; INK.head = null; INK.last = performance.now(); INK.doneAt = 0;
     parts.forEach(inkPart);
@@ -1492,7 +1496,7 @@
       var a = INK.arr[y * W + x], d2 = (x - cx) * (x - cx) + (y - cy) * (y - cy); if (a >= 0 && d2 < bd) { bd = d2; best = a; }
     }
     if (best < 0 && INK.D) { var dc = INK.D[clamp(cy, 0, H - 1) * W + clamp(cx, 0, W - 1)]; if (dc >= 0) best = dc; }   // no ink at the part: when the front passes its place
-    INK.parts[c.id] = { c: c, at: best >= 0 ? Math.min(best, INK.maxT) : cx, shown: false };
+    INK.parts[c.id] = { c: c, at: best >= 0 ? Math.min(best, INK.maxT) : INK.D ? cx / W * INK.maxT : cx, shown: false };   // no ink anywhere near: by its place, left to right
   }
   function inkTags() {
     var list = []; Object.keys(INK.parts).forEach(function (id) { var p = INK.parts[id]; if (p.shown && realPart(p.c)) list.push(p.c); });
@@ -1539,6 +1543,12 @@
     if (pending) return;
     var w = INK.waiters; INK.waiters = [];
     setTimeout(function () { w.forEach(function (f) { f(); }); }, 1600);   // a moment to read the last boxes
+  }
+  // Every part the trace knows gets its box now (frozen mid-trace, or a part the line never reached).
+  function inkShowAll() {
+    if (!INK.shot || PHASE.now !== 'trace') return;   // never the leftovers of an earlier trace
+    var any = false; Object.keys(INK.parts).forEach(function (id) { if (!INK.parts[id].shown) { INK.parts[id].shown = true; any = true; } });
+    if (any) inkTags();
   }
   function inkStop(keep) {
     INK.on = false; INK.head = null; if (!keep) INK.fade = 1;
@@ -2141,9 +2151,12 @@
             if (PHASE.now !== 'scan') return;   // frozen meanwhile
             // The schematic is laid out now and shown large beside the camera, empty: each part appears on it the moment
             // the line reaches that part in the picture, and each wire once both of its ends are there.
-            REVEAL = { ids: {} }; els.paper.classList.add('tracing'); revealApply();
-            setPhase('trace'); inkStart(shot, circuit, snapS); renderBadge(); els.meta.textContent = 'Tracing the wires';
+            try {
+              REVEAL = { ids: {} }; els.paper.classList.add('tracing'); revealApply();
+              setPhase('trace'); inkStart(shot, circuit, snapS); renderBadge(); els.meta.textContent = 'Tracing the wires';
+            } catch (e) { revealEnd(); inkStop(); setPhase('locked'); throw e; }   // never a hidden schematic
             return inkFinish().then(function () {
+              if (PHASE.now === 'trace') inkShowAll();
               revealEnd(); inkStop();
               if (PHASE.now !== 'trace') return;   // frozen or started over meanwhile
               setPhase('locked');
@@ -2317,7 +2330,7 @@
   function freeze(o) {
     var keep = !!(o && o.keep);   // keep: the picture on screen is the one to freeze (the held picture of a first read)
     if (state.frozen || !state.frames || SETUP.open || HOME.open || HOME.wait) return;
-    state.frozen = true; state.hold = false; GATE.held = null; if (PHASE.now === 'scan' || PHASE.now === 'trace') { liveStop(); inkStop(); revealEnd(); setPhase('locked'); }
+    state.frozen = true; state.hold = false; GATE.held = null; if (PHASE.now === 'scan' || PHASE.now === 'trace') { liveStop(); inkShowAll(); inkStop(); revealEnd(); setPhase('locked'); }
     els.zoomBar.hidden = true; hudLog('■ frozen · edit mode');
     els.liveControls.hidden = true; els.frozenControls.hidden = false;
     setEditable(true);
@@ -2400,7 +2413,14 @@
   // After every change: the notes say whether they are out of date, and a checked part's reticle is no longer amber.
   function checksFollow() {
     descCheck();
-    $$('.tag', els.tags).forEach(function (t) { var c = findComp(t.getAttribute('data-id')); t.classList.toggle('unsure', !!(c && c.unclear)); });
+    var byId = {}, moved = false; (state.tags || []).forEach(function (t) { byId[t.id] = t; });
+    $$('.tag', els.tags).forEach(function (el) {
+      var t = byId[el.getAttribute('data-id')], c = t && findComp(t.id); if (!c) return;
+      t.unclear = c.unclear || ''; if (!isNet(c)) t.value = c.value || ''; t.role = c.role || '';
+      el.classList.toggle('unsure', !!t.unclear);
+      var h = tagLabel(t); if (el.lastChild.innerHTML !== h) { el.lastChild.innerHTML = h; moved = true; }
+    });
+    if (moved) positionTags();   // a label of a new width finds its place again
   }
   // Its elements and listeners are set up on load, on their own (the shared start-up code is left as it is).
   document.addEventListener('DOMContentLoaded', function () {
@@ -2439,10 +2459,8 @@
     return cs.join(';') + '#' + ws.join(';');
   }
   // After a hand edit that changes the circuit, the notes and the worked answer say they are out of date.
-  function descCheck() {
-    var stale = !!(state.frozen && state.descSig && !state.describing && (state.description || state.answer) && circuitSig() !== state.descSig);
-    if (stale !== !!state.descStale) { state.descStale = stale; renderDesc(); }
-  }
+  function descIsStale() { return !!(state.frozen && state.descSig && !state.describing && (state.description || state.answer) && circuitSig() !== state.descSig); }
+  function descCheck() { if (descIsStale() !== !!state.descStale) renderDesc(); }
   // The parts of the schematic a text can name: their ids, longest first so "R10" is not read as "R1".
   function refIds() {
     var ids = comps().filter(function (c) { return realPart(c) && /^[A-Za-z][\w]{1,7}$/.test(c.id) && !/^(br|p|b|i)$/i.test(c.id); }).map(function (c) { return c.id; });
@@ -2559,7 +2577,8 @@
       else els.descA.innerHTML = writing ? '<span class="spin"></span>Working it out…' : '';
     }
     els.descRefresh.disabled = writing;
-    var stale = !!state.descStale && !writing;
+    state.descStale = descIsStale();   // also when the notes finish while the schematic was being edited
+    var stale = state.descStale && !writing;
     els.descBox.classList.toggle('stale', stale); els.descStale.hidden = !stale;
     els.descRefresh.textContent = stale ? 'Update' : 'Refresh'; els.descRefresh.classList.toggle('primary', stale);
   }

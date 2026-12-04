@@ -1068,21 +1068,35 @@
         return out;
       };
       var seed = function (p) { if (arr[p] < 0) { arr[p] = 0; q[t++] = p; } };
+      // Never at a part: the stubs of a symbol (battery plates, LED arrows) are line ends too, and a line that started
+      // there would reach the part at once. Seeds keep clear of every part by a few percent of the picture.
+      var spots = (circuit.components || []).filter(placed).map(function (c) { return [c.px * W, c.py * H]; }), CLR = W * 0.08;
+      var clear = function (p) { var x = p % W, y = (p / W) | 0; return spots.every(function (o) { return (x - o[0]) * (x - o[0]) + (y - o[1]) * (y - o[1]) > CLR * CLR; }); };
       var pq = new Int32Array(n);
       for (var i = 0; i < n; i++) {   // each connected piece: its line ends and the ink nearest its four corners
         if (!mask[i] || seen[i]) continue;
-        var ph = 0, pt = 0, x0 = W, y0 = H, x1 = -1, y1 = -1; pq[pt++] = i; seen[i] = 1;
+        var ph = 0, pt = 0, x0 = W, y0 = H, x1 = -1, y1 = -1, t0 = t, ends = []; pq[pt++] = i; seen[i] = 1;
         while (ph < pt) {
           var p = pq[ph++], x = p % W, y = (p / W) | 0, nb = nbrs(p);
           if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y;
-          if (nb.length === 1) seed(p);
+          if (nb.length === 1 && clear(p)) ends.push(p);
           nb.forEach(function (k) { if (!seen[k]) { seen[k] = 1; pq[pt++] = k; } });
         }
-        [[x0, y0], [x1, y0], [x0, y1], [x1, y1]].forEach(function (cn) {
+        // line ends on the outside of the circuit (near the edge of its box), not a break in a wire inside it
+        var mx = Math.max(4, (x1 - x0) * 0.15), my = Math.max(4, (y1 - y0) * 0.15);
+        ends.forEach(function (p) { var ex = p % W, ey = (p / W) | 0; if (ex - x0 <= mx || x1 - ex <= mx || ey - y0 <= my || y1 - ey <= my) seed(p); });
+        [[x0, y0], [x1, y0], [x0, y1], [x1, y1]].forEach(function (cn) {   // the ink nearest each corner, clear of the parts
           var best = -1, bd = Infinity;
-          for (var j = 0; j < pt; j++) { var pp = pq[j], ddx = pp % W - cn[0], ddy = ((pp / W) | 0) - cn[1], dd = ddx * ddx + ddy * ddy; if (dd < bd) { bd = dd; best = pp; } }
+          for (var j = 0; j < pt; j++) { var pp = pq[j], ddx = pp % W - cn[0], ddy = ((pp / W) | 0) - cn[1], dd = ddx * ddx + ddy * ddy; if (dd < bd && clear(pp)) { bd = dd; best = pp; } }
           if (best >= 0) seed(best);
         });
+        if (t === t0) {   // a piece that is all parts: start where it is farthest from them
+          var far = pq[0], fd = -1;
+          for (var j2 = 0; j2 < pt; j2++) { var p3 = pq[j2], x3 = p3 % W, y3 = (p3 / W) | 0, m3 = Infinity;
+            spots.forEach(function (o) { m3 = Math.min(m3, (x3 - o[0]) * (x3 - o[0]) + (y3 - o[1]) * (y3 - o[1])); });
+            if (m3 > fd) { fd = m3; far = p3; } }
+          seed(far);
+        }
       }
       for (var h = 0; h < t; h++) {   // all fronts at once
         var p2 = q[h], a = arr[p2];
@@ -1104,9 +1118,9 @@
   function inkPart(c) {
     if (!INK.on) return;
     var px = Number(c.px), py = Number(c.py); if (!(px > 0 || py > 0) || px > 1 || py > 1) return;
-    var W = INK.W, H = INK.H, cx = Math.round(px * W), cy = Math.round(py * H), best = -1, R = Math.round(W * 0.05);
+    var W = INK.W, H = INK.H, cx = Math.round(px * W), cy = Math.round(py * H), best = -1, bd = Infinity, R = Math.round(W * 0.05);   // the line's time at the ink nearest the part's centre
     for (var y = Math.max(0, cy - R); y <= Math.min(H - 1, cy + R); y++) for (var x = Math.max(0, cx - R); x <= Math.min(W - 1, cx + R); x++) {
-      var a = INK.arr[y * W + x]; if (a >= 0 && (best < 0 || a < best)) best = a;
+      var a = INK.arr[y * W + x], d2 = (x - cx) * (x - cx) + (y - cy) * (y - cy); if (a >= 0 && d2 < bd) { bd = d2; best = a; }
     }
     INK.parts[c.id] = { c: c, at: best >= 0 ? best : cx, shown: false };
   }
@@ -1180,7 +1194,7 @@
     var box = els.viewfinder.getBoundingClientRect(), m = TR.map, dpr = Math.min(2, window.devicePixelRatio || 1);
     var ts = 1, tx = 0, ty = 0;
     if (INK.on && INK.head && m && box.width) {
-      ts = 1.4;
+      ts = PHASE.now === 'trace' ? 1.15 : 1.4;   // a gentler lean-in in the smaller panel beside the schematic
       var hx = (m.ox + (INK.head[0] + .5) / INK.W * m.dw) / dpr, hy = (m.oy + (INK.head[1] + .5) / INK.H * m.dh) / dpr;
       var gb = GATE.held;   // the camera never looks outside the circuit's box
       if (gb) {
@@ -1764,7 +1778,7 @@
           state.incoming = null;
           applyResult(r, shot, opts);
           REVEAL = { ids: {} }; els.paper.classList.add('tracing'); revealApply();
-          setPhase('trace'); inkStart(shot, circuit, snap); renderBadge();
+          setPhase('trace'); inkStart(shot, circuit, snap); renderBadge(); els.meta.textContent = 'Tracing the wires';
           return inkFinish().then(function () {
             revealEnd(); inkStop();
             if (PHASE.now !== 'trace') return;   // frozen meanwhile

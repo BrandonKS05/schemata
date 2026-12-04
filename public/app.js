@@ -555,6 +555,7 @@
     LID.lid = lid;
     els.homeLid.classList.toggle('no-sensor', lid == null);   // no hinge sensor (yet): the view waits at the target angle
     if (lid != null && LID.view) LID.view.setAngle(lid);
+    if (LID.view) LID.view.setOutline(s && s.outline);   // what the camera's desk picture covers, for the 3D view
     var m = homeMeasure();
     var camOk = !!m && m.mean >= 12, paperOk = camOk && HPAGE.state === 'found', outside = camOk && HPAGE.state === 'outside';
     $id('homeLight').textContent = !m ? 'Waiting for the camera…' : camOk ? 'Good: the camera is on and can see.' : 'The picture is black. Uncover the camera or turn on a light.';

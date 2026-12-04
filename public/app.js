@@ -2186,15 +2186,21 @@
   function openRecent(item) {
     if (state.busy) { toast('Still reading, one moment'); return; }
     saveRecent();   // the drawing on screen goes into the list before it is replaced
-    if (state.live && !state.frozen) setLive(false);   // a live read would merge the page under the camera into it
+    if (state.frozen) retake();   // the frozen photo belongs to the drawing being replaced
+    if (state.live) setLive(false);   // a live read would merge the page under the camera into it
     state.circuit = copy(item.circuit); state.original = copy(item.circuit); state.title = item.title; state.drawId = item.id;
     state.sel = null; state.wiring = null; state.readAt = item.at; state.scans = 1; state.layout = null; state.src = {};
     state.chat = []; renderChat(); els.tags.innerHTML = ''; LV.scanned = null; clearDesc();
     if (item.notes) { state.description = item.notes.description || ''; state.question = item.notes.question || ''; state.answer = item.notes.answer || ''; }
     histReset();
+    // straight into edit mode, with no photo: nothing is read, and the conversation and notes (which ask about a photo) wait
+    state.frozen = true; state.hold = false; state.capture = null;
+    if (PHASE.now === 'scan') liveStop();
+    els.zoomBar.hidden = true; els.liveControls.hidden = true; els.frozenControls.hidden = false;
+    setEditable(true); setChip();
     renderPaper(); renderMeta(); renderDesc(); renderHud(); setPhase('locked');
     els.recentDialog.close();
-    toast(state.frozen ? 'Opened ' + item.title : 'Opened ' + item.title + ' · live reading paused');
+    toast('Opened ' + item.title + ' · live reading paused');
   }
   function renderRecent() {
     var list = recentList(), box = els.recentList;
@@ -2250,7 +2256,7 @@
       })();
       return;
     }
-    if (!state.capture) return;
+    if (!state.capture) { toast('Questions are about a photo: go back to live and freeze the page'); return; }
     if (state.busy) { toast('Still reading the picture, one moment'); return; }
     els.askInput.value = '';
     state.chat.push({ q: text, a: '', changed: false, pending: true, error: false });
@@ -2353,7 +2359,7 @@
     renderDesc();
   }
   function renderDesc() {
-    var manual = state.frozen && !autoNotes() && comps().length && !state.describing && !state.description && !state.descError;
+    var manual = state.frozen && !!state.capture && !autoNotes() && comps().length && !state.describing && !state.description && !state.descError;
     var show = state.frozen && (state.describing || state.description || state.descError || manual);
     els.descBox.hidden = !show; if (!show) return;
     els.descRefresh.textContent = manual ? 'Write' : 'Refresh';

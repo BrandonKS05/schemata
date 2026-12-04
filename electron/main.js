@@ -5,6 +5,7 @@ const { app, BrowserWindow, ipcMain, nativeTheme, session, shell, systemPreferen
 const path = require('path');
 const fs = require('fs');
 const { listen, loadEnvFile, ROOT } = require('../lib/server');
+const KeyShape = require('../public/keyshape.js');   // the same key rule as the settings sheet
 
 const MODELS = ['claude-opus-5-5', 'claude-sonnet-5-5'];
 const EFFORTS = ['low', 'medium', 'high', 'xhigh'];
@@ -182,9 +183,9 @@ ipcMain.handle('settings:save', (event, patch) => {
   patch = patch && typeof patch === 'object' ? patch : {};
   const cfg = readConfig();
   if (typeof patch.key === 'string') {
-    const key = patch.key.trim();
+    const key = KeyShape.clean(patch.key);   // all whitespace, not only at the ends
     if (key) {
-      if (!/^sk-ant-[A-Za-z0-9_-]{20,}$/.test(key)) throw new Error('That does not look like an Anthropic API key (they start with sk-ant-).');
+      if (!KeyShape.ok(key)) throw new Error('That does not look like an Anthropic API key (they start with sk-ant-).');
       cfg.ANTHROPIC_API_KEY = key;
     } else {
       delete cfg.ANTHROPIC_API_KEY;
@@ -322,7 +323,7 @@ ipcMain.handle('camera:permission', () => cameraPermission());
 ipcMain.handle('app:openPrivacy', (event, pane) => shell.openExternal('x-apple.systempreferences:com.apple.preference.security?Privacy_' + (pane === 'screen' ? 'ScreenCapture' : 'Camera')));
 // Checks a key (the one typed, or the saved one) by looking up the chosen model: no tokens are spent.
 ipcMain.handle('settings:testKey', async (event, typed, wantModel) => {
-  const key = typeof typed === 'string' && typed.trim() ? typed.trim() : process.env.ANTHROPIC_API_KEY;
+  const key = KeyShape.clean(typed) || process.env.ANTHROPIC_API_KEY;
   if (!key) return { ok: false, message: 'There is no key to test yet.' };
   const m = MODELS.includes(wantModel) ? wantModel : (process.env.CLAUDE_MODEL || DEFAULTS.CLAUDE_MODEL);
   const Anthropic = require('@anthropic-ai/sdk');

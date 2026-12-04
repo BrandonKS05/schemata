@@ -172,8 +172,9 @@ with the right values in 10–16 s, medium took about 30 s, and Sonnet misread a
    `.cir` netlist for LTspice or ngspice.
 6. **Recent** reopens any of the last 20 drawings, with their notes. Each is saved on this computer
    a moment after every read or edit, and **Start over** keeps the old one in the list. Opening one
-   pauses live reading, so the page under the camera does not merge into it, and goes straight into
-   edit mode; questions and notes, which are about a photo, wait until you freeze a page again.
+   goes straight into edit mode (nothing is read; questions and notes, which are about a photo, wait
+   until you freeze a page again). **Back to live** from it goes on as a new drawing, merging the page
+   under the camera, and the saved one stays as it was.
 6. **The HUD.** The camera view is a heads-up display of what the reader is doing. The ink it sees
    glows, with its junctions and line ends marked; the readout in the corner shows the state
    (Standby, Tracking while the page moves, Analyzing with a progress bar, Locked with the model,

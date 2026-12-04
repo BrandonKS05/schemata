@@ -2147,6 +2147,9 @@
     });
   }
   function retake() {
+    // Back to live from a reopened drawing: live reads merge the page under the camera into it, so it goes on as a new
+    // drawing and the saved one stays as it was.
+    if (state.reopened) { clearTimeout(recentTimer); saveRecent(); state.drawId = null; state.reopened = false; state.forkFrom = state.circuit ? JSON.stringify(state.circuit) : null; }
     state.frozen = false; state.capture = null;
     els.zoomBar.hidden = false; hudLog('▶ back to live');
     els.liveControls.hidden = false; els.frozenControls.hidden = true;
@@ -2176,6 +2179,8 @@
   function saveRecentSoon() { clearTimeout(recentTimer); recentTimer = setTimeout(saveRecent, 800); }
   function saveRecent() {
     if (!state.circuit || !comps().length) return;
+    if (!state.drawId && state.forkFrom && state.forkFrom === JSON.stringify(state.circuit)) return;   // gone back to live from a reopened drawing, nothing new yet
+    state.forkFrom = null;
     if (!state.drawId) state.drawId = Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
     var item = { id: state.drawId, title: state.title || 'Schematic', at: Date.now(), circuit: copy(state.circuit),
       notes: state.description ? { description: state.description, question: state.question, answer: state.answer } : null };
@@ -2187,8 +2192,7 @@
     if (state.busy) { toast('Still reading, one moment'); return; }
     saveRecent();   // the drawing on screen goes into the list before it is replaced
     if (state.frozen) retake();   // the frozen photo belongs to the drawing being replaced
-    if (state.live) setLive(false);   // a live read would merge the page under the camera into it
-    state.circuit = copy(item.circuit); state.original = copy(item.circuit); state.title = item.title; state.drawId = item.id;
+    state.circuit = copy(item.circuit); state.original = copy(item.circuit); state.title = item.title; state.drawId = item.id; state.reopened = true;
     state.sel = null; state.wiring = null; state.readAt = item.at; state.scans = 1; state.layout = null; state.src = {};
     state.chat = []; renderChat(); els.tags.innerHTML = ''; LV.scanned = null; clearDesc();
     if (item.notes) { state.description = item.notes.description || ''; state.question = item.notes.question || ''; state.answer = item.notes.answer || ''; }
@@ -2200,7 +2204,7 @@
     setEditable(true); setChip();
     renderPaper(); renderMeta(); renderDesc(); renderHud(); setPhase('locked');
     els.recentDialog.close();
-    toast('Opened ' + item.title + ' · live reading paused');
+    toast('Opened ' + item.title);
   }
   function renderRecent() {
     var list = recentList(), box = els.recentList;
@@ -2231,7 +2235,7 @@
   }
 
   function clearAll() {
-    clearTimeout(recentTimer); saveRecent(); state.drawId = null;   // the drawing so far stays in Recent
+    clearTimeout(recentTimer); saveRecent(); state.drawId = null; state.reopened = false;   // the drawing so far stays in Recent
     state.circuit = null; state.original = null; state.title = ''; state.sel = null; state.wiring = null; state.tags = null; state.scans = 0;
     histReset();
     state.src = {}; state.layout = null; state.chat = []; renderChat();

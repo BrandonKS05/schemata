@@ -74,8 +74,8 @@
     ['frame', 'overlay', 'viewfinder', 'tags', 'cameraMsg', 'cameraMsgText', 'openDeskBtn', 'restartBtn', 'privacyBtn', 'dbg', 'dbgStat', 'dbgGrid', 'dbgForget', 'dbgDefaults', 'setup', 'setupCard', 'setupOutline', 'setupPoly', 'setupHint', 'setupBar', 'setupScore', 'setupUse', 'setupSkip', 'home', 'homeOutline', 'homePoly', 'homeAngle', 'homeAngleRow', 'homeStart', 'homeBtn', 'phaseBadge', 'readCard', 'rcTitle', 'rcTime', 'rcSteps', 'rcThink', 'rcList', 'rcMini', 'rcFoot', 'fly', 'liveHint', 'liveHintText', 'liveHintBtn', 'setupBtn', 'hudStatus', 'hudMode', 'hudBar', 'hudInfo', 'hudStats', 'hudLog', 'zoomBar', 'zoomRange', 'zoomLabel', 'zoomReset',
       'settingsBtn', 'liveControls', 'frozenControls', 'shutterBtn', 'retakeBtn',
       'resultCard', 'title', 'meta', 'clearBtn', 'undoBtn', 'pngBtn', 'latexBtn', 'latexDialog', 'latexClose', 'latexAnnotations', 'latexCode', 'latexWarnings', 'latexStatus', 'latexCopy', 'editbar', 'addType', 'addBtn', 'paper', 'errorBox', 'errRetry',
-      'inspector', 'inspHint', 'inspComp', 'inspWire', 'popType', 'popId', 'popValue', 'popRole', 'popUnsure', 'popUnsureText', 'popSure', 'popRotate', 'popDelete', 'wireLabel', 'wireDelete',
-      'chat', 'chatLog', 'askbar', 'askInput', 'askBtn', 'problems', 'toast', 'inspLabel', 'popText', 'popSize', 'labelDelete', 'descBox', 'descText', 'descRefresh', 'descStale', 'descInPng', 'descQa', 'descQ', 'descA'].forEach(function (id) { els[id] = document.getElementById(id); });
+      'inspector', 'inspHint', 'inspComp', 'inspWire', 'popType', 'popId', 'popValue', 'popRole', 'popRotate', 'popDelete', 'wireLabel', 'wireDelete',
+      'chat', 'chatLog', 'askbar', 'askInput', 'askBtn', 'problems', 'toast', 'inspLabel', 'popText', 'popSize', 'labelDelete', 'descBox', 'descText', 'descRefresh', 'descInPng', 'descQa', 'descQ', 'descA'].forEach(function (id) { els[id] = document.getElementById(id); });
   }
 
   // ---------- small helpers
@@ -2309,6 +2309,7 @@
     var html = escapeHtml(n + ' part' + (n === 1 ? '' : 's') + ' · ' + wires().length + ' wires · read ' + ago(state.readAt)) +
       (unsure ? ' · <button class="to-check" type="button" title="Show the next part to check">' + unsure + ' to check</button>' : '') + (state.frozen ? ' · editing' : '');
     if (els.meta.innerHTML !== html) els.meta.innerHTML = html;   // unchanged, the button stays put under the pointer
+    checksFollow();
   }
   function showError(msg) { els.errorBox.hidden = !msg; $('.err-text', els.errorBox).textContent = msg || ''; }
 
@@ -2656,10 +2657,43 @@
     var html = types.map(function (t) { return '<option value="' + t + '">' + typeLabel(t) + '</option>'; }).join('');
     if (sel.innerHTML !== html) sel.innerHTML = html;
   }
-  function changed() {
-    renderPaper(); renderMeta(); descCheck();
-    $$('.tag', els.tags).forEach(function (t) { var c = findComp(t.getAttribute('data-id')); t.classList.toggle('unsure', !!(c && c.unclear)); });   // a checked part's reticle is no longer amber
+  function changed() { renderPaper(); renderMeta(); }
+  // ---------- checking the read: values the model was unsure of, notes that follow the schematic, part names that point at it
+  // After every change: the notes say whether they are out of date, and a checked part's reticle is no longer amber.
+  function checksFollow() {
+    descCheck();
+    $$('.tag', els.tags).forEach(function (t) { var c = findComp(t.getAttribute('data-id')); t.classList.toggle('unsure', !!(c && c.unclear)); });
   }
+  // Its elements and listeners are set up on load, on their own (the shared start-up code is left as it is).
+  document.addEventListener('DOMContentLoaded', function () {
+    var byId = function (id) { return document.getElementById(id); };
+    ['popUnsure', 'popUnsureText', 'popSure', 'descStale'].forEach(function (id) { els[id] = byId(id); });
+    byId('meta').addEventListener('click', function (e) {   // "N to check": the next part the model was unsure of, after the one selected
+      if (!e.target.closest || !e.target.closest('.to-check')) return;
+      var list = comps().filter(function (c) { return c.unclear; }); if (!list.length) return;
+      var cur = state.sel && state.sel.kind === 'comp' ? list.findIndex(function (c) { return c.id === state.sel.id; }) : -1;
+      select({ kind: 'comp', id: list[(cur + 1) % list.length].id });
+    });
+    // A part named in the notes or the chat: pointing at the name lights the part on the schematic, clicking selects it.
+    var refLit = '';
+    var refLight = function (id) {
+      if (id === refLit) return; refLit = id;
+      $$('.ref-hl', els.paper).forEach(function (g) { g.classList.remove('ref-hl'); });
+      if (id) $$('g.comp, g.lbl', els.paper).forEach(function (g) { if (g.getAttribute('data-id') === id) g.classList.add('ref-hl'); });
+    };
+    [byId('descBox'), byId('chatLog')].forEach(function (box) {
+      if (!box) return;
+      box.addEventListener('mouseover', function (e) { var r = e.target.closest && e.target.closest('.pref'); refLight(r ? r.getAttribute('data-ref') : ''); });
+      box.addEventListener('mouseleave', function () { refLight(''); });
+      box.addEventListener('click', function (e) {
+        var r = e.target.closest && e.target.closest('.pref'), id = r && r.getAttribute('data-ref');
+        if (!id || !findComp(id)) return;
+        select({ kind: 'comp', id: id });
+        var g = $('g.comp[data-id="' + id.replace(/"/g, '') + '"]', els.paper);
+        if (g && g.scrollIntoView) els.paper.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+      });
+    });
+  });
   // What the notes depend on: the parts, their values and the wires (not where things sit on the page).
   function circuitSig() {
     var cs = comps().map(function (c) { return [c.id, c.type, c.value || ''].join('|'); }).sort();
@@ -2926,31 +2960,6 @@
     els.retakeBtn.addEventListener('click', retake);
     els.errRetry.addEventListener('click', function () { if (state.frozen) scan({ frozen: true, thumb: thumbOf() }).then(function () { if (state.frozen && comps().length) describe(); }); else { LV.failedAt = 0; LV.scanned = null; } showError(null); });
     els.descRefresh.addEventListener('click', function () { describe(true); });
-    els.meta.addEventListener('click', function (e) {   // "N to check": the next part the model was unsure of, after the one selected
-      if (!e.target.closest || !e.target.closest('.to-check')) return;
-      var list = comps().filter(function (c) { return c.unclear; }); if (!list.length) return;
-      var cur = state.sel && state.sel.kind === 'comp' ? list.findIndex(function (c) { return c.id === state.sel.id; }) : -1;
-      select({ kind: 'comp', id: list[(cur + 1) % list.length].id });
-    });
-    // A part named in the notes or the chat: pointing at the name lights the part on the schematic, clicking selects it.
-    var refLit = '';
-    var refLight = function (id) {
-      if (id === refLit) return; refLit = id;
-      $$('.ref-hl', els.paper).forEach(function (g) { g.classList.remove('ref-hl'); });
-      if (id) $$('g.comp, g.lbl', els.paper).forEach(function (g) { if (g.getAttribute('data-id') === id) g.classList.add('ref-hl'); });
-    };
-    [els.descBox, els.chatLog].forEach(function (box) {
-      if (!box) return;
-      box.addEventListener('mouseover', function (e) { var r = e.target.closest && e.target.closest('.pref'); refLight(r ? r.getAttribute('data-ref') : ''); });
-      box.addEventListener('mouseleave', function () { refLight(''); });
-      box.addEventListener('click', function (e) {
-        var r = e.target.closest && e.target.closest('.pref'), id = r && r.getAttribute('data-ref');
-        if (!id || !findComp(id)) return;
-        select({ kind: 'comp', id: id });
-        var g = $('g.comp[data-id="' + id.replace(/"/g, '') + '"]', els.paper);
-        if (g && g.scrollIntoView) els.paper.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
-      });
-    });
     try { state.words = false; els.descInPng.checked = localStorage.getItem(DESC_PNG_KEY) !== '0'; } catch (e) {}
     setWordsChip();
     els.descInPng.addEventListener('change', function () { try { localStorage.setItem(DESC_PNG_KEY, els.descInPng.checked ? '1' : '0'); } catch (e) {} });

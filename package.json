@@ -5,6 +5,7 @@
   "description": "Desktop app: point the camera at a circuit (paper sketch, breadboard, PCB, or a lone resistor) and get a clean schematic, a parts list and an analysis you can save.",
   "scripts": {
     "start": "env -u ELECTRON_RUN_AS_NODE electron .",
+    "test": "node scripts/test.js",
     "dev": "node scripts/dev.js",
     "build:mac": "npm run build:deskview && env -u ELECTRON_RUN_AS_NODE electron-builder --mac",
     "install:mac": "npm run build:mac && node scripts/install-mac.js",

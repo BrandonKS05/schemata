@@ -1,8 +1,15 @@
 name: LaTeX exporter
 
 on:
+  # On main only when the OCaml side or this file changes: caches are scoped by branch and a pull request can read
+  # main's, so this keeps the OCaml cache warm on main for every new pull request (otherwise each pull request's
+  # first run would be cold). workflow_dispatch refills it by hand; GitHub drops caches unused for 7 days.
   push:
-    branches: [latex-export]
+    branches: [latex-export, main]
+    paths:
+      - 'ocaml/**'
+      - '.github/workflows/latex-export.yml'
+  workflow_dispatch:
   pull_request:
     paths:
       - 'ocaml/**'

@@ -67,7 +67,7 @@ let serverUrl = null;
 function createWindow() {
   win = new BrowserWindow({
     width: 1100, height: 840, minWidth: 420, minHeight: 640,
-    title: 'Schemata', backgroundColor: '#0b1120', show: false,
+    title: 'Schemata', backgroundColor: '#151310', show: false,
     webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, nodeIntegration: false, sandbox: true },
   });
   win.once('ready-to-show', () => { if (!process.env.SCHEMATA_SMOKE) win.show(); });   // the launch check stays out of sight

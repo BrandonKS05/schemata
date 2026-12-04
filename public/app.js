@@ -126,7 +126,7 @@
         c.width = W; c.height = H + (lines.length ? pad + lines.length * lh + Math.round(pad * 0.6) : 0);
         var ctx = c.getContext('2d'); ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, c.width, c.height); ctx.drawImage(img, 0, 0, W, H);
         if (lines.length) {
-          ctx.fillStyle = '#374151'; ctx.font = fs + 'px ' + PNG_FONT; ctx.textBaseline = 'top';
+          ctx.fillStyle = '#403b36'; ctx.font = fs + 'px ' + PNG_FONT; ctx.textBaseline = 'top';
           lines.forEach(function (ln, i) { ctx.fillText(ln, pad, H + pad + i * lh); });
         }
         URL.revokeObjectURL(url);
@@ -771,7 +771,7 @@
 
   // ---------- live trace: the ink the reader sees glows over the camera; while a read is in flight a sweep
   // moves across the picture and a ring marks each part the moment the model names it.
-  var GLOW = [56, 232, 255], SWEEP_MS = 2400, RING_MS = 1100, GHOST_MS = 1200;
+  var GLOW = [216, 174, 130], SWEEP_MS = 2400, RING_MS = 1100, GHOST_MS = 1200;
   var TR = { tracer: null, procW: 448, work: document.createElement('canvas'), skel: document.createElement('canvas'), white: document.createElement('canvas'),
              glow: document.createElement('canvas'), paperGhost: document.createElement('canvas'), ctx: null, gctx: null, map: null,
              computed: -1e9, frozenOk: false, wasBusy: false, busySince: 0, rings: [] };
@@ -804,7 +804,7 @@
     if (performance.now() - t0 > 45 && TR.procW > 320) TR.procW = 320;   // keep the page smooth on a slow pass
     TR.sctx.putImageData(TR.tracer.image(GLOW, 1, null), 0, 0);
     TR.whctx.putImageData(TR.tracer.image([255, 255, 255], 1, null), 0, 0);
-    if (TR.paperGhost.isConnected) TR.pctx.putImageData(TR.tracer.image([37, 99, 235], 1, null), 0, 0);
+    if (TR.paperGhost.isConnected) TR.pctx.putImageData(TR.tracer.image([120, 88, 62], 1, null), 0, 0);
     // the glow layer at screen size, placed exactly where the frame is drawn (object-fit: cover or contain)
     if (els.overlay.width !== bw || els.overlay.height !== bh) { els.overlay.width = bw; els.overlay.height = bh; TR.ctx = null; }
     if (TR.glow.width !== bw || TR.glow.height !== bh) { TR.glow.width = bw; TR.glow.height = bh; TR.gctx = null; }
@@ -814,7 +814,7 @@
     g.clearRect(0, 0, bw, bh);
     if (!TR.tracer.count) return;
     g.save();
-    g.shadowColor = 'rgba(56,232,255,.85)'; g.shadowBlur = 5 * dpr; g.globalAlpha = .9; g.drawImage(TR.skel, TR.map.ox, TR.map.oy, dw, dh);
+    g.shadowColor = 'rgba(216,174,130,.85)'; g.shadowBlur = 5 * dpr; g.globalAlpha = .9; g.drawImage(TR.skel, TR.map.ox, TR.map.oy, dw, dh);
     g.shadowBlur = 0; g.globalAlpha = 1; g.drawImage(TR.skel, TR.map.ox, TR.map.oy, dw, dh);
     g.restore();
   }
@@ -834,7 +834,7 @@
         ctx.globalAlpha = fa * (.55 + .45 * Math.sin(ts / 240 + fi * 1.7));
         ctx.beginPath();
         if (f.kind[fi] === 2) { ctx.moveTo(fx - s3, fy); ctx.lineTo(fx + s3, fy); ctx.moveTo(fx, fy - s3); ctx.lineTo(fx, fy + s3); ctx.strokeStyle = '#fff'; }
-        else { ctx.rect(fx - s2, fy - s2, 2 * s2, 2 * s2); ctx.strokeStyle = 'rgb(56,232,255)'; }
+        else { ctx.rect(fx - s2, fy - s2, 2 * s2, 2 * s2); ctx.strokeStyle = 'rgb(216,174,130)'; }
         ctx.stroke();
       }
       ctx.globalAlpha = 1;
@@ -842,7 +842,7 @@
     if (busy) {   // the reading sweep: a soft band moving across the picture, lighting the ink it passes
       var p = ((ts - TR.busySince) % SWEEP_MS) / SWEEP_MS, cx = m.ox + p * m.dw, hw = m.dw * .07;
       var grad = ctx.createLinearGradient(cx - hw, 0, cx + hw, 0);
-      grad.addColorStop(0, 'rgba(56,232,255,0)'); grad.addColorStop(.5, 'rgba(56,232,255,.14)'); grad.addColorStop(1, 'rgba(56,232,255,0)');
+      grad.addColorStop(0, 'rgba(216,174,130,0)'); grad.addColorStop(.5, 'rgba(216,174,130,.14)'); grad.addColorStop(1, 'rgba(216,174,130,0)');
       ctx.fillStyle = grad; ctx.fillRect(cx - hw, m.oy, hw * 2, m.dh);
       ctx.save(); ctx.beginPath(); ctx.rect(cx - hw, m.oy, hw * 2, m.dh); ctx.clip();
       ctx.shadowColor = 'rgba(255,255,255,.9)'; ctx.shadowBlur = 4 * dpr; ctx.drawImage(TR.white, m.ox, m.oy, m.dw, m.dh);
@@ -858,13 +858,13 @@
       ctx.beginPath(); ctx.arc(x, y, (8 + 44 * k) * dpr, 0, Math.PI * 2);   // the pulse
       ctx.strokeStyle = 'rgba(255,255,255,' + (0.9 * (1 - k)).toFixed(3) + ')'; ctx.lineWidth = 2.2 * dpr; ctx.stroke();
       ctx.save(); ctx.translate(x, y); ctx.rotate(age / 400);   // the lock-on: a dashed ring and four ticks spinning in onto the part
-      ctx.setLineDash([7 * dpr, 6 * dpr]); ctx.lineWidth = 1.4 * dpr; ctx.strokeStyle = 'rgba(56,232,255,' + fade + ')';
+      ctx.setLineDash([7 * dpr, 6 * dpr]); ctx.lineWidth = 1.4 * dpr; ctx.strokeStyle = 'rgba(216,174,130,' + fade + ')';
       ctx.beginPath(); ctx.arc(0, 0, (46 - 30 * k) * dpr, 0, Math.PI * 2); ctx.stroke();
       ctx.setLineDash([]); ctx.strokeStyle = 'rgba(255,255,255,' + fade + ')';
       for (var q = 0; q < 4; q++) { var r0 = (30 - 16 * k) * dpr, r1 = r0 + 6 * dpr, an = q * Math.PI / 2; ctx.beginPath(); ctx.moveTo(Math.cos(an) * r0, Math.sin(an) * r0); ctx.lineTo(Math.cos(an) * r1, Math.sin(an) * r1); ctx.stroke(); }
       ctx.restore();
       ctx.beginPath(); ctx.arc(x, y, (5 + 6 * k) * dpr, 0, Math.PI * 2);
-      ctx.fillStyle = 'rgba(56,232,255,' + (0.85 * (1 - k)).toFixed(3) + ')'; ctx.fill();
+      ctx.fillStyle = 'rgba(216,174,130,' + (0.85 * (1 - k)).toFixed(3) + ')'; ctx.fill();
     });
     TR.rings = keep;
   }
@@ -1363,7 +1363,7 @@
       var gs = {}; $$('g.comp', els.paper).forEach(function (g) { gs[g.getAttribute('data-id')] = g; });
       shown.components.forEach(function (c) { var g = gs[c.id]; if (!g) return; var t = document.createElementNS('http://www.w3.org/2000/svg', 'title'); t.textContent = c.id + ' · ' + typeLabel(c.type) + (c.value ? ' · ' + c.value : '') + (c.role ? '\n' + c.role : ''); g.insertBefore(t, g.firstChild); });
     }
-    else if (state.busy && TR.tracer && TR.tracer.count) { els.paper.innerHTML = ''; els.paper.appendChild(TR.paperGhost); TR.pctx.putImageData(TR.tracer.image([37, 99, 235], 1, null), 0, 0); }   // the ink skeleton while the first read is in flight
+    else if (state.busy && TR.tracer && TR.tracer.count) { els.paper.innerHTML = ''; els.paper.appendChild(TR.paperGhost); TR.pctx.putImageData(TR.tracer.image([120, 88, 62], 1, null), 0, 0); }   // the ink skeleton while the first read is in flight
     else els.paper.innerHTML = '<div class="empty">' + (state.busy ? 'Reading the drawing…' : state.circuit ? 'Nothing to draw. Add a part to start.' : state.live ? 'Waiting for the first read.' : 'Live reading is paused.') + '</div>';
     if (d && inc) {
       var cls = function (t) { var age = now - t; return age < GHOST_MS ? 'ghost' : age < GHOST_MS + 700 ? 'settle' : ''; };

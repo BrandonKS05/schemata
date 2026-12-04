@@ -75,7 +75,7 @@ with the right values in 10–16 s, medium took about 30 s, and Sonnet misread a
    While a read runs you can watch it happen: the lines the app sees glow in the camera view, a light
    sweeps across the picture, and a ring flashes on each part the moment the model names it. On the right
    the schematic is built as the answer is written: the first read shows a faint skeleton of the drawing,
-   then every new part and wire appears as a flashing blue outline and turns into ink about a second later.
+   then every new part and wire appears as a flashing brown outline and turns into ink about a second later.
    Parts that were already known stay put and just take a corrected value.
    The schematic has the shape of the drawing: each part is placed where it sits on the paper (the
    model says where it saw it, and the app scales those places onto the grid so that the symbols just

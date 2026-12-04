@@ -5,8 +5,8 @@
   'use strict';
 
   var U = 10;
-  var INK = '#111827';
-  var MUTED = '#4b5563';
+  var INK = '#24211e';
+  var MUTED = '#514941';
   var STROKE = 2.2;
   var FONT = '"Helvetica Neue", Helvetica, Arial, sans-serif';
 
@@ -364,7 +364,7 @@
       if (!l || !isFinite(+l.x) || !isFinite(+l.y) || !l.text) return;
       var fs = labelSize(l), s = String(l.text), hw = s.length * fs * 0.3 + 1;
       out.push('<g class="free" data-l="' + i + '">' + rect(+l.x - hw, +l.y - fs * 0.85, 2 * hw, fs * 1.4, { 'class': 'hit', fill: 'transparent', stroke: 'none' }) +
-        text(+l.x, +l.y + fs * 0.35, s, { 'font-size': u(fs), fill: '#1f2937', 'font-weight': num(l.size, 1) >= 1.5 ? '600' : '400' }) + '</g>');
+        text(+l.x, +l.y + fs * 0.35, s, { 'font-size': u(fs), fill: '#332d27', 'font-weight': num(l.size, 1) >= 1.5 ? '600' : '400' }) + '</g>');
     });
     if (opts.caption) out.push(text((vx + 2 * U) / U, (vy + vh - 2 * U) / U, String(opts.caption), { 'text-anchor': 'start', 'font-size': u(2.6), fill: MUTED }));
 

@@ -3005,6 +3005,10 @@
       var tag = (e.target.tagName || '').toLowerCase();
       if (e.key === ' ' && tag !== 'input' && tag !== 'select' && tag !== 'button' && tag !== 'textarea' && !(sheet && !sheet.hidden) && !SETUP.open) { e.preventDefault(); if (state.frozen) retake(); else freeze(); }
       if (e.altKey && e.code === 'KeyD' && !e.metaKey && !e.ctrlKey && tag !== 'input' && tag !== 'textarea') { e.preventDefault(); toggleDbg(); }
+      if ((e.metaKey || e.ctrlKey) && !e.altKey && !(sheet && !sheet.hidden) && !els.recentDialog.open) {
+        if (e.code === 'KeyS') { e.preventDefault(); if (e.shiftKey) saveSvg(); else savePng(); return; }   // ⌘S the PNG, ⇧⌘S the SVG
+        if (e.code === 'KeyO' && !e.shiftKey) { e.preventDefault(); els.recentBtn.click(); return; }
+      }
       if ((e.key === 's' || e.key === 'S') && !e.metaKey && !e.ctrlKey && !e.altKey && tag !== 'input' && tag !== 'select' && tag !== 'textarea' && !(sheet && !sheet.hidden) && !SETUP.open) { e.preventDefault(); setSim(!state.sim); }
     });
     renderPaper(); renderMeta(); setChip();

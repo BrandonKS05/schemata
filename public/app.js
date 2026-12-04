@@ -8,6 +8,8 @@
 
   var $ = function (sel, root) { return (root || document).querySelector(sel); };
   var $$ = function (sel, root) { return Array.prototype.slice.call((root || document).querySelectorAll(sel)); };
+  // A colour from the theme (style.css :root), as "r,g,b", for drawing on canvases.
+  function themeRgb(name, fallback) { var v = getComputedStyle(document.documentElement).getPropertyValue(name).trim(); return /^\d+\s*,\s*\d+\s*,\s*\d+$/.test(v) ? v : fallback; }
 
   var desktop = window.schemata || null;
   var LIVE_KEY = 'cs.live', WORDS_KEY = 'cs.words', DESC_PNG_KEY = 'cs.descpng';
@@ -1214,7 +1216,7 @@
     if (FLY.W !== W || FLY.H !== H) { FLY.W = W; FLY.H = H; cv.width = Math.round(W * dpr); cv.height = Math.round(H * dpr); FLY.ctx = null; }
     var ctx = FLY.ctx || (FLY.ctx = cv.getContext('2d'));
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0); ctx.clearRect(0, 0, W, H);
-    var GO = 480, END = 1150;
+    var GO = 480, END = 1150, glow = themeRgb('--glow-rgb', '216,174,130');   // the theme's accent glow (style.css)
     FLY.items = FLY.items.filter(function (it) { return ts - it.t0 < END; });
     FLY.items.forEach(function (it) {
       var age = Math.max(0, ts - it.t0), k = clamp(age / GO, 0, 1), e = 1 - Math.pow(1 - k, 3), fade = age < GO ? 1 : 1 - (age - GO) / (END - GO);
@@ -1222,11 +1224,11 @@
       var pt = function (t) { var u = 1 - t; return [u * u * it.x0 + 2 * u * t * mx + t * t * it.x1, u * u * it.y0 + 2 * u * t * my + t * t * it.y1]; };
       ctx.beginPath();
       for (var i = 0; i <= 28; i++) { var p = pt(e * i / 28); if (i) ctx.lineTo(p[0], p[1]); else ctx.moveTo(p[0], p[1]); }
-      ctx.strokeStyle = 'rgba(216,174,130,' + (0.85 * fade).toFixed(3) + ')'; ctx.lineWidth = 1.5; ctx.stroke();
+      ctx.strokeStyle = 'rgba(' + glow + ',' + (0.85 * fade).toFixed(3) + ')'; ctx.lineWidth = 1.5; ctx.stroke();
       var h = pt(e);
-      ctx.save(); ctx.shadowColor = 'rgba(216,174,130,1)'; ctx.shadowBlur = 10;
+      ctx.save(); ctx.shadowColor = 'rgb(' + glow + ')'; ctx.shadowBlur = 10;
       ctx.beginPath(); ctx.arc(h[0], h[1], 3.2, 0, Math.PI * 2); ctx.fillStyle = 'rgba(255,244,232,' + fade.toFixed(3) + ')'; ctx.fill(); ctx.restore();
-      if (k >= 1) { var r = 6 + 22 * (age - GO) / (END - GO); ctx.beginPath(); ctx.arc(it.x1, it.y1, r, 0, Math.PI * 2); ctx.strokeStyle = 'rgba(216,174,130,' + (0.8 * fade).toFixed(3) + ')'; ctx.lineWidth = 1.5; ctx.stroke(); }
+      if (k >= 1) { var r = 6 + 22 * (age - GO) / (END - GO); ctx.beginPath(); ctx.arc(it.x1, it.y1, r, 0, Math.PI * 2); ctx.strokeStyle = 'rgba(' + glow + ',' + (0.8 * fade).toFixed(3) + ')'; ctx.lineWidth = 1.5; ctx.stroke(); }
     });
     FLY.raf = FLY.items.length ? requestAnimationFrame(flyLoop) : 0;
     if (!FLY.raf) ctx.clearRect(0, 0, W, H);

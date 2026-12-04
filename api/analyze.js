@@ -372,10 +372,17 @@ module.exports = async (req, res) => {
     const result = extractJson(text);
     if (!result) return finish(502, { error: 'The model returned something that was not valid JSON. Try again.' });
     const iterations = (message.usage && message.usage.iterations) || [];
-    if (want === 'describe') return finish(200, { description: asString(result.description).trim(), question: asString(result.question).trim(), answer: asString(result.answer).trim(), model: message.model, ms: Date.now() - started });
+    const usage = message.usage && {
+      input: message.usage.input_tokens,
+      output: message.usage.output_tokens,
+      cache_read: message.usage.cache_read_input_tokens || 0,
+      cache_write: message.usage.cache_creation_input_tokens || 0,
+      speed: message.usage.speed || 'standard',
+    };
+    if (want === 'describe') return finish(200, { description: asString(result.description).trim(), question: asString(result.question).trim(), answer: asString(result.answer).trim(), model: message.model, ms: Date.now() - started, usage });
     if (want === 'chat') {
       const changed = result.changed === true && result.circuit && Array.isArray(result.circuit.components) && result.circuit.components.length > 0;
-      return finish(200, { reply: asString(result.reply).trim(), changed, result: changed ? normalize({ kind: 'schematic', circuit: result.circuit }) : null, model: message.model, ms: Date.now() - started });
+      return finish(200, { reply: asString(result.reply).trim(), changed, result: changed ? normalize({ kind: 'schematic', circuit: result.circuit }) : null, model: message.model, ms: Date.now() - started, usage });
     }
     if (lean && result && result.circuit) {
       result.circuit.components = asArray(result.circuit.components).map((c) => ({ x: 50, y: 50, notes: '', ...c }));
@@ -386,13 +393,7 @@ module.exports = async (req, res) => {
       model: message.model,
       served_by_fallback: iterations.some((i) => i && i.type === 'fallback_message'),
       ms: Date.now() - started,
-      usage: message.usage && {
-        input: message.usage.input_tokens,
-        output: message.usage.output_tokens,
-        cache_read: message.usage.cache_read_input_tokens || 0,
-        cache_write: message.usage.cache_creation_input_tokens || 0,
-        speed: message.usage.speed || 'standard',
-      },
+      usage,
     });
   } catch (err) {
     if (err instanceof Anthropic.AuthenticationError) return finish(401, { error: 'The Anthropic API key was rejected. Check ANTHROPIC_API_KEY.' });

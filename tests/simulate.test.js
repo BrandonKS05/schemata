@@ -1,0 +1,100 @@
+'use strict';
+
+const assert = require('node:assert/strict');
+const { test } = require('node:test');
+require('../public/schematic');
+require('../public/simulate');
+const { render } = globalThis.Schematic;
+const { solve, toSpice, parseValue } = globalThis.Simulate;
+const sample = require('../public/sample.json').circuit;
+
+const c = (id, type, x, y, value = '', rotation = 0) => ({ id, type, x, y, rotation, value, notes: '' });
+const w = (from, to) => ({ from, to, via: [] });
+const near = (a, b, tol, msg) => assert.ok(Math.abs(a - b) <= tol, `${msg}: ${a} is not within ${tol} of ${b}`);
+const netV = (r, key) => r.nets[r.pinNet[key]].v;
+const run = (circuit, opts) => solve(render(circuit), opts);
+
+test('parses values the way they are written', () => {
+  assert.equal(parseValue('10 kΩ'), 10000);
+  assert.equal(parseValue('4k7'), 4700);
+  assert.equal(parseValue('4R7'), 4.7);
+  assert.equal(parseValue('2.2 µF', 'F'), 2.2e-6);
+  assert.equal(parseValue('1Meg'), 1e6);
+  assert.equal(parseValue('1 MΩ'), 1e6);
+  assert.equal(parseValue('1 mA', 'A'), 1e-3);
+  assert.equal(parseValue('+10 VDC', 'V'), 10);
+  assert.equal(parseValue('−5 V', 'V'), -5);
+  assert.equal(parseValue('v_in'), null);
+});
+
+test('voltage divider', () => {
+  const r = run({
+    components: [c('V1', 'battery', 10, 30, '12 V', 90), c('R1', 'resistor', 30, 10, '1 kΩ'), c('R2', 'resistor', 50, 30, '2 kΩ', 90), c('G', 'ground', 30, 50)],
+    wires: [w('V1.1', 'R1.1'), w('R1.2', 'R2.1'), w('R2.2', 'G.1'), w('V1.2', 'G.1')],
+  });
+  assert.ok(r.ok);
+  near(netV(r, 'R1.2'), 8, 1e-6, 'divider midpoint');
+  near(r.parts.R1.i, 4e-3, 1e-9, 'R1 current');
+  // the same 4 mA runs along every wire of the loop
+  Object.values(r.wires).forEach(x => near(Math.abs(x.i), 4e-3, 1e-9, 'wire current'));
+});
+
+test('sample: 9 V battery, closed switch, 330 Ω, red LED', () => {
+  const r = run(sample);
+  assert.ok(r.ok);
+  const i = r.parts.R1.i;
+  assert.ok(i > 0.020 && i < 0.023, 'LED current ' + i);
+  near(r.parts.D1.v, 1.8, 0.1, 'red LED drop');
+  // opening the switch kills the current
+  const off = run(sample, { switches: { S1: true } });
+  near(off.parts.R1.i, 0, 1e-9, 'current with switch open');
+});
+
+test('inverting op-amp gain of -10', () => {
+  const r = run({
+    components: [c('V1', 'voltage_source', 10, 30, '0.5 V', 90), c('R1', 'resistor', 30, 20, '1k'), c('R2', 'resistor', 50, 10, '10k'),
+      c('U1', 'opamp', 50, 22), c('G1', 'ground', 10, 50), c('G2', 'ground', 40, 40)],
+    wires: [w('V1.1', 'R1.1'), w('R1.2', 'U1.inn'), w('R2.1', 'U1.inn'), w('R2.2', 'U1.out'), w('U1.inp', 'G2.1'), w('V1.2', 'G1.1')],
+  });
+  assert.ok(r.ok);
+  near(netV(r, 'U1.out'), -5, 1e-3, 'output');
+});
+
+test('BJT common-emitter bias lands in the active region', () => {
+  const r = run({
+    components: [c('VCC', 'supply', 50, 4, '+12 V'), c('RC', 'resistor', 50, 14, '2.2k', 90), c('RB', 'resistor', 30, 14, '470k', 90),
+      c('Q1', 'npn', 50, 30), c('G', 'ground', 50, 44)],
+    wires: [w('VCC.1', 'RC.1'), w('VCC.1', 'RB.1'), w('RC.2', 'Q1.c'), w('RB.2', 'Q1.b'), w('Q1.e', 'G.1')],
+  });
+  assert.ok(r.ok);
+  const ib = (12 - 0.65) / 470e3;
+  near(Math.abs(r.pinI['Q1.c']), 100 * ib, 0.25 * 100 * ib, 'collector current');
+  assert.equal(r.parts.Q1.region, 'active');
+});
+
+test('SPICE netlist names nets and parts', () => {
+  const net = toSpice(render(sample), 'LED');
+  assert.match(net, /^R1 \S+ \S+ 330$/m);
+  assert.match(net, /^V1 \S+ 0 DC 9$/m);
+  assert.match(net, /^D1 \S+ 0 DLED18$/m);
+  assert.match(net, /^\.model DLED18 D\(/m);
+  assert.match(net, /^\.op$/m);
+  assert.match(net, /^\.end$/m);
+});
+
+test('op-amp clips at the supply rails it is wired to', () => {
+  const amp = (vin) => ({
+    components: [c('V1', 'voltage_source', 10, 40, vin, 90), c('U1', 'opamp', 40, 30), c('RF', 'resistor', 40, 14, '10k'), c('RG', 'resistor', 24, 20, '1k', 90),
+      c('VP', 'supply', 40, 18, '+12 V'), c('VN', 'supply', 40, 42, '-12 V', 180), c('G1', 'ground', 10, 56), c('G2', 'ground', 24, 30)],
+    wires: [w('V1.1', 'U1.inp'), w('V1.2', 'G1.1'), w('U1.inn', 'RG.1'), w('RG.2', 'G2.1'), w('U1.inn', 'RF.1'), w('RF.2', 'U1.out'),
+      w('VP.1', 'U1.vp'), w('VN.1', 'U1.vn')],
+  });
+  const linear = run(amp('0.5 V'));
+  near(netV(linear, 'U1.out'), 5.5, 1e-3, 'gain of 11');
+  assert.equal(linear.parts.U1.region, 'linear');
+  const high = run(amp('2 V'));
+  near(netV(high, 'U1.out'), 12, 1e-6, 'clipped high');
+  assert.equal(high.parts.U1.region, 'saturated');
+  assert.ok(high.warnings.some(x => /U1 is saturated/.test(x)));
+  near(netV(run(amp('-3 V')), 'U1.out'), -12, 1e-6, 'clipped low');
+});

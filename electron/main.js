@@ -1,7 +1,7 @@
 'use strict';
 // Desktop shell: runs the local server in-process on a random localhost port and
 // shows the web UI in a window. The API key lives in the app's config file.
-const { app, BrowserWindow, ipcMain, session, shell, systemPreferences, desktopCapturer } = require('electron');
+const { app, BrowserWindow, ipcMain, nativeTheme, session, shell, systemPreferences, desktopCapturer } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const { listen, loadEnvFile, ROOT } = require('../lib/server');
@@ -41,10 +41,12 @@ function writeConfig(cfg) {
   fs.writeFileSync(configPath(), JSON.stringify(cfg, null, 2), { mode: 0o600 });
 }
 // Config values win over whatever the environment started with.
+// What the settings sheet sets, besides the key. CAREFUL_SPEED and CAREFUL_DISPLAY are read by api/analyze.js per request.
+const TUNABLES = ['CLAUDE_MODEL', 'CLAUDE_EFFORT', 'LIVE_FAST', 'CAREFUL_SPEED', 'CAREFUL_DISPLAY'];
 function applyConfig(cfg) {
   // A shell that launched the packaged app may export CLAUDE_MODEL / CLAUDE_EFFORT for other tools: only the settings file counts there.
-  if (app.isPackaged) for (const k of ['CLAUDE_MODEL', 'CLAUDE_EFFORT', 'LIVE_FAST']) delete process.env[k];
-  for (const k of ['ANTHROPIC_API_KEY', 'CLAUDE_MODEL', 'CLAUDE_EFFORT', 'LIVE_FAST']) if (cfg[k]) process.env[k] = cfg[k];
+  if (app.isPackaged) for (const k of TUNABLES) delete process.env[k];
+  for (const k of ['ANTHROPIC_API_KEY', ...TUNABLES]) if (cfg[k]) process.env[k] = cfg[k];
 }
 function settingsView() {
   const cfg = readConfig();
@@ -56,6 +58,9 @@ function settingsView() {
     model: process.env.CLAUDE_MODEL || DEFAULTS.CLAUDE_MODEL,
     effort: process.env.CLAUDE_EFFORT || DEFAULTS.CLAUDE_EFFORT,
     liveFast: process.env.LIVE_FAST === '1',
+    fastFirst: (process.env.CAREFUL_SPEED || 'fast') === 'fast',
+    showThinking: (process.env.CAREFUL_DISPLAY || 'summarized') !== 'omitted',
+    version: app.getVersion(),
     capture: captureSource(),
     camera: cfg.CAMERA_DEVICE || '',
     cameras: cameraList(),
@@ -78,7 +83,10 @@ const gateProbe = () => (win && !win.isDestroyed() ? win.webContents.executeJava
 function createWindow() {
   win = new BrowserWindow({
     width: 1100, height: 840, minWidth: 420, minHeight: 640,
-    title: 'Schemata', backgroundColor: '#151310', show: false,
+    // the window's own colour before the page paints: the theme's background (public/style.css --bg)
+    title: 'Schemata', backgroundColor: nativeTheme.shouldUseDarkColors ? '#1E1914' : '#EDE5D9', show: false,
+    // macOS: no title bar; the traffic lights float over the page, which leaves them room and a drag strip
+    ...(process.platform === 'darwin' ? { titleBarStyle: 'hiddenInset' } : {}),
     // (the launch check's window is never shown: its page must keep running at full pace all the same)
     webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, nodeIntegration: false, sandbox: true, ...(process.env.SCHEMATA_SMOKE ? { backgroundThrottling: false } : {}) },
   });
@@ -138,7 +146,7 @@ app.whenReady().then(async () => {
             await new Promise((r) => setTimeout(r, Number(process.env.SCHEMATA_SMOKE_START) || 3000));
             const before = camLast && { desk: camLast.desk, out: camLast.out, outline: camLast.outline };
             home = await win.webContents.executeJavaScript(`(() => { const h = document.getElementById('home'), c = document.getElementById('frame');
-              const o = { open: !h.hidden, fullWindow: document.getElementById('viewfinder').classList.contains('home'), outline: document.getElementById('homePoly').getAttribute('points'),
+              const o = { open: !h.hidden, fullWindow: document.getElementById('viewfinder').classList.contains('home'), lidView: !!document.getElementById('homeLidView'),
                           angle: document.getElementById('homeAngle').textContent, frame: [c.width, c.height] };
               document.getElementById('homeStart').click(); return o; })()`);
             home.before = before;
@@ -186,6 +194,8 @@ ipcMain.handle('settings:save', (event, patch) => {
   if (MODELS.includes(patch.model)) cfg.CLAUDE_MODEL = patch.model;
   if (EFFORTS.includes(patch.effort)) cfg.CLAUDE_EFFORT = patch.effort;
   if (typeof patch.liveFast === 'boolean') cfg.LIVE_FAST = patch.liveFast ? '1' : '0';
+  if (typeof patch.fastFirst === 'boolean') cfg.CAREFUL_SPEED = patch.fastFirst ? 'fast' : 'standard';
+  if (typeof patch.showThinking === 'boolean') cfg.CAREFUL_DISPLAY = patch.showThinking ? 'summarized' : 'omitted';
   if (CAPTURES.includes(patch.capture)) cfg.CAPTURE_SOURCE = patch.capture;
   if (typeof patch.camera === 'string') { if (patch.camera) cfg.CAMERA_DEVICE = patch.camera.slice(0, 200); else delete cfg.CAMERA_DEVICE; }
   writeConfig(cfg);
@@ -246,9 +256,9 @@ function cameraList() {
 const TRACE = !!process.env.SCHEMATA_TRACE && !SMOKE;
 let camTraceAt = 0, camTraceLeft = 60;
 function camEmit(status) {
-  if (SMOKE) { if (status.type === 'status') camLast = status; else { camSmoke = status; console.log('camera: ' + JSON.stringify(status)); } }
+  if (SMOKE) { if (status.type === 'status') camLast = status; else if (status.type !== 'lid' && status.type !== 'seen') { camSmoke = status; console.log('camera: ' + JSON.stringify(status)); } }
   if (TRACE) {
-    if (status.type !== 'status') console.log('camera: ' + JSON.stringify(status));
+    if (status.type !== 'status' && status.type !== 'lid' && status.type !== 'seen') console.log('camera: ' + JSON.stringify(status));
     else if (camTraceLeft > 0 && Date.now() - camTraceAt >= 5000) { camTraceAt = Date.now(); camTraceLeft--; console.log('camera: ' + JSON.stringify(status)); }
   }
   if (win && !win.isDestroyed()) win.webContents.send('cam:status', status);
@@ -310,6 +320,25 @@ ipcMain.handle('camera:send', (event, obj) => (obj && typeof obj === 'object' &&
 ipcMain.handle('camera:list', () => cameraList());
 ipcMain.handle('camera:permission', () => cameraPermission());
 ipcMain.handle('app:openPrivacy', (event, pane) => shell.openExternal('x-apple.systempreferences:com.apple.preference.security?Privacy_' + (pane === 'screen' ? 'ScreenCapture' : 'Camera')));
+// Checks a key (the one typed, or the saved one) by looking up the chosen model: no tokens are spent.
+ipcMain.handle('settings:testKey', async (event, typed, wantModel) => {
+  const key = typeof typed === 'string' && typed.trim() ? typed.trim() : process.env.ANTHROPIC_API_KEY;
+  if (!key) return { ok: false, message: 'There is no key to test yet.' };
+  const m = MODELS.includes(wantModel) ? wantModel : (process.env.CLAUDE_MODEL || DEFAULTS.CLAUDE_MODEL);
+  const Anthropic = require('@anthropic-ai/sdk');
+  try {
+    const info = await new Anthropic({ apiKey: key, timeout: 10000, maxRetries: 0 }).models.retrieve(m);
+    return { ok: true, message: 'Key works. ' + (info.display_name || m) + ' is available.' };
+  } catch (err) {
+    if (err instanceof Anthropic.AuthenticationError) return { ok: false, message: 'Anthropic rejected this key. Check that it was copied whole and has not been deleted.' };
+    if (err instanceof Anthropic.PermissionDeniedError) return { ok: false, message: 'This key is valid but is not allowed to use ' + m + '.' };
+    if (err instanceof Anthropic.NotFoundError) return { ok: false, message: 'The key works, but ' + m + ' is not available to it. Try the other model.' };
+    if (err instanceof Anthropic.RateLimitError) return { ok: true, message: 'Key works, but it is rate limited right now.' };
+    if (err instanceof Anthropic.APIConnectionError) return { ok: false, message: 'Could not reach Anthropic. Check the internet connection.' };
+    return { ok: false, message: 'Could not check the key: ' + (err && err.message || err) };
+  }
+});
+ipcMain.handle('settings:reveal', () => { if (fs.existsSync(configPath())) shell.showItemInFolder(configPath()); else shell.openPath(path.dirname(configPath())); });
 ipcMain.handle('app:info', () => ({ version: app.getVersion(), platform: process.platform, packaged: app.isPackaged, capture: captureSource(), deskView: deskviewCheck() }));
 ipcMain.handle('deskview:check', () => deskviewCheck());
 ipcMain.handle('deskview:lastError', () => lastDeskError);
@@ -321,6 +350,21 @@ ipcMain.handle('deskview:open', () => new Promise((resolve) => {
 // macOS applies a fresh Screen Recording grant only to a newly started app.
 ipcMain.handle('app:relaunch', () => { cameraStop(); app.relaunch(); app.exit(0); });
 // Live scan auto-save: write the PNG straight into Pictures/Schemata without a dialog per scan.
+// A PDF of the schematic: the page's HTML (the drawing as SVG, its title) printed by a hidden window with no scripts.
+ipcMain.handle('files:pdf', async (event, html, landscape) => {
+  if (typeof html !== 'string' || html.length > 20e6) throw new Error('Nothing to print.');
+  // from a temporary file, not a data: URL (Chromium caps those at about 2 MB)
+  const dir = fs.mkdtempSync(path.join(app.getPath('temp'), 'schemata-pdf-')), file = path.join(dir, 'schematic.html');
+  fs.writeFileSync(file, html);
+  const pdfWin = new BrowserWindow({ show: false, webPreferences: { javascript: false, sandbox: true, contextIsolation: true, nodeIntegration: false } });
+  try {
+    await pdfWin.loadFile(file);
+    return await pdfWin.webContents.printToPDF({ landscape: !!landscape, pageSize: 'Letter', printBackground: true, margins: { top: 0.6, bottom: 0.6, left: 0.6, right: 0.6 } });
+  } finally {
+    pdfWin.destroy();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
 ipcMain.handle('files:savePng', async (event, name, bytes) => {
   const safe = String(name || 'circuit').replace(/[^a-z0-9_-]/gi, '-').slice(0, 80) || 'circuit';
   const dir = path.join(app.getPath('pictures'), 'Schemata');

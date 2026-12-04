@@ -3,16 +3,19 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <meta name="theme-color" content="#151310">
+  <meta name="theme-color" content="#EDE5D9" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#1E1914" media="(prefers-color-scheme: dark)">
   <meta name="robots" content="noindex">
   <title>Schemata</title>
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 28 28'%3E%3Crect width='28' height='28' rx='6' fill='%23EDE5D9'/%3E%3Cg transform='translate(2.55 2.55) scale(.818)'%3E%3Cg fill='none' stroke='%2385674C' stroke-linecap='round'%3E%3Crect x='1' y='1' width='26' height='26' rx='3.5' stroke-width='2'/%3E%3Cpath d='M14 21L8.5 14M14 21L19.5 14M8.5 14L5.5 7M8.5 14L11.5 7M19.5 14L16.5 7M19.5 14L22.5 7' stroke-width='1.5'/%3E%3C/g%3E%3Cg fill='%2385674C'%3E%3Ccircle cx='5.5' cy='7' r='1.9'/%3E%3Ccircle cx='8.5' cy='14' r='1.9'/%3E%3Ccircle cx='11.5' cy='7' r='1.9'/%3E%3Ccircle cx='14' cy='21' r='1.9'/%3E%3Ccircle cx='16.5' cy='7' r='1.9'/%3E%3Ccircle cx='19.5' cy='14' r='1.9'/%3E%3Ccircle cx='22.5' cy='7' r='1.9'/%3E%3C/g%3E%3C/g%3E%3C/svg%3E">
   <link rel="stylesheet" href="/vendor/katex/katex.min.css">
   <link rel="stylesheet" href="/style.css">
+  <script>/* macOS window without a title bar: leave room for the traffic lights before the first paint */
+    if (window.schemata && window.schemata.platform === 'darwin') document.documentElement.classList.add('mac-chrome');</script>
 </head>
 <body>
   <header class="topbar">
-    <div class="brand"><svg viewBox="0 0 28 28" width="20" height="20" aria-hidden="true"><g fill="none" stroke="currentColor" stroke-linecap="round"><rect x="1" y="1" width="26" height="26" rx="3.5" stroke-width="2"/><path d="M14 21L8.5 14M14 21L19.5 14M8.5 14L5.5 7M8.5 14L11.5 7M19.5 14L16.5 7M19.5 14L22.5 7" stroke-width="1.5"/></g><g fill="currentColor"><circle cx="5.5" cy="7" r="1.9"/><circle cx="8.5" cy="14" r="1.9"/><circle cx="11.5" cy="7" r="1.9"/><circle cx="14" cy="21" r="1.9"/><circle cx="16.5" cy="7" r="1.9"/><circle cx="19.5" cy="14" r="1.9"/><circle cx="22.5" cy="7" r="1.9"/></g></svg>Schemata</div>
+    <div class="brand"><svg viewBox="0 0 28 28" width="20" height="20" aria-hidden="true"><symbol id="logoMark" viewBox="0 0 28 28"><g fill="none" stroke="currentColor" stroke-linecap="round"><rect x="1" y="1" width="26" height="26" rx="3.5" stroke-width="2"/><path d="M14 21L8.5 14M14 21L19.5 14M8.5 14L5.5 7M8.5 14L11.5 7M19.5 14L16.5 7M19.5 14L22.5 7" stroke-width="1.5"/></g><g fill="currentColor"><circle cx="5.5" cy="7" r="1.9"/><circle cx="8.5" cy="14" r="1.9"/><circle cx="11.5" cy="7" r="1.9"/><circle cx="14" cy="21" r="1.9"/><circle cx="16.5" cy="7" r="1.9"/><circle cx="19.5" cy="14" r="1.9"/><circle cx="22.5" cy="7" r="1.9"/></g></symbol><use href="#logoMark"/></svg>Schemata</div>
     <div class="top-right">
       <button class="icon-btn" id="settingsBtn" aria-label="Settings" title="Settings" hidden><svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><circle cx="12" cy="12" r="3" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/></svg></button>
     </div>
@@ -20,7 +23,7 @@
 
   <main>
     <section class="panel camera">
-      <div class="viewfinder" id="viewfinder">
+      <div class="viewfinder theme-dark" id="viewfinder">
         <canvas id="frame"></canvas>
         <canvas id="overlay" class="overlay" aria-hidden="true"></canvas>
         <div class="tags" id="tags"></div>
@@ -34,33 +37,41 @@
           <svg class="setup-outline" id="setupOutline" aria-hidden="true"><polygon id="setupPoly" points=""/></svg>
           <div class="setup-handle" data-i="0" title="Drag the corner"></div><div class="setup-handle" data-i="1" title="Drag the corner"></div><div class="setup-handle" data-i="2" title="Drag the corner"></div><div class="setup-handle" data-i="3" title="Drag the corner"></div>
         </div>
-        <div class="home" id="home" hidden>
-          <svg class="home-outline" id="homeOutline" aria-hidden="true"><polygon id="homePoly" points=""/></svg>
-          <div class="home-badge" id="homeBadge" hidden>
-            <svg class="home-dial" viewBox="0 0 56 44" width="42" height="33" aria-hidden="true">
-              <path class="zone" d="M28 38 L22.4 6.5 A32 32 0 0 1 33.6 6.5 Z"/>
-              <path class="base" d="M28 38 H52"/>
-              <path class="lid" id="homeNeedle" d="M28 38 V8"/>
-              <circle cx="28" cy="38" r="2.6"/>
-            </svg>
-            <span id="homeDeg">–</span>
-          </div>
-          <div class="home-card">
-            <h2>Set up Desk View</h2>
-            <div class="home-row" id="homeLightRow">
-              <span class="home-tick" aria-hidden="true"><svg viewBox="0 0 24 24" width="26" height="26"><circle cx="12" cy="12" r="10.5"/><path d="M7 12.4l3.4 3.4L17 9"/></svg></span>
-              <div><b>Camera</b><span id="homeLight">Waiting for the camera…</span></div>
-            </div>
-            <div class="home-row" id="homeAngleRow">
-              <span class="home-tick" aria-hidden="true"><svg viewBox="0 0 24 24" width="26" height="26"><circle cx="12" cy="12" r="10.5"/><path d="M7 12.4l3.4 3.4L17 9"/></svg></span>
-              <div><b>Adjust the screen angle</b><span id="homeAngle">Tilt the screen upright so the camera can see your desk.</span></div>
-            </div>
-            <div class="home-row" id="homePaperRow">
-              <span class="home-tick" aria-hidden="true"><svg viewBox="0 0 24 24" width="26" height="26"><circle cx="12" cy="12" r="10.5"/><path d="M7 12.4l3.4 3.4L17 9"/></svg></span>
-              <div><b>Place the page</b><span id="homePaper">Lay a white sheet inside the dashed outline.</span></div>
-            </div>
-            <button class="home-start" id="homeStart" disabled>Start scanning</button>
-            <button class="home-anyway" id="homeAnyway">Start anyway</button>
+        <div class="home theme-dark" id="home" hidden>
+          <!-- the set-up screen: the 3D view (the laptop at its real angle, what its camera sees, the page or the place
+               for one, and the person at the desk) fills the window; the checks and Start sit in a slim panel -->
+          <div class="home-chrome"><div class="brand"><svg viewBox="0 0 28 28" width="18" height="18" aria-hidden="true"><use href="#logoMark"/></svg>Schemata</div></div>
+          <div class="home-layout">
+            <figure class="home-lid" id="homeLid">
+              <div class="home-stage"><canvas class="home-lid-view" id="homeLidView" role="img" aria-label="3D view of the laptop at its screen angle, the part of the desk its camera sees, the page, and you at the desk"></canvas></div>
+              <figcaption class="home-lid-hud">
+                <div class="home-lid-readout" id="homeLidReadout" aria-live="polite"><span class="home-deg" id="homeDeg">–</span><span class="home-lid-hint" id="homeLidHint">Reading the screen angle…</span></div>
+                <div class="home-meter" id="homeMeter" role="meter" aria-label="How close the screen is to the best angle, 90°" aria-valuemin="60" aria-valuemax="135" aria-valuenow="90">
+                  <i class="home-meter-fill" id="homeMeterFill"></i>
+                </div>
+              </figcaption>
+            </figure>
+            <aside class="home-side">
+              <h2>Set up Desk View</h2>
+              <div class="home-steps">
+                <div class="home-row" id="homeLightRow">
+                  <span class="home-tick" aria-hidden="true"><svg viewBox="0 0 24 24" width="24" height="24"><circle cx="12" cy="12" r="10.5"/><path d="M7 12.4l3.4 3.4L17 9"/></svg></span>
+                  <div><b>Camera</b><span id="homeLight">Waiting for the camera…</span></div>
+                </div>
+                <div class="home-row" id="homeAngleRow">
+                  <span class="home-tick" aria-hidden="true"><svg viewBox="0 0 24 24" width="24" height="24"><circle cx="12" cy="12" r="10.5"/><path d="M7 12.4l3.4 3.4L17 9"/></svg></span>
+                  <div><b>Adjust the screen angle</b><span id="homeAngle">Tilt the screen upright so the camera can see your desk.</span></div>
+                </div>
+                <div class="home-row" id="homePaperRow">
+                  <span class="home-tick" aria-hidden="true"><svg viewBox="0 0 24 24" width="24" height="24"><circle cx="12" cy="12" r="10.5"/><path d="M7 12.4l3.4 3.4L17 9"/></svg></span>
+                  <div><b>Place the page</b><span id="homePaper">No page on the desk yet. Lay a white sheet where the dashed outline is.</span></div>
+                </div>
+              </div>
+              <div class="home-actions">
+                <button class="home-start" id="homeStart" disabled aria-keyshortcuts="Enter">Start scanning<kbd class="home-kbd" aria-hidden="true">Return ↵</kbd></button>
+                <button class="home-anyway" id="homeAnyway">Start anyway</button>
+              </div>
+            </aside>
           </div>
         </div>
         <div class="phase-badge" id="phaseBadge" hidden>Scanning</div>
@@ -79,13 +90,14 @@
           <input type="range" id="zoomRange" min="1" max="4" step="0.1" value="1" aria-label="Zoom">
           <button data-zoom="+" aria-label="Zoom in">+</button>
           <span id="zoomLabel">1.0×</span>
+          <span class="steady" id="steadyMark" title="The page is still: the view averages the last frames, so it is sharper" hidden>● Steady</span>
           <button data-zoom="reset" id="zoomReset" hidden>Reset</button>
           <button id="setupBtn" title="Set up the page outline again" hidden>Page</button>
           <button id="homeBtn" title="Back to the Desk View set-up screen" hidden>Desk</button>
         </div>
       </div>
-      <div class="hud-log" id="hudLog" aria-hidden="true"></div>
-      <div class="setup-card" id="setupCard" hidden>
+      <div class="hud-log theme-dark" id="hudLog" aria-hidden="true"></div>
+      <div class="setup-card theme-dark" id="setupCard" hidden>
         <div class="setup-l1"><span class="setup-t">Set up the page</span><span class="setup-hint" id="setupHint">Looking for the page…</span></div>
         <div class="setup-l2">
           <span class="setup-bar"><i id="setupBar"></i></span><span class="setup-score" id="setupScore">—</span>
@@ -116,9 +128,20 @@
           <div class="meta" id="meta">Nothing read yet</div>
         </div>
         <div class="tools">
+          <button class="btn small" id="recentBtn" title="Drawings from before: reopen one">Recent</button>
           <button class="btn small" id="clearBtn" title="Forget everything read so far and start a new drawing">Start over</button>
           <button class="btn small" id="undoBtn" hidden>Undo edits</button>
-          <button class="btn small" id="latexBtn" title="Export editable CircuiTikZ code">LaTeX</button>
+          <button class="btn small" id="simBtn" aria-pressed="false" title="Solve the circuit: voltages on every wire, current flowing along it (S)">Simulate</button>
+          <!-- the other ways to save it, in one menu so the toolbar fits a narrow window -->
+          <div class="menu" id="exportMenu">
+            <button class="btn small" id="exportBtn" aria-haspopup="menu" aria-expanded="false" aria-controls="exportList">Export<svg class="menu-caret" viewBox="0 0 10 6" width="10" height="6" aria-hidden="true"><path d="M1 1l4 4 4-4"/></svg></button>
+            <div class="menu-list" id="exportList" role="menu" aria-label="Export" hidden>
+              <button class="menu-item" role="menuitem" id="svgBtn" title="Save the schematic as a vector drawing (.svg): sharp at any size; opens in Illustrator, Inkscape, Figma, Word and browsers"><b>SVG</b><small>Vector drawing, sharp at any size</small></button>
+              <button class="menu-item" role="menuitem" id="pdfBtn" title="Save the schematic as a PDF, titled, on a Letter page" hidden><b>PDF</b><small>Titled, on a Letter page</small></button>
+              <button class="menu-item" role="menuitem" id="latexBtn" title="Export editable CircuiTikZ code"><b>LaTeX</b><small>Editable CircuiTikZ code</small></button>
+              <button class="menu-item" role="menuitem" id="spiceBtn" title="Save a SPICE netlist (.cir) for LTspice or ngspice"><b>SPICE</b><small>Netlist for LTspice or ngspice</small></button>
+            </div>
+          </div>
           <button class="btn small primary" id="pngBtn">Save PNG</button>
         </div>
       </div>
@@ -129,6 +152,14 @@
       </div>
       <div class="paper-wrap">
         <div class="paper" id="paper"><div class="empty">Waiting for the first scan.</div></div>
+      </div>
+      <div class="sim" id="simPanel" hidden>
+        <div class="sim-h"><span class="sim-title">DC operating point</span><span class="sim-legend"><i class="neg"></i>− <i class="zero"></i>0 V <i class="pos"></i>+</span></div>
+        <div class="sim-controls" id="simControls" hidden></div>
+        <div class="sim-error" id="simError" hidden></div>
+        <ul class="sim-warn" id="simWarn" hidden></ul>
+        <table class="sim-table" id="simTable"></table>
+        <details class="sim-assume" id="simAssumeBox" hidden><summary>Assumed</summary><ul id="simAssume"></ul></details>
       </div>
       <div class="error" id="errorBox" hidden><span class="err-text"></span><button class="btn small" id="errRetry">Try again</button></div>
       <div class="inspector" id="inspector" hidden>
@@ -179,10 +210,17 @@
       <div class="card-h"><span>Settings</span><button class="icon-btn" data-close aria-label="Close">✕</button></div>
       <div class="card-b">
         <p class="note first" id="settingsNote" hidden></p>
-        <label class="field">Anthropic API key
-          <input id="setKey" type="password" autocomplete="off" spellcheck="false" placeholder="sk-ant-…">
+        <h3 class="set-h">Anthropic</h3>
+        <label class="field">API key
+          <span class="key-row">
+            <input id="setKey" type="password" autocomplete="off" spellcheck="false" placeholder="sk-ant-…">
+            <button class="btn small" id="setTest" type="button" title="Check the key with Anthropic (no tokens are used)">Test</button>
+          </span>
         </label>
         <div class="sub key-status"><span id="keyStatus"></span> <button class="link" id="setRemove" hidden>Remove key</button></div>
+        <div class="key-test" id="keyTest" hidden></div>
+
+        <h3 class="set-h">Reading</h3>
         <label class="field">Model
           <select id="setModel">
             <option value="claude-opus-5-5">Claude Opus 5.5 — most accurate, recommended</option>
@@ -203,15 +241,63 @@
             <option value="xhigh">Extra high — slowest</option>
           </select>
         </label>
+        <label class="toggle"><input type="checkbox" id="setFast">
+          <span><b>Fast first read</b><small>Fast mode for the first read of a new drawing: about 3 s instead of 14 s, at about 1.2 times the price. Opus only.</small></span></label>
+        <label class="toggle"><input type="checkbox" id="setThinking">
+          <span><b>Show the model's thinking</b><small>A summary of its reasoning types out in the card while it reads.</small></span></label>
+
+        <h3 class="set-h">Camera</h3>
+        <label class="toggle"><input type="checkbox" id="setSteady">
+          <span><b>Steady picture</b><small>While the page is still, the view averages the last frames: far less grain, sharper ink. A hand or pen still shows at once.</small></span></label>
+        <label class="toggle"><input type="checkbox" id="setClean">
+          <span><b>Clean paper</b><small>Evens out shadows and uneven light so the paper goes white and the ink stands out, like a scanner. Colours look flatter; large filled areas fade.</small></span></label>
+
+        <h3 class="set-h">Usage</h3>
+        <p class="set-usage" id="setUsage"></p>
+        <p class="set-small">Estimated from each reply's token count at list prices (Opus 5.5 $4 / $20, Sonnet 5.5 $2 / $10 per million tokens in / out). A bigger picture costs more: about 4k tokens a freeze.</p>
+
+        <h3 class="set-h">After the shutter</h3>
+        <label class="toggle"><input type="checkbox" id="setNotes">
+          <span><b>Write notes automatically</b><small>Explain the circuit and work out any question on the page. Turn off to save tokens; the Notes box then has a Write button.</small></span></label>
+        <label class="toggle"><input type="checkbox" id="setWords">
+          <span><b>Copy the page's other writing</b><small>Titles, captions, notes and equations go into the schematic where they sit on the page.</small></span></label>
+
+        <details class="set-keys">
+          <summary>Keyboard shortcuts</summary>
+          <dl>
+            <dt>Space</dt><dd>Freeze / back to live</dd>
+            <dt>S</dt><dd>Simulate on or off</dd>
+            <dt>R</dt><dd>Rotate the selected part</dd>
+            <dt>⌫</dt><dd>Delete the selection</dd>
+            <dt>← ↑ → ↓</dt><dd>Nudge the selection</dd>
+            <dt>⌘ Z / ⌘ ⇧ Z</dt><dd>Undo / redo an edit</dd>
+            <dt>Esc</dt><dd>Cancel a wire, clear the selection</dd>
+            <dt>⌘ S / ⌘ ⇧ S</dt><dd>Save the PNG / the SVG</dd>
+            <dt>⌘ P</dt><dd>Save a PDF</dd>
+            <dt>⌘ O</dt><dd>Recent drawings</dd>
+            <dt>⌘ ,</dt><dd>Settings</dd>
+            <dt>⌥ D</dt><dd>Camera tuning panel</dd>
+          </dl>
+        </details>
+
         <div class="row">
           <button class="btn" data-close>Cancel</button>
           <button class="btn primary" id="setSave">Save</button>
         </div>
         <p class="note">The key is stored only on this computer and is sent only to Anthropic. Get one at platform.claude.com → API keys.</p>
+        <p class="note set-foot"><span id="setVersion"></span> <button class="link" id="setReveal" type="button">Show settings file</button></p>
       </div>
     </div>
   </div>
 
+  <dialog class="latex-dialog recent-dialog" id="recentDialog" aria-labelledby="recentTitle">
+    <div class="card-h"><span id="recentTitle">Recent drawings</span><button class="icon-btn" id="recentClose" aria-label="Close recent drawings" autofocus>✕</button></div>
+    <div class="card-b">
+      <p class="note first">The last 20 schematics, with their notes, kept on this computer. One opens ready to edit; back to live, it goes on as a new drawing.</p>
+      <p class="sub" id="recentEmpty">Nothing yet: drawings appear here once something has been read.</p>
+      <div class="recent-list" id="recentList"></div>
+    </div>
+  </dialog>
   <dialog class="latex-dialog" id="latexDialog" aria-labelledby="latexTitle" aria-describedby="latexHelp">
     <div class="card-h"><span id="latexTitle">Export LaTeX</span><button class="icon-btn" id="latexClose" aria-label="Close LaTeX export" autofocus>✕</button></div>
     <div class="card-b">
@@ -228,7 +314,9 @@
 
   <script src="/trace.js"></script>
   <script src="/schematic.js"></script>
+  <script src="/simulate.js"></script>
   <script src="/latex-export.js"></script>
+  <script src="/lid-angle-view.js"></script>
   <script src="/vendor/katex/katex.min.js"></script>
   <script src="/app.js"></script>
 </body>

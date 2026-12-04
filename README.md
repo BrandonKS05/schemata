@@ -297,8 +297,16 @@ up to `stackMax` frames); pixels that differ from the mean by more than `motion`
 are left out, a frame that differs almost everywhere or a difference that lasts a dozen frames starts the
 mean over, and a still of the mean goes to the app after `stackMin` frames and again at `stackMax`, or
 when the app asks (`{"cmd":"still"}`), as a type `K` message (2-byte header length, JSON header with the
-mean's `stackId`, the JPEG at quality 0.92). `deskview stacktest in.jpg out.jpg` proves the mask and the
-restart on a file. The app keeps the latest still and takes live reads from it when it belongs to the
+mean's `stackId`, the JPEG at `stillQuality`, 0.95). The still has a fraction of one frame's noise, so it
+gets its own, finer unsharp mask (`stillSharpen` 0.55 at `stillRadius` 1.2 px, against 0.45 at 1.6 px on
+the live frames). `maxSide` is 1920 px by default and can be raised to 2576, the most Claude reads.
+Live stacking (`liveStack`, on by default): once three frames of a still page are in the mean, the live view
+itself shows the mean, with the still's sharpening, and the live frame wherever the motion mask says
+something moves, so a hand or a pen still shows at once while the page underneath loses its grain.
+The app sends Claude a freeze at up to 2048 px (JPEG 0.92) and a live read at up to 1600 px (0.88),
+downscaled with high-quality smoothing; a bigger picture costs more image tokens (about 4k at 2048 px
+against 1.6k at the old 1280). `deskview stacktest in.jpg out.jpg` proves the mask and the restart on a
+file. The app keeps the latest still and takes live reads from it when it belongs to the
 current mean (same `stackId` as the latest status) and has the live frame's size; the shutter asks for a
 fresh one and shows it as the frozen picture, so what you see is what the reader got. No full-resolution
 still is taken: the probe showed the Desk View camera's photo size equals its video size. Each finished

@@ -168,7 +168,7 @@ struct Quad {   // pixels, Core Image coordinates (origin bottom-left)
 // (then the set corners slide with it) or was replaced by another sheet.
 // The output picture keeps one fixed size for the whole lock, so places on it stay comparable frame to frame.
 final class Tracker {
-  var deadZone = 20.0, smoothing = 0.6, holdSeconds = 4.0, jumpConfirm = 10, maxSide = 1600
+  var deadZone = 20.0, smoothing = 0.6, holdSeconds = 4.0, jumpConfirm = 10, maxSide = 1920
   var target: Quad? = nil          // where the page is: the latest accepted detection
   var cur: Quad? = nil             // the corners in use, easing toward target
   var lockSize = CGSize.zero       // the fixed output size of this lock
@@ -265,6 +265,7 @@ enum StackMode { case add, pause, reset }
 final class Stacker {
   let ci: CIContext, dev: MTLDevice
   var stackMax = 24, stackMin = 8, threshold = 0.08
+  var lastMask: CIImage? = nil   // after a frame was merged into the mean: where it was moving (white), for the live view
   var tex: [MTLTexture] = []
   var which = 0
   var size = CGSize.zero
@@ -297,6 +298,7 @@ final class Stacker {
   func push(_ cur: CIImage, _ mode: StackMode, lockId: Int) -> Bool {
     let ext = CGRect(origin: .zero, size: CGSize(width: cur.extent.width.rounded(), height: cur.extent.height.rounded()))
     if ext.size != size { ensure(ext.size) }
+    lastMask = nil
     if lastLock != lockId { lastLock = lockId; reset() }
     switch mode {
     case .reset: if n > 0 { reset() }; return false
@@ -322,6 +324,7 @@ final class Stacker {
     let blend = CIFilter.blendWithMask(); blend.inputImage = avg; blend.backgroundImage = dis.outputImage; blend.maskImage = mask
     guard let out = blend.outputImage?.cropped(to: ext) else { return false }
     let o = 1 - which; store(out, into: o); which = o
+    lastMask = mask
     n = min(n + 1, stackMax)
     let due = (n >= stackMin && sentAt < stackMin) || (n >= stackMax && sentAt < stackMax)
     return due
@@ -340,6 +343,12 @@ final class Engine: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate {
   var frameW = 0, frameH = 0, outW = 0, outH = 0
   // tunables, changed live from the app's debug panel
   var sharpen = 0.45, sharpRadius = 1.6, quality = 0.86, minConf = 0.6, fps = 15.0
+  // The stacked still has a fraction of a single frame's noise, so it takes a finer, stronger unsharp mask
+  // without turning grain into speckle; it is the picture the model reads, so it is also encoded near-losslessly.
+  var stillSharpen = 0.55, stillRadius = 1.2, stillQuality = 0.95
+  // Live stacking: once `liveMin` frames of a still page are in the mean, the live view shows the mean (far less grain,
+  // so it also takes the still's finer sharpening) with the live frame wherever something moves (a hand, a pen).
+  var liveStack = true, liveMin = 3
   var minArea = 8.0                    // a page covers at least this much of the view (percent); smaller things on the desk are not pages
   var detectEvery = 2
   var warp = true                      // off: the whole frame goes out as it is (still resampled and sharpened)
@@ -384,7 +393,8 @@ final class Engine: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate {
   var params: [String: Any] {
     ["sharpen": sharpen, "radius": sharpRadius, "quality": quality, "maxSide": track.maxSide, "detectEvery": detectEvery, "minConf": minConf, "minArea": minArea,
      "deadZone": track.deadZone, "warp": warp, "smoothing": track.smoothing, "holdSeconds": track.holdSeconds, "jumpConfirm": track.jumpConfirm, "fps": fps,
-     "stackMax": stack.stackMax, "stackMin": stack.stackMin, "motion": stack.threshold]
+     "stackMax": stack.stackMax, "stackMin": stack.stackMin, "motion": stack.threshold,
+     "stillSharpen": stillSharpen, "stillRadius": stillRadius, "stillQuality": stillQuality, "liveStack": liveStack]
   }
 
   func start(_ d: AVCaptureDevice) throws {
@@ -545,20 +555,29 @@ final class Engine: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate {
     }
     img = img.transformed(by: CGAffineTransform(translationX: -ext.origin.x, y: -ext.origin.y))
     ext = img.extent
-    guard let data = encode(sharpened(img), quality) else { return }
-    outW = Int(ext.width.rounded()); outH = Int(ext.height.rounded())
-    tRender = (CFAbsoluteTimeGetCurrent() - t0) * 1000
-    if let s = sink { s(data) } else { send(0x4A, data) }
     // the stack: only frames that line up (the page still, or covered in part, or no page and the fixed camera)
     let mode: StackMode = track.target == nil ? .add : (track.state == "locked" || track.state == "covered") ? .add : track.state == "holding" ? .pause : .reset
     let t1 = CFAbsoluteTimeGetCurrent()
-    if stack.push(img, mode, lockId: track.lockId) { sendStill() }
+    let due = stack.push(img, mode, lockId: track.lockId)
     tStack = (CFAbsoluteTimeGetCurrent() - t1) * 1000
+    var shown = sharpened(img)
+    liveStacked = 0
+    if liveStack, stack.n >= liveMin, let mask = stack.lastMask, let avg = stack.average {
+      let b = CIFilter.blendWithMask(); b.inputImage = img; b.backgroundImage = avg; b.maskImage = mask
+      if let o = b.outputImage?.cropped(to: ext) { shown = sharpened(o, stillSharpen, stillRadius); liveStacked = stack.n }
+    }
+    guard let data = encode(shown, quality) else { return }
+    outW = Int(ext.width.rounded()); outH = Int(ext.height.rounded())
+    tRender = (CFAbsoluteTimeGetCurrent() - t0) * 1000
+    if let s = sink { s(data) } else { send(0x4A, data) }
+    if due { sendStill() }
   }
-  func sharpened(_ img: CIImage) -> CIImage {
-    guard sharpen > 0.01 else { return img }
+  var liveStacked = 0   // frames in the mean the last live frame showed (0: it showed the raw frame)
+  func sharpened(_ img: CIImage, _ amount: Double? = nil, _ radius: Double? = nil) -> CIImage {
+    let amount = amount ?? sharpen, radius = radius ?? sharpRadius
+    guard amount > 0.01 else { return img }
     let u = CIFilter.unsharpMask()
-    u.inputImage = img; u.radius = Float(sharpRadius); u.intensity = Float(sharpen)
+    u.inputImage = img; u.radius = Float(radius); u.intensity = Float(amount)
     return u.outputImage?.cropped(to: img.extent) ?? img
   }
   func encode(_ img: CIImage, _ q: Double) -> Data? {
@@ -566,7 +585,7 @@ final class Engine: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate {
   }
   // The stacked still: a 2-byte big-endian header length, a JSON header, then the JPEG.
   func sendStill() {
-    guard let avg = stack.average, let jpeg = encode(sharpened(avg), 0.92) else { return }
+    guard let avg = stack.average, let jpeg = encode(sharpened(avg, stillSharpen, stillRadius), stillQuality) else { return }
     stack.seq += 1; stack.sentAt = stack.n
     let header: [String: Any] = ["type": "still", "n": stack.n, "seq": stack.seq, "stackId": stack.stackId, "w": Int(stack.size.width), "h": Int(stack.size.height), "lock": track.state]
     guard let hd = try? JSONSerialization.data(withJSONObject: header) else { return }
@@ -580,7 +599,7 @@ final class Engine: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate {
 
   func sendStatus() {
     var obj: [String: Any] = ["type": "status", "w": frameW, "h": frameH, "warp": warp, "fps": (fpsNow * 10).rounded() / 10,
-                              "detectMs": (tDetect * 10).rounded() / 10, "renderMs": (tRender * 10).rounded() / 10, "stackMs": (tStack * 10).rounded() / 10, "out": [outW, outH], "frames": frames]
+                              "detectMs": (tDetect * 10).rounded() / 10, "renderMs": (tRender * 10).rounded() / 10, "stackMs": (tStack * 10).rounded() / 10, "out": [outW, outH], "frames": frames, "liveStacked": liveStacked]
     for (k, v) in track.status(CGFloat(frameW), CGFloat(frameH)) { obj[k] = v }
     for (k, v) in stack.status() { obj[k] = v }
     if deskCam {
@@ -622,7 +641,11 @@ final class Engine: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate {
         if let v = o["sharpen"] as? Double { self.sharpen = max(0, min(2, v)) }
         if let v = o["radius"] as? Double { self.sharpRadius = max(0.3, min(6, v)) }
         if let v = o["quality"] as? Double { self.quality = max(0.5, min(0.98, v)) }
-        if let v = o["maxSide"] as? Double { self.track.maxSide = Int(max(640, min(1920, v))); if let t = self.track.target { self.track.lockSize = self.track.sized(t) } }
+        if let v = o["stillSharpen"] as? Double { self.stillSharpen = max(0, min(2, v)) }
+        if let v = o["stillRadius"] as? Double { self.stillRadius = max(0.3, min(6, v)) }
+        if let v = o["liveStack"] as? Bool { self.liveStack = v } else if let v = o["liveStack"] as? Double { self.liveStack = v != 0 }
+        if let v = o["stillQuality"] as? Double { self.stillQuality = max(0.5, min(0.99, v)) }
+        if let v = o["maxSide"] as? Double { self.track.maxSide = Int(max(640, min(2576, v))); if let t = self.track.target { self.track.lockSize = self.track.sized(t) } }
         if let v = o["detectEvery"] as? Double { self.detectEvery = Int(max(1, min(30, v))) }
         if let v = o["minConf"] as? Double { self.minConf = max(0, min(1, v)) }
         if let v = o["minArea"] as? Double { self.minArea = max(1, min(60, v)) }
@@ -1223,8 +1246,8 @@ case "stacktest":
   guard let buf = pb else { log("no pixel buffer"); exit(2) }
   e.ci.render(src, to: buf)
   e.frameW = w; e.frameH = h
-  var lastStill: Data? = nil, stills = 0
-  e.sink = { _ in }
+  var lastStill: Data? = nil, stills = 0, lastShown: Data? = nil
+  e.sink = { d in lastShown = d }
   e.stillSink = { d in lastStill = d; stills += 1 }
   // a dark blob (a hand) over the middle of the page, drawn into a second buffer
   var pb2: CVPixelBuffer? = nil
@@ -1243,9 +1266,12 @@ case "stacktest":
   for _ in 0..<10 { e.render(buf) }
   // the blob region of the flattened page lies where the mean's size maps the frame: use the mean's own middle
   let S = e.stack.size, mid = CGRect(x: S.width * 0.45, y: S.height * 0.45, width: S.width * 0.06, height: S.height * 0.06)
-  out["afterPlain"] = ["n": e.stack.n, "stills": stills, "mid": mean(e.stack.average!, mid), "restarts": e.stack.restarts, "size": [Int(S.width), Int(S.height)]]
+  out["afterPlain"] = ["liveStacked": e.liveStacked, "n": e.stack.n, "stills": stills, "mid": mean(e.stack.average!, mid), "restarts": e.stack.restarts, "size": [Int(S.width), Int(S.height)]]
   for _ in 0..<5 { e.render(pb2!) }
-  out["blob5"] = ["n": e.stack.n, "moving": e.stack.moving, "mid": mean(e.stack.average!, mid), "restarts": e.stack.restarts, "changed": e.stack.changed]
+  // the live view: from the mean (liveStacked > 0), with the blob, which is moving, shown as it is (dark in the middle)
+  let shownMid = lastShown.flatMap { CIImage(data: $0) }.map { mean($0, mid) } ?? -1
+  out["blob5"] = ["n": e.stack.n, "moving": e.stack.moving, "mid": mean(e.stack.average!, mid), "restarts": e.stack.restarts, "changed": e.stack.changed,
+                  "liveStacked": e.liveStacked, "shownMid": shownMid]
   for _ in 0..<10 { e.render(pb2!) }
   out["blob15"] = ["n": e.stack.n, "moving": e.stack.moving, "mid": mean(e.stack.average!, mid), "restarts": e.stack.restarts]
   for _ in 0..<10 { e.render(buf) }

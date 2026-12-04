@@ -141,11 +141,17 @@
       img.src = url;
     });
   }
+  // How big a picture goes to Claude. The model reads drawings best at full resolution (up to 2576 px on the long
+  // side), so a careful read (freeze) sends 2048 px; a live read, sent again and again, 1600 px. Pixels cost image
+  // tokens: about 1.6k tokens a picture at 1280 px, 2.6k at 1600, 4k at 2048.
+  var LIVE_SIDE = 1600, LIVE_Q = 0.88, STILL_SIDE = 2048, STILL_Q = 0.92;
   function drawToDataUrl(source, sw, sh, maxSide, quality) {
     var scale = Math.min(1, maxSide / Math.max(sw, sh));
     var w = Math.max(1, Math.round(sw * scale)), h = Math.max(1, Math.round(sh * scale));
     var c = document.createElement('canvas'); c.width = w; c.height = h;
-    c.getContext('2d').drawImage(source, 0, 0, w, h);
+    var g = c.getContext('2d');
+    g.imageSmoothingEnabled = true; g.imageSmoothingQuality = 'high';   // the default (low) box filter blurs thin ink when shrinking
+    g.drawImage(source, 0, 0, w, h);
     return { dataUrl: c.toDataURL('image/jpeg', quality || 0.86), width: w, height: h };
   }
   function ago(t) { var s = Math.round((Date.now() - t) / 1000); return s < 5 ? 'just now' : s < 60 ? s + ' s ago' : Math.round(s / 60) + ' min ago'; }
@@ -268,7 +274,8 @@
   // The Desk View window path above stays as the fallback (Settings → Picture).
   var CAM_KEY = 'cs.cam';
   var CAM = { hooked: false, retry: null, wanted: false, params: null, status: null, device: '', still: null, stillWait: null, stills: 0, readCanvas: null };
-  var CAM_DEFAULTS = { sharpen: 0.45, radius: 1.6, quality: 0.86, maxSide: 1600, detectEvery: 2, minConf: 0.6, minArea: 8, deadZone: 20, smoothing: 0.6, holdSeconds: 4, jumpConfirm: 10, fps: 15, stackMax: 24, stackMin: 8, motion: 0.08, warp: true };
+  var CAM_DEFAULTS = { sharpen: 0.45, radius: 1.6, quality: 0.9, maxSide: 1920, detectEvery: 2, minConf: 0.6, minArea: 8, deadZone: 20, smoothing: 0.6, holdSeconds: 4, jumpConfirm: 10, fps: 15, stackMax: 24, stackMin: 8, motion: 0.08, warp: true,
+    stillSharpen: 0.55, stillRadius: 1.2, stillQuality: 0.95, liveStack: 1 };
   function camera() { return desktop && desktop.camera ? desktop.camera : null; }
   function camParams() {   // the helper's tunables, as set in the hidden panel (⌥D) and remembered on this computer
     if (!CAM.params) { CAM.params = {}; try { CAM.params = JSON.parse(localStorage.getItem(CAM_KEY) || '{}') || {}; } catch (e) {} }
@@ -679,11 +686,13 @@
   // ----- hidden camera tuning panel (⌥D): the helper's tunables as sliders, remembered on this computer
   var DBG_ROWS = [
     ['sharpen', 'Sharpening', 0, 2, 0.05], ['radius', 'Sharpening radius (px)', 0.3, 6, 0.1], ['quality', 'JPEG quality', 0.5, 0.98, 0.02],
-    ['maxSide', 'Longest side (px)', 640, 1920, 64], ['detectEvery', 'Find the page every N frames', 1, 30, 1],
+    ['maxSide', 'Longest side (px)', 640, 2576, 64], ['detectEvery', 'Find the page every N frames', 1, 30, 1],
     ['minConf', 'Page confidence needed', 0, 1, 0.05], ['minArea', 'Smallest page (% of view)', 1, 60, 1], ['deadZone', 'Corner dead zone (px)', 0, 120, 1],
     ['smoothing', 'Corner smoothing', 0, 0.95, 0.05], ['holdSeconds', 'Hold a lost page (s)', 0, 15, 0.5], ['jumpConfirm', 'Looks before a new page counts', 1, 40, 1],
     ['fps', 'Frames per second', 2, 30, 1],
     ['stackMax', 'Stack length (frames)', 1, 60, 1], ['stackMin', 'Frames before a still', 2, 30, 1], ['motion', 'Motion threshold', 0.02, 0.3, 0.01],
+    ['liveStack', 'Live view from the stack (0/1)', 0, 1, 1], ['stillSharpen', 'Stacked sharpening', 0, 2, 0.05], ['stillRadius', 'Stacked sharpening radius (px)', 0.3, 6, 0.1],
+    ['stillQuality', 'Stacked JPEG quality', 0.5, 0.99, 0.01],
   ];
   function initDbg() {
     var p = camParams(), grid = els.dbgGrid;
@@ -1833,7 +1842,7 @@
       shot = state.capture;
     } else {
       var pic = readCanvas();
-      shot = drawToDataUrl(pic, pic.width, pic.height, 1280, 0.82);
+      shot = drawToDataUrl(pic, pic.width, pic.height, LIVE_SIDE, LIVE_Q);
       shot.crop = cropRect(s.w, s.h);
     }
     var body = { image: shot.dataUrl, mode: 'schematic', want: opts.chat ? 'chat' : 'circuit', hint: '', stream: true, words: state.words }, turn = null;
@@ -2091,7 +2100,7 @@
     (keep ? function (f) { f(); } : withStill)(function () {   // the frozen picture is the stacked still when there is one for this view
       if (!state.frozen) return;
       if (!keep && useStill()) renderFrame();
-      state.capture = drawToDataUrl(els.frame, els.frame.width, els.frame.height, 1280, 0.85);
+      state.capture = drawToDataUrl(els.frame, els.frame.width, els.frame.height, STILL_SIDE, STILL_Q);
       var s = sourcePicture(); state.capture.crop = s ? cropRect(s.w, s.h) : null;
       // If this exact view was just read, there is nothing new to ask; otherwise read it (merging into what is known).
       var t = thumbOf(), alreadyRead = LV.scanned && diff(t, LV.scanned) <= 4 && comps().length;

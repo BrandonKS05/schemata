@@ -2393,13 +2393,29 @@
     if (!window.katex) return escapeHtml(display ? '$$' + tex + '$$' : '$' + tex + '$');
     try { return katex.renderToString(tex, { displayMode: display, throwOnError: false, output: 'html' }); } catch (e) { return escapeHtml(tex); }
   }
+  // The parts of the schematic a text can name: their ids, longest first so "R10" is not read as "R1".
+  function refIds() {
+    var ids = comps().filter(function (c) { return realPart(c) && /^[A-Za-z][\w]{1,7}$/.test(c.id) && !/^(br|p|b|i)$/i.test(c.id); }).map(function (c) { return c.id; });
+    return ids.sort(function (a, b) { return b.length - a.length; });
+  }
+  var refAttr = function (id) { return ' class="pref" data-ref="' + escapeHtml(id) + '"'; };
   function richText(str) {
     var s = String(str || ''), re = /\$\$([\s\S]+?)\$\$|\\\[([\s\S]+?)\\\]|\$([^$\n]+?)\$|\\\(([^\n]+?)\\\)/g, html = '', last = 0, m;
-    var text = function (t) { return escapeHtml(t).replace(/\*\*([^*]+)\*\*/g, '<b>$1</b>').replace(/\n[ \t]*\n\s*/g, '</p><p>').replace(/\n/g, '<br>'); };
+    // a part named in the text (RD, C1, or $R_D$ in math) links to it on the schematic
+    var ids = refIds(), has = {}; ids.forEach(function (id) { has[id] = true; });
+    var idRe = ids.length ? new RegExp('(?<![\\w])(' + ids.join('|') + ')(?![\\w])', 'g') : null;
+    var text = function (t) {
+      var h = escapeHtml(t).replace(/\*\*([^*]+)\*\*/g, '<b>$1</b>');
+      if (idRe) h = h.replace(idRe, function (id) { return '<span' + refAttr(id) + '>' + id + '</span>'; });
+      return h.replace(/\n[ \t]*\n\s*/g, '</p><p>').replace(/\n/g, '<br>');
+    };
+    // inline math that is a part's name ($R_D$), or gives its value ($R_D = 2\,\text{k}\Omega$: the name before the =)
+    var mathRef = function (tex) { var k = tex.split('=')[0].replace(/\\(?:text|mathrm|mathit)\{([^{}]*)\}/g, '$1').replace(/[_{}\s]/g, ''); return has[k] ? k : ''; };
     while ((m = re.exec(s))) {
       html += text(s.slice(last, m.index));
       var disp = m[1] != null || m[2] != null, tex = m[1] || m[2] || m[3] || m[4] || '';
-      html += disp ? '</p><div class="eq">' + mathHtml(tex.trim(), true) + '</div><p>' : mathHtml(tex, false);
+      var ref = disp ? '' : mathRef(tex);
+      html += disp ? '</p><div class="eq">' + mathHtml(tex.trim(), true) + '</div><p>' : ref ? '<span' + refAttr(ref) + '>' + mathHtml(tex, false) + '</span>' : mathHtml(tex, false);
       last = re.lastIndex;
     }
     html = '<p>' + html + text(s.slice(last)) + '</p>';
@@ -2905,6 +2921,25 @@
     els.retakeBtn.addEventListener('click', retake);
     els.errRetry.addEventListener('click', function () { if (state.frozen) scan({ frozen: true, thumb: thumbOf() }).then(function () { if (state.frozen && comps().length) describe(); }); else { LV.failedAt = 0; LV.scanned = null; } showError(null); });
     els.descRefresh.addEventListener('click', function () { describe(true); });
+    // A part named in the notes or the chat: pointing at the name lights the part on the schematic, clicking selects it.
+    var refLit = '';
+    var refLight = function (id) {
+      if (id === refLit) return; refLit = id;
+      $$('.ref-hl', els.paper).forEach(function (g) { g.classList.remove('ref-hl'); });
+      if (id) $$('g.comp, g.lbl', els.paper).forEach(function (g) { if (g.getAttribute('data-id') === id) g.classList.add('ref-hl'); });
+    };
+    [els.descBox, els.chatLog].forEach(function (box) {
+      if (!box) return;
+      box.addEventListener('mouseover', function (e) { var r = e.target.closest && e.target.closest('.pref'); refLight(r ? r.getAttribute('data-ref') : ''); });
+      box.addEventListener('mouseleave', function () { refLight(''); });
+      box.addEventListener('click', function (e) {
+        var r = e.target.closest && e.target.closest('.pref'), id = r && r.getAttribute('data-ref');
+        if (!id || !findComp(id)) return;
+        select({ kind: 'comp', id: id });
+        var g = $('g.comp[data-id="' + id.replace(/"/g, '') + '"]', els.paper);
+        if (g && g.scrollIntoView) els.paper.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+      });
+    });
     try { state.words = false; els.descInPng.checked = localStorage.getItem(DESC_PNG_KEY) !== '0'; } catch (e) {}
     setWordsChip();
     els.descInPng.addEventListener('change', function () { try { localStorage.setItem(DESC_PNG_KEY, els.descInPng.checked ? '1' : '0'); } catch (e) {} });

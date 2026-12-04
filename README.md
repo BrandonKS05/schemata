@@ -199,6 +199,8 @@ target box says what to check in place of its role, its label on the schematic c
 Exports (PNG, LaTeX) never show the marks. The notes' worked answer names any value it had to assume this way.
 After a hand edit that changes the circuit (a part, a value or a wire; not moving things around), the notes dim
 and say so, and their header, pinned at the top, offers **Update** to write them again for the schematic as it is.
+Every part named in the notes or the chat (RD, C1, or `$R_D$` and `$R_D = 2\,\text{k}\Omega$` in the math) is a
+link: pointing at it lights the part on the schematic, clicking it selects the part for editing.
 
 **HUD.** Each part comes back with a `role` (two to four words on what it does, shown under its target box, asked for in
 `lib/prompt.js` and part of `CIRCUIT_SCHEMA`), which the inspector and the schematic tooltips show. `Trace.Tracer.features()` in `public/trace.js` finds the skeleton's line

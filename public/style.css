@@ -452,3 +452,10 @@ main.phase-trace .phase-badge, main.phase-trace .vf-zoom { display: none !import
 .desc-stale[hidden] { display: none; }
 .panel.result:has(.desc.stale) { overflow: clip; }   /* still clipped to the rounded corners, but the header below can stick */
 .desc.stale .desc-h { position: sticky; top: calc(48px + var(--sat));   /* under the sticky top bar */ z-index: 2; background: rgba(30,26,22,.97); box-shadow: 0 6px 12px -8px rgba(0,0,0,.6); }
+/* a part named in the notes or the chat: points at the part on the schematic */
+.pref { cursor: pointer; border-bottom: 1px dotted rgba(var(--accent-rgb),.75); border-radius: 2px; transition: background .15s; }
+.pref:hover { background: rgba(var(--accent-rgb),.22); border-bottom-style: solid; }
+.paper g.comp.ref-hl line, .paper g.comp.ref-hl path, .paper g.comp.ref-hl polyline, .paper g.comp.ref-hl circle, .paper g.comp.ref-hl rect:not(.hit) { stroke: var(--accent-ink) !important; }
+.paper g.comp.ref-hl polygon { fill: var(--accent-ink) !important; stroke: var(--accent-ink) !important; }
+.paper g.lbl.ref-hl text { fill: var(--accent-ink) !important; }
+.paper g.comp.ref-hl { filter: drop-shadow(0 0 3px rgba(var(--accent-rgb),.55)); }

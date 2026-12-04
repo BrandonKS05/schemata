@@ -73,7 +73,7 @@
   var els = {};
 
   function bindEls() {
-    ['frame', 'overlay', 'viewfinder', 'tags', 'cameraMsg', 'cameraMsgText', 'openDeskBtn', 'restartBtn', 'privacyBtn', 'dbg', 'dbgStat', 'dbgGrid', 'dbgForget', 'dbgDefaults', 'setup', 'setupCard', 'setupOutline', 'setupPoly', 'setupHint', 'setupBar', 'setupScore', 'setupUse', 'setupSkip', 'home', 'homeOutline', 'homePoly', 'homeAngle', 'homeAngleRow', 'homeStart', 'homeBtn', 'homePanel', 'homeBackdrop', 'homeLid', 'homeLidView', 'homeLidReadout', 'homeDeg', 'homeLidHint', 'homeLidDebug', 'homeLidFake', 'homeLidFakeOut', 'phaseBadge', 'fly', 'liveHint', 'liveHintText', 'liveHintBtn', 'setupBtn', 'hudStatus', 'hudMode', 'hudBar', 'hudInfo', 'hudStats', 'hudLog', 'zoomBar', 'zoomRange', 'zoomLabel', 'zoomReset',
+    ['frame', 'overlay', 'viewfinder', 'tags', 'cameraMsg', 'cameraMsgText', 'openDeskBtn', 'restartBtn', 'privacyBtn', 'dbg', 'dbgStat', 'dbgGrid', 'dbgForget', 'dbgDefaults', 'setup', 'setupCard', 'setupOutline', 'setupPoly', 'setupHint', 'setupBar', 'setupScore', 'setupUse', 'setupSkip', 'home', 'homeAngle', 'homeAngleRow', 'homeStart', 'homeBtn', 'homeLid', 'homeLidView', 'homeLidReadout', 'homeDeg', 'homeLidHint', 'homeMeter', 'homeMeterFill', 'phaseBadge', 'fly', 'liveHint', 'liveHintText', 'liveHintBtn', 'setupBtn', 'hudStatus', 'hudMode', 'hudBar', 'hudInfo', 'hudStats', 'hudLog', 'zoomBar', 'zoomRange', 'zoomLabel', 'zoomReset',
       'settingsBtn', 'liveControls', 'frozenControls', 'shutterBtn', 'retakeBtn',
       'resultCard', 'title', 'meta', 'clearBtn', 'undoBtn', 'pngBtn', 'latexBtn', 'latexDialog', 'latexClose', 'latexAnnotations', 'latexCode', 'latexWarnings', 'latexStatus', 'latexCopy', 'editbar', 'addType', 'addBtn', 'paper', 'errorBox', 'errRetry',
       'inspector', 'inspHint', 'inspComp', 'inspWire', 'popType', 'popId', 'popValue', 'popRole', 'popRotate', 'popDelete', 'wireLabel', 'wireDelete',
@@ -169,7 +169,6 @@
     if (c.width !== w || c.height !== h) { c.width = w; c.height = h; frameCtx = null; }
     if (!frameCtx) frameCtx = c.getContext('2d');
     frameCtx.drawImage(s.src, r.x, r.y, r.w, r.h, 0, 0, w, h);
-    if (HOME.open) homeBackdrop();
     state.frames++;
     positionTags();
     return true;
@@ -417,7 +416,6 @@
     if (c) c.send({ cmd: 'view', v: 'setup' });
     state.zx = 0.5; state.zy = 0.5; setZoom(1); setFit(false);
     els.viewfinder.classList.add('home'); els.home.hidden = false; els.shutterBtn.disabled = true;
-    homeLayout();
     renderHome(CAM.status);
   }
   function closeHome() {
@@ -433,14 +431,10 @@
   }
   // The start screen's three rules, each with a tick: the camera shows a picture, the screen is upright, a white sheet
   // is on the desk. "Start scanning" works once all three hold ("Start anyway" is the way past a wrong reading).
-  // The outline is dashed over an empty desk and solid around a page: it eases in to fit the page it sees, and scroll
-  // or pinch sizes it by hand instead (double-click the picture hands it back). The screen's angle rides on the outline.
+  // The camera's picture is not shown here: the 3D view says where the page goes. The share of the desk the page takes
+  // (HOMEK.k) is still measured, so the desk view can zoom to it after Start.
   var HOMEK = { k: 1, target: 1, manual: false, cv: null, ctx: null, at: 0, m: null, raf: 0 };
   function homePoint(o, u, v) { return [(1 - u) * (1 - v) * o[0][0] + u * (1 - v) * o[1][0] + u * v * o[2][0] + (1 - u) * v * o[3][0], (1 - u) * (1 - v) * o[0][1] + u * (1 - v) * o[1][1] + u * v * o[2][1] + (1 - u) * v * o[3][1]]; }
-  function homeQuad(o, k) {   // the outline shrunk to k of the desk, about its middle (corners: near-left, near-right, far-right, far-left)
-    var lo = 0.5 - k / 2, hi = 0.5 + k / 2;
-    return [homePoint(o, lo, lo), homePoint(o, hi, lo), homePoint(o, hi, hi), homePoint(o, lo, hi)];
-  }
   function homeMeasure(o) {   // { mean: the whole picture's brightness, white: share of the desk that is white paper, fit: the outline size that holds it }
     var now = Date.now(); if (now - HOMEK.at < 200 && HOMEK.m) return HOMEK.m;
     if (!state.bitmap) return null;
@@ -466,82 +460,58 @@
     HOMEK.m = m;
     return m;
   }
-  function homeDraw() {   // the outline on the stage, from the current size
-    var s = CAM.status, o = s && s.outline, b = state.bitmap, box = els.frame.getBoundingClientRect();
-    if (!o || !b || !box.width) { els.homePoly.setAttribute('points', ''); return; }
-    // the whole picture fits the stage (beside or under the panel), with its bottom edge (where the desk is) at the bottom
-    var sc = Math.min(box.width / b.width, box.height / b.height), dw = b.width * sc, dh = b.height * sc, ox = (box.width - dw) / 2, oy = box.height - dh;
-    var q = homeQuad(o, HOMEK.k).map(function (p) { return [ox + p[0] * dw, oy + p[1] * dh]; });
-    els.homeOutline.setAttribute('viewBox', '0 0 ' + box.width + ' ' + box.height);
-    els.homePoly.setAttribute('points', q.map(function (p) { return p[0].toFixed(1) + ',' + p[1].toFixed(1); }).join(' '));
+  // The 3D lid view (lid-angle-view.js), fed with the hinge sensor's angle, and the bar under it: red when the angle is
+  // far off, through yellow, to green, darkest green right at 90°.
+  var LID = { view: null, lid: null };
+  var LID_STOPS = [[0, [196, 80, 58]], [0.45, [227, 174, 85]], [0.75, [156, 194, 122]], [1, [63, 122, 46]]];   // quality -> colour
+  function lidQuality(a) { return clamp(1 - Math.abs(a - 90) / 30, 0, 1); }   // 1 at 90°, 0 at 30° or more away
+  function lidColor(q) {
+    for (var i = 1; i < LID_STOPS.length; i++) if (q <= LID_STOPS[i][0]) {
+      var a = LID_STOPS[i - 1], b = LID_STOPS[i], t = (q - a[0]) / (b[0] - a[0]);
+      return 'rgb(' + a[1].map(function (v, k) { return Math.round(v + (b[1][k] - v) * t); }).join(',') + ')';
+    }
+    return 'rgb(' + LID_STOPS[LID_STOPS.length - 1][1].join(',') + ')';
   }
-  // Where the stage is: right of the panel on wide windows, under it on narrow ones (style.css picks which).
-  function homeLayout() {
-    if (!HOME.open) return;
-    var p = els.homePanel, wide = window.matchMedia('(min-width: 820px)').matches;
-    els.viewfinder.style.setProperty('--stage-l', (wide ? p.offsetWidth : 0) + 'px');
-    els.viewfinder.style.setProperty('--stage-t', (wide ? 0 : p.offsetHeight) + 'px');
-    homeDraw();
-  }
-  // The blurred picture behind the panel: the same frame, small, under the espresso scrim.
-  function homeBackdrop() {
-    var c = els.homeBackdrop, b = state.bitmap; if (!b) return;
-    if (c.width !== 160) { c.width = 160; c.height = 120; }
-    var g = c.getContext('2d');
-    g.drawImage(b, 0, 0, 160, 120);
-    g.fillStyle = 'rgba(' + themeRgb('--scrim-rgb', '30,25,20') + ',.6)'; g.fillRect(0, 0, 160, 120);
-  }
-  // The 3D lid view (lid-angle-view.js) fed with the hinge sensor's angle. In a dev build a slider can stand in for
-  // the sensor: SCHEMATA_DEBUG_LID=1 npm start, or ?debugLid in the browser dev server.
-  var LID = { view: null, fake: null, lid: null };
   function initHomeLid() {
-    if (!window.createLidAngleView) return;
-    LID.view = window.createLidAngleView(els.homeLidView, { onStatus: lidStatus });
-    if ('ResizeObserver' in window) new ResizeObserver(function () { homeLayout(); }).observe(els.homePanel);
-    var show = function () {
-      els.homeLidDebug.hidden = false;
-      els.homeLidFake.addEventListener('input', function () { LID.fake = +els.homeLidFake.value; els.homeLidFakeOut.textContent = LID.fake + '°'; renderHome(CAM.status); });
-      els.homeLidFakeOut.title = 'Back to the sensor';
-      els.homeLidFakeOut.addEventListener('click', function () { LID.fake = null; els.homeLidFakeOut.textContent = 'off'; renderHome(CAM.status); });
-    };
-    if (!desktop) { if (/[?&]debugLid\b/.test(location.search)) show(); }
-    else if (desktop.info) desktop.info().then(function (i) { if (i && !i.packaged && i.debugLid) show(); }).catch(function () {});
+    if (window.createLidAngleView) LID.view = window.createLidAngleView(els.homeLidView, { onStatus: lidStatus });
   }
-  function lidStatus(st) {   // the view's verdict: green within 90 ±5°, amber otherwise, with which way to tilt
-    var gate = LID.lid != null && LID.lid <= 100;   // what the checklist and Start go by (see renderHome)
+  function lidStatus(st) {   // the view's verdict: green within 90 ±5°, otherwise which way to tilt
+    var gate = LID.lid != null && LID.lid <= 100, q = lidQuality(st.angle);   // gate: what the checklist and Start go by
     els.homeDeg.textContent = st.angle + '°';
-    els.homeLidReadout.classList.toggle('ok', st.ok);
+    els.homeLidReadout.classList.toggle('ok', st.ok); els.homeLidReadout.classList.toggle('bad', !st.ok && !gate);   // red text only where scanning will not work
     els.homeLidHint.textContent = st.ok ? 'Good angle: the camera can see the page'
       : st.direction === 'toward' ? (gate ? 'Usable. Tilt toward you a little for the best view' : 'Tilt the screen toward you')
       : (gate ? 'Usable. Tilt back a little for the best view' : 'Tilt the screen back a little');
+    els.homeMeterFill.style.width = Math.max(4, q * 100).toFixed(1) + '%';
+    els.homeMeterFill.style.background = lidColor(q);
+    els.homeMeter.setAttribute('aria-valuenow', String(st.angle));
+    els.homeMeter.setAttribute('aria-valuetext', st.angle + '°, ' + (st.ok ? 'best' : q >= 0.6 ? 'close' : q >= 0.35 ? 'off' : 'far off'));
   }
-  function homeTick() {   // eases the outline toward the page, a little each frame
+  function homeTick() {   // eases the page's share of the desk toward what the camera sees (the zoom after Start uses it)
     HOMEK.raf = 0;
     if (!HOME.open) return;
-    if (!HOMEK.manual && Math.abs(HOMEK.target - HOMEK.k) > 0.002) { HOMEK.k += (HOMEK.target - HOMEK.k) * 0.035; homeDraw(); }
+    if (Math.abs(HOMEK.target - HOMEK.k) > 0.002) HOMEK.k += (HOMEK.target - HOMEK.k) * 0.035;
     HOMEK.raf = requestAnimationFrame(homeTick);
   }
   function renderHome(s) {
     if (!HOME.open) return;
     var $id = function (id) { return document.getElementById(id); };
-    var lid = LID.fake != null ? LID.fake : s && s.lid != null ? s.lid : null, far = lid != null && lid > 100, angleOk = lid != null && !far;
+    var lid = s && s.lid != null ? s.lid : null, far = lid != null && lid > 100, angleOk = lid != null && !far;
     els.homeAngle.textContent = lid == null ? 'Tilt the screen upright so the camera can see your desk.'
       : far ? 'Tilt the screen toward you, to about 90°.' : 'Good: the camera can see your desk.';
     els.homeAngleRow.classList.toggle('warn', far); els.homeAngleRow.classList.toggle('ok', angleOk);
     LID.lid = lid;
-    els.homeLid.hidden = lid == null || !LID.view;   // no hinge sensor on this Mac: no 3D view
+    els.homeLid.classList.toggle('no-sensor', lid == null);   // no hinge sensor (yet): the view waits at the target angle
     if (lid != null && LID.view) LID.view.setAngle(lid);
     var o = s && s.outline, m = homeMeasure(o);
     var camOk = !!m && m.mean >= 12, paperOk = camOk && !!o && m.white >= 0.03;
     $id('homeLight').textContent = !m ? 'Waiting for the camera…' : camOk ? 'Good: the camera is on and can see.' : 'The picture is black. Uncover the camera or turn on a light.';
     $id('homeLightRow').classList.toggle('ok', camOk); $id('homeLightRow').classList.toggle('warn', !!m && !camOk);
-    $id('homePaper').textContent = paperOk ? 'Good: the outline is on your page. Scroll or pinch to adjust it.' : 'Lay a white sheet inside the dashed outline.';
+    $id('homePaper').textContent = paperOk ? 'Good: the camera can see your page.' : 'Lay a white sheet on the desk in front of the screen.';
     $id('homePaperRow').classList.toggle('ok', paperOk);
     var all = camOk && angleOk && paperOk;
     els.homeStart.disabled = !all; $id('homeAnyway').hidden = all;
-    els.homeOutline.classList.toggle('warn', far); els.homeOutline.classList.toggle('ok', paperOk && !far);
     HOMEK.target = paperOk ? m.fit : 1;
-    homeDraw();
     if (!HOMEK.raf) HOMEK.raf = requestAnimationFrame(homeTick);
   }
   var SETUP = { open: false, done: false, warp: true, steadySince: 0, last: null, manual: null, drag: null, quality: 0, liveHint: '', liveCount: 0, sample: null, sctx: null, sampledAt: 0, light: null };
@@ -681,17 +651,11 @@
     els.homeBtn.addEventListener('click', function () { openHome(false); });
     els.homeStart.addEventListener('click', function () { closeHome(); });
     document.getElementById('homeAnyway').addEventListener('click', function () { closeHome(); });
-    els.home.addEventListener('wheel', function (e) {   // scroll or pinch: the outline grows and shrinks, the picture stays put
-      if (e.target.closest('.home-panel')) { e.stopPropagation(); return; }   // over the panel: the panel scrolls
-      e.preventDefault(); e.stopPropagation();
-      HOMEK.manual = true; HOMEK.k = clamp(HOMEK.k * Math.exp(-e.deltaY * (e.ctrlKey ? 0.012 : 0.0025)), 0.3, 1);
-      homeDraw();
-    }, { passive: false });
-    els.home.addEventListener('dblclick', function (e) { if (e.target.closest('button, .home-panel')) return; HOMEK.manual = false; });
-    initHomeLid();   // back to fitting the page on its own
+    els.home.addEventListener('wheel', function (e) { e.stopPropagation(); }, { passive: true });   // the set-up screen scrolls; no zooming under it
+    initHomeLid();
     els.liveHintBtn.addEventListener('click', function () { openSetup(); });
     els.setup.addEventListener('wheel', function (e) { e.stopPropagation(); }, { passive: true });   // no zooming under the outline
-    window.addEventListener('resize', function () { if (SETUP.open) renderSetup(CAM.status); if (HOME.open) { homeLayout(); renderHome(CAM.status); } });
+    window.addEventListener('resize', function () { if (SETUP.open) renderSetup(CAM.status); if (HOME.open) renderHome(CAM.status); });
     $$('.setup-handle', els.setup).forEach(function (h) {
       var i = Number(h.dataset.i);
       h.addEventListener('pointerdown', function (e) {

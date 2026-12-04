@@ -141,7 +141,7 @@ app.whenReady().then(async () => {
             await new Promise((r) => setTimeout(r, Number(process.env.SCHEMATA_SMOKE_START) || 3000));
             const before = camLast && { desk: camLast.desk, out: camLast.out, outline: camLast.outline };
             home = await win.webContents.executeJavaScript(`(() => { const h = document.getElementById('home'), c = document.getElementById('frame');
-              const o = { open: !h.hidden, fullWindow: document.getElementById('viewfinder').classList.contains('home'), outline: document.getElementById('homePoly').getAttribute('points'),
+              const o = { open: !h.hidden, fullWindow: document.getElementById('viewfinder').classList.contains('home'), lidView: !!document.getElementById('homeLidView'),
                           angle: document.getElementById('homeAngle').textContent, frame: [c.width, c.height] };
               document.getElementById('homeStart').click(); return o; })()`);
             home.before = before;
@@ -313,8 +313,7 @@ ipcMain.handle('camera:send', (event, obj) => (obj && typeof obj === 'object' &&
 ipcMain.handle('camera:list', () => cameraList());
 ipcMain.handle('camera:permission', () => cameraPermission());
 ipcMain.handle('app:openPrivacy', (event, pane) => shell.openExternal('x-apple.systempreferences:com.apple.preference.security?Privacy_' + (pane === 'screen' ? 'ScreenCapture' : 'Camera')));
-ipcMain.handle('app:info', () => ({ version: app.getVersion(), platform: process.platform, packaged: app.isPackaged, capture: captureSource(), deskView: deskviewCheck(),
-  debugLid: !app.isPackaged && !!process.env.SCHEMATA_DEBUG_LID }));   // dev only: a slider stands in for the hinge sensor
+ipcMain.handle('app:info', () => ({ version: app.getVersion(), platform: process.platform, packaged: app.isPackaged, capture: captureSource(), deskView: deskviewCheck() }));
 ipcMain.handle('deskview:check', () => deskviewCheck());
 ipcMain.handle('deskview:lastError', () => lastDeskError);
 // Opens Apple's Desk View app (the same as the menu-bar camera menu → Desk View…) without stealing focus.

@@ -73,7 +73,7 @@
   var els = {};
 
   function bindEls() {
-    ['frame', 'overlay', 'viewfinder', 'tags', 'cameraMsg', 'cameraMsgText', 'openDeskBtn', 'restartBtn', 'privacyBtn', 'dbg', 'dbgStat', 'dbgGrid', 'dbgForget', 'dbgDefaults', 'setup', 'setupCard', 'setupOutline', 'setupPoly', 'setupHint', 'setupBar', 'setupScore', 'setupUse', 'setupSkip', 'home', 'homeOutline', 'homePoly', 'homeAngle', 'homeAngleRow', 'homeStart', 'homeBtn', 'phaseBadge', 'fly', 'liveHint', 'liveHintText', 'liveHintBtn', 'setupBtn', 'hudStatus', 'hudMode', 'hudBar', 'hudInfo', 'hudStats', 'hudLog', 'zoomBar', 'zoomRange', 'zoomLabel', 'zoomReset',
+    ['frame', 'overlay', 'viewfinder', 'tags', 'cameraMsg', 'cameraMsgText', 'openDeskBtn', 'restartBtn', 'privacyBtn', 'dbg', 'dbgStat', 'dbgGrid', 'dbgForget', 'dbgDefaults', 'setup', 'setupCard', 'setupOutline', 'setupPoly', 'setupHint', 'setupBar', 'setupScore', 'setupUse', 'setupSkip', 'home', 'homeOutline', 'homePoly', 'homeAngle', 'homeAngleRow', 'homeStart', 'homeBtn', 'homePanel', 'homeBackdrop', 'homeLid', 'homeLidView', 'homeLidReadout', 'homeDeg', 'homeLidHint', 'homeLidDebug', 'homeLidFake', 'homeLidFakeOut', 'phaseBadge', 'fly', 'liveHint', 'liveHintText', 'liveHintBtn', 'setupBtn', 'hudStatus', 'hudMode', 'hudBar', 'hudInfo', 'hudStats', 'hudLog', 'zoomBar', 'zoomRange', 'zoomLabel', 'zoomReset',
       'settingsBtn', 'liveControls', 'frozenControls', 'shutterBtn', 'retakeBtn',
       'resultCard', 'title', 'meta', 'clearBtn', 'undoBtn', 'pngBtn', 'latexBtn', 'latexDialog', 'latexClose', 'latexAnnotations', 'latexCode', 'latexWarnings', 'latexStatus', 'latexCopy', 'editbar', 'addType', 'addBtn', 'paper', 'errorBox', 'errRetry',
       'inspector', 'inspHint', 'inspComp', 'inspWire', 'popType', 'popId', 'popValue', 'popRole', 'popRotate', 'popDelete', 'wireLabel', 'wireDelete',
@@ -169,6 +169,7 @@
     if (c.width !== w || c.height !== h) { c.width = w; c.height = h; frameCtx = null; }
     if (!frameCtx) frameCtx = c.getContext('2d');
     frameCtx.drawImage(s.src, r.x, r.y, r.w, r.h, 0, 0, w, h);
+    if (HOME.open) homeBackdrop();
     state.frames++;
     positionTags();
     return true;
@@ -416,6 +417,7 @@
     if (c) c.send({ cmd: 'view', v: 'setup' });
     state.zx = 0.5; state.zy = 0.5; setZoom(1); setFit(false);
     els.viewfinder.classList.add('home'); els.home.hidden = false; els.shutterBtn.disabled = true;
+    homeLayout();
     renderHome(CAM.status);
   }
   function closeHome() {
@@ -464,16 +466,54 @@
     HOMEK.m = m;
     return m;
   }
-  function homeDraw() {   // the outline and the angle badge on it, from the current size
-    var s = CAM.status, o = s && s.outline, b = state.bitmap, box = els.viewfinder.getBoundingClientRect(), badge = document.getElementById('homeBadge');
-    if (!o || !b || !box.width) { els.homePoly.setAttribute('points', ''); badge.hidden = true; return; }
-    // the picture covers the window and keeps its bottom edge (where the desk is) in view
-    var sc = Math.max(box.width / b.width, box.height / b.height), dw = b.width * sc, dh = b.height * sc, ox = (box.width - dw) / 2, oy = box.height - dh;
+  function homeDraw() {   // the outline on the stage, from the current size
+    var s = CAM.status, o = s && s.outline, b = state.bitmap, box = els.frame.getBoundingClientRect();
+    if (!o || !b || !box.width) { els.homePoly.setAttribute('points', ''); return; }
+    // the whole picture fits the stage (beside or under the panel), with its bottom edge (where the desk is) at the bottom
+    var sc = Math.min(box.width / b.width, box.height / b.height), dw = b.width * sc, dh = b.height * sc, ox = (box.width - dw) / 2, oy = box.height - dh;
     var q = homeQuad(o, HOMEK.k).map(function (p) { return [ox + p[0] * dw, oy + p[1] * dh]; });
     els.homeOutline.setAttribute('viewBox', '0 0 ' + box.width + ' ' + box.height);
     els.homePoly.setAttribute('points', q.map(function (p) { return p[0].toFixed(1) + ',' + p[1].toFixed(1); }).join(' '));
-    badge.hidden = s.lid == null;
-    badge.style.left = ((q[2][0] + q[3][0]) / 2).toFixed(1) + 'px'; badge.style.top = (Math.min(q[2][1], q[3][1]) - 10).toFixed(1) + 'px';
+  }
+  // Where the stage is: right of the panel on wide windows, under it on narrow ones (style.css picks which).
+  function homeLayout() {
+    if (!HOME.open) return;
+    var p = els.homePanel, wide = window.matchMedia('(min-width: 820px)').matches;
+    els.viewfinder.style.setProperty('--stage-l', (wide ? p.offsetWidth : 0) + 'px');
+    els.viewfinder.style.setProperty('--stage-t', (wide ? 0 : p.offsetHeight) + 'px');
+    homeDraw();
+  }
+  // The blurred picture behind the panel: the same frame, small, under the espresso scrim.
+  function homeBackdrop() {
+    var c = els.homeBackdrop, b = state.bitmap; if (!b) return;
+    if (c.width !== 160) { c.width = 160; c.height = 120; }
+    var g = c.getContext('2d');
+    g.drawImage(b, 0, 0, 160, 120);
+    g.fillStyle = 'rgba(' + themeRgb('--scrim-rgb', '30,25,20') + ',.6)'; g.fillRect(0, 0, 160, 120);
+  }
+  // The 3D lid view (lid-angle-view.js) fed with the hinge sensor's angle. In a dev build a slider can stand in for
+  // the sensor: SCHEMATA_DEBUG_LID=1 npm start, or ?debugLid in the browser dev server.
+  var LID = { view: null, fake: null, lid: null };
+  function initHomeLid() {
+    if (!window.createLidAngleView) return;
+    LID.view = window.createLidAngleView(els.homeLidView, { onStatus: lidStatus });
+    if ('ResizeObserver' in window) new ResizeObserver(function () { homeLayout(); }).observe(els.homePanel);
+    var show = function () {
+      els.homeLidDebug.hidden = false;
+      els.homeLidFake.addEventListener('input', function () { LID.fake = +els.homeLidFake.value; els.homeLidFakeOut.textContent = LID.fake + '°'; renderHome(CAM.status); });
+      els.homeLidFakeOut.title = 'Back to the sensor';
+      els.homeLidFakeOut.addEventListener('click', function () { LID.fake = null; els.homeLidFakeOut.textContent = 'off'; renderHome(CAM.status); });
+    };
+    if (!desktop) { if (/[?&]debugLid\b/.test(location.search)) show(); }
+    else if (desktop.info) desktop.info().then(function (i) { if (i && !i.packaged && i.debugLid) show(); }).catch(function () {});
+  }
+  function lidStatus(st) {   // the view's verdict: green within 90 ±5°, amber otherwise, with which way to tilt
+    var gate = LID.lid != null && LID.lid <= 100;   // what the checklist and Start go by (see renderHome)
+    els.homeDeg.textContent = st.angle + '°';
+    els.homeLidReadout.classList.toggle('ok', st.ok);
+    els.homeLidHint.textContent = st.ok ? 'Good angle: the camera can see the page'
+      : st.direction === 'toward' ? (gate ? 'Usable. Tilt toward you a little for the best view' : 'Tilt the screen toward you')
+      : (gate ? 'Usable. Tilt back a little for the best view' : 'Tilt the screen back a little');
   }
   function homeTick() {   // eases the outline toward the page, a little each frame
     HOMEK.raf = 0;
@@ -484,13 +524,13 @@
   function renderHome(s) {
     if (!HOME.open) return;
     var $id = function (id) { return document.getElementById(id); };
-    var lid = s && s.lid != null ? s.lid : null, far = lid != null && lid > 100, angleOk = lid != null && !far;
+    var lid = LID.fake != null ? LID.fake : s && s.lid != null ? s.lid : null, far = lid != null && lid > 100, angleOk = lid != null && !far;
     els.homeAngle.textContent = lid == null ? 'Tilt the screen upright so the camera can see your desk.'
       : far ? 'Tilt the screen toward you, to about 90°.' : 'Good: the camera can see your desk.';
     els.homeAngleRow.classList.toggle('warn', far); els.homeAngleRow.classList.toggle('ok', angleOk);
-    $id('homeDeg').textContent = lid == null ? '–' : lid + '°';
-    $id('homeNeedle').style.transform = 'rotate(' + (90 - clamp(lid == null ? 90 : lid, 45, 135)) + 'deg)';   // a side view: the lid over the keyboard
-    $id('homeBadge').classList.toggle('ok', angleOk);
+    LID.lid = lid;
+    els.homeLid.hidden = lid == null || !LID.view;   // no hinge sensor on this Mac: no 3D view
+    if (lid != null && LID.view) LID.view.setAngle(lid);
     var o = s && s.outline, m = homeMeasure(o);
     var camOk = !!m && m.mean >= 12, paperOk = camOk && !!o && m.white >= 0.03;
     $id('homeLight').textContent = !m ? 'Waiting for the camera…' : camOk ? 'Good: the camera is on and can see.' : 'The picture is black. Uncover the camera or turn on a light.';
@@ -642,14 +682,16 @@
     els.homeStart.addEventListener('click', function () { closeHome(); });
     document.getElementById('homeAnyway').addEventListener('click', function () { closeHome(); });
     els.home.addEventListener('wheel', function (e) {   // scroll or pinch: the outline grows and shrinks, the picture stays put
+      if (e.target.closest('.home-panel')) { e.stopPropagation(); return; }   // over the panel: the panel scrolls
       e.preventDefault(); e.stopPropagation();
       HOMEK.manual = true; HOMEK.k = clamp(HOMEK.k * Math.exp(-e.deltaY * (e.ctrlKey ? 0.012 : 0.0025)), 0.3, 1);
       homeDraw();
     }, { passive: false });
-    els.home.addEventListener('dblclick', function (e) { if (e.target.closest('button')) return; HOMEK.manual = false; });   // back to fitting the page on its own
+    els.home.addEventListener('dblclick', function (e) { if (e.target.closest('button, .home-panel')) return; HOMEK.manual = false; });
+    initHomeLid();   // back to fitting the page on its own
     els.liveHintBtn.addEventListener('click', function () { openSetup(); });
     els.setup.addEventListener('wheel', function (e) { e.stopPropagation(); }, { passive: true });   // no zooming under the outline
-    window.addEventListener('resize', function () { if (SETUP.open) renderSetup(CAM.status); if (HOME.open) renderHome(CAM.status); });
+    window.addEventListener('resize', function () { if (SETUP.open) renderSetup(CAM.status); if (HOME.open) { homeLayout(); renderHome(CAM.status); } });
     $$('.setup-handle', els.setup).forEach(function (h) {
       var i = Number(h.dataset.i);
       h.addEventListener('pointerdown', function (e) {

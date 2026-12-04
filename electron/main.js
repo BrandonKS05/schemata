@@ -309,7 +309,8 @@ ipcMain.handle('camera:send', (event, obj) => (obj && typeof obj === 'object' &&
 ipcMain.handle('camera:list', () => cameraList());
 ipcMain.handle('camera:permission', () => cameraPermission());
 ipcMain.handle('app:openPrivacy', (event, pane) => shell.openExternal('x-apple.systempreferences:com.apple.preference.security?Privacy_' + (pane === 'screen' ? 'ScreenCapture' : 'Camera')));
-ipcMain.handle('app:info', () => ({ version: app.getVersion(), platform: process.platform, packaged: app.isPackaged, capture: captureSource(), deskView: deskviewCheck() }));
+ipcMain.handle('app:info', () => ({ version: app.getVersion(), platform: process.platform, packaged: app.isPackaged, capture: captureSource(), deskView: deskviewCheck(),
+  debugLid: !app.isPackaged && !!process.env.SCHEMATA_DEBUG_LID }));   // dev only: a slider stands in for the hinge sensor
 ipcMain.handle('deskview:check', () => deskviewCheck());
 ipcMain.handle('deskview:lastError', () => lastDeskError);
 // Opens Apple's Desk View app (the same as the menu-bar camera menu → Desk View…) without stealing focus.

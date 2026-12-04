@@ -23,6 +23,7 @@
   <main>
     <section class="panel camera">
       <div class="viewfinder theme-dark" id="viewfinder">
+        <canvas class="home-backdrop" id="homeBackdrop" aria-hidden="true"></canvas>
         <canvas id="frame"></canvas>
         <canvas id="overlay" class="overlay" aria-hidden="true"></canvas>
         <div class="tags" id="tags"></div>
@@ -36,34 +37,38 @@
           <svg class="setup-outline" id="setupOutline" aria-hidden="true"><polygon id="setupPoly" points=""/></svg>
           <div class="setup-handle" data-i="0" title="Drag the corner"></div><div class="setup-handle" data-i="1" title="Drag the corner"></div><div class="setup-handle" data-i="2" title="Drag the corner"></div><div class="setup-handle" data-i="3" title="Drag the corner"></div>
         </div>
-        <div class="home" id="home" hidden>
-          <div class="home-chrome"><div class="brand"><svg viewBox="0 0 28 28" width="18" height="18" aria-hidden="true"><use href="#logoMark"/></svg>Schemata</div></div>
+        <div class="home theme-dark" id="home" hidden>
+          <!-- the set-up screen: a panel (logo strip, 3D lid view, checklist, Start) beside the camera's stage, which holds
+               the picture and the page outline. Panel left on wide windows, on top on narrow ones: they never overlap. -->
           <svg class="home-outline" id="homeOutline" aria-hidden="true"><polygon id="homePoly" points=""/></svg>
-          <div class="home-badge" id="homeBadge" hidden>
-            <svg class="home-dial" viewBox="0 0 56 44" width="42" height="33" aria-hidden="true">
-              <path class="zone" d="M28 38 L22.4 6.5 A32 32 0 0 1 33.6 6.5 Z"/>
-              <path class="base" d="M28 38 H52"/>
-              <path class="lid" id="homeNeedle" d="M28 38 V8"/>
-              <circle cx="28" cy="38" r="2.6"/>
-            </svg>
-            <span id="homeDeg">–</span>
-          </div>
-          <div class="home-card">
-            <h2>Set up Desk View</h2>
-            <div class="home-row" id="homeLightRow">
-              <span class="home-tick" aria-hidden="true"><svg viewBox="0 0 24 24" width="26" height="26"><circle cx="12" cy="12" r="10.5"/><path d="M7 12.4l3.4 3.4L17 9"/></svg></span>
-              <div><b>Camera</b><span id="homeLight">Waiting for the camera…</span></div>
+          <div class="home-panel" id="homePanel">
+            <div class="home-chrome"><div class="brand"><svg viewBox="0 0 28 28" width="18" height="18" aria-hidden="true"><use href="#logoMark"/></svg>Schemata</div></div>
+            <div class="home-card">
+              <h2>Set up Desk View</h2>
+              <figure class="home-lid" id="homeLid">
+                <canvas class="home-lid-view" id="homeLidView" role="img" aria-label="3D view of the laptop lid angle and what the camera can see on the desk"></canvas>
+                <figcaption class="home-lid-readout" id="homeLidReadout" aria-live="polite"><span class="home-deg" id="homeDeg">–</span><span class="home-lid-hint" id="homeLidHint">Reading the screen angle…</span></figcaption>
+                <label class="home-lid-debug" id="homeLidDebug" hidden><span>Dev: fake lid angle</span><input type="range" id="homeLidFake" min="60" max="135" step="1" value="90"><output id="homeLidFakeOut">off</output></label>
+              </figure>
+              <div class="home-steps">
+                <div class="home-row" id="homeLightRow">
+                  <span class="home-tick" aria-hidden="true"><svg viewBox="0 0 24 24" width="24" height="24"><circle cx="12" cy="12" r="10.5"/><path d="M7 12.4l3.4 3.4L17 9"/></svg></span>
+                  <div><b>Camera</b><span id="homeLight">Waiting for the camera…</span></div>
+                </div>
+                <div class="home-row" id="homeAngleRow">
+                  <span class="home-tick" aria-hidden="true"><svg viewBox="0 0 24 24" width="24" height="24"><circle cx="12" cy="12" r="10.5"/><path d="M7 12.4l3.4 3.4L17 9"/></svg></span>
+                  <div><b>Adjust the screen angle</b><span id="homeAngle">Tilt the screen upright so the camera can see your desk.</span></div>
+                </div>
+                <div class="home-row" id="homePaperRow">
+                  <span class="home-tick" aria-hidden="true"><svg viewBox="0 0 24 24" width="24" height="24"><circle cx="12" cy="12" r="10.5"/><path d="M7 12.4l3.4 3.4L17 9"/></svg></span>
+                  <div><b>Place the page</b><span id="homePaper">Lay a white sheet inside the dashed outline.</span></div>
+                </div>
+              </div>
+              <div class="home-actions">
+                <button class="home-start" id="homeStart" disabled>Start scanning</button>
+                <button class="home-anyway" id="homeAnyway">Start anyway</button>
+              </div>
             </div>
-            <div class="home-row" id="homeAngleRow">
-              <span class="home-tick" aria-hidden="true"><svg viewBox="0 0 24 24" width="26" height="26"><circle cx="12" cy="12" r="10.5"/><path d="M7 12.4l3.4 3.4L17 9"/></svg></span>
-              <div><b>Adjust the screen angle</b><span id="homeAngle">Tilt the screen upright so the camera can see your desk.</span></div>
-            </div>
-            <div class="home-row" id="homePaperRow">
-              <span class="home-tick" aria-hidden="true"><svg viewBox="0 0 24 24" width="26" height="26"><circle cx="12" cy="12" r="10.5"/><path d="M7 12.4l3.4 3.4L17 9"/></svg></span>
-              <div><b>Place the page</b><span id="homePaper">Lay a white sheet inside the dashed outline.</span></div>
-            </div>
-            <button class="home-start" id="homeStart" disabled>Start scanning</button>
-            <button class="home-anyway" id="homeAnyway">Start anyway</button>
           </div>
         </div>
         <div class="phase-badge" id="phaseBadge" hidden>Scanning</div>
@@ -223,6 +228,7 @@
   <script src="/trace.js"></script>
   <script src="/schematic.js"></script>
   <script src="/latex-export.js"></script>
+  <script src="/lid-angle-view.js"></script>
   <script src="/app.js"></script>
 </body>
 </html>

@@ -8,6 +8,7 @@
 const Anthropic = require('@anthropic-ai/sdk');
 const { RESULT_SCHEMA, CIRCUIT_SCHEMA, FIRST_READ_SCHEMA, DESCRIBE_SCHEMA, CHAT_SCHEMA } = require('../lib/schema');
 const { SYSTEM_PROMPT, userPrompt } = require('../lib/prompt');
+const { cleanComponent } = require('../lib/values');
 
 // Read per request so the desktop app's settings panel can change them while running.
 const model = () => process.env.CLAUDE_MODEL || 'claude-opus-5-5';
@@ -194,7 +195,7 @@ function normalize(r) {
     summary: asString(out.summary),
     confidence: typeof out.confidence === 'number' ? Math.max(0, Math.min(1, out.confidence)) : 0,
     circuit: {
-      components: asArray(circuit.components),
+      components: asArray(circuit.components).map(cleanComponent),   // 'R1 68k' as R1's value: just '68k'
       wires: asArray(circuit.wires),
       labels: asArray(circuit.labels),
     },
@@ -288,7 +289,7 @@ module.exports = async (req, res) => {
     if (!wroteStatus) { wroteStatus = true; emit({ type: 'status', phase: 'writing' }); }
     for (const f of taps.strings) { const t = f.tap.feed(delta); if (t) emit({ type: 'text', field: f.field, delta: t }); }
     if (!taps.components) return;
-    for (const c of taps.components.feed(delta)) emit({ type: 'component', component: c });
+    for (const c of taps.components.feed(delta)) emit({ type: 'component', component: cleanComponent(c) });
     for (const w of taps.wires.feed(delta)) emit({ type: 'wire', wire: w });
     for (const l of taps.labels.feed(delta)) emit({ type: 'label', label: l });
   };

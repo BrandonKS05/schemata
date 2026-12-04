@@ -75,13 +75,15 @@
       var dy = Math.min(d[1], -0.03);                            // aiming above the horizon: treat as far away
       var k = -lens[1] / dy;
       var p = [lens[0] + k * d[0], 0, lens[2] + k * d[2]];
-      if (!far && p[2] > ZMAX) {
-        var s = (ZMAX - lens[2]) / (p[2] - lens[2]);
-        p = [lens[0] + s * (p[0] - lens[0]), 0, ZMAX];
+      var zmax = Math.min(ZMAX, bodyZ);
+      if (!far && p[2] > zmax) {
+        var s = (zmax - lens[2]) / (p[2] - lens[2]);
+        p = [lens[0] + s * (p[0] - lens[0]), 0, zmax];
       }
       return p;
     }
     var outline = OUTLINE0;
+    var bodyZ = Infinity;   // the front of the person's body: the camera's view of the desk ends there (it sees them)
     function seenPatch(t, far, ol) {   // near-left, near-right, far-right, far-left (near: by the screen)
       var lens = lensAt(t);
       return (ol || outline).map(function (p) { return onDesk(lens, camRay(t, p[0], p[1]), far); });
@@ -170,7 +172,7 @@
     // ---- the person ------------------------------------------------------------
     // Their joints in the scene (world terms, the laptop's turn applied), each eased; `hipZ` is learnt slowly, so
     // leaning in moves the shoulders, not the chair.
-    var fig = null, figGoal = null, figAlpha = 0, figSeenAt = -1e9, hipZ = null;
+    var figCanvas = null, fig = null, figGoal = null, figAlpha = 0, figSeenAt = -1e9, hipZ = null;
     var KEYS = ['S', 'ls', 'rs', 'head', 'le', 're', 'lw', 'rw', 'hip'];
     function personFrom(pts) {
       var a = pts.lsh, b = pts.rsh;
@@ -239,7 +241,16 @@
     function drawFigure(below) {
       if (!fig || figAlpha < 0.01) return;
       var f = fig, U = norm(sub(f.S, f.hip)), R = norm(sub(f.rs, f.ls)), waist = add(f.hip, mul(U, 0.75));
-      ctx.save(); ctx.globalAlpha = figAlpha;
+      // fading in or out: draw it whole on a side canvas and fade that, so its overlapping parts don't show through
+      var main = ctx, fade = figAlpha < 0.999;
+      if (fade) {
+        if (!figCanvas) figCanvas = document.createElement('canvas');
+        if (figCanvas.width !== canvas.width || figCanvas.height !== canvas.height) { figCanvas.width = canvas.width; figCanvas.height = canvas.height; }
+        ctx = figCanvas.getContext('2d');
+        ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.clearRect(0, 0, figCanvas.width, figCanvas.height);
+        ctx.setTransform(main.getTransform());
+      }
+      ctx.save();
       if (below) {   // thighs, forward under the desk (the desk, drawn next, hides what is under it)
         silhouette([-1, 1].map(function (s) { var h = add(f.hip, mul(R, s * 0.36)); return [h, add(h, [0, 0.05, -2.1]), 0.32]; }));
       } else {
@@ -254,6 +265,10 @@
         ]);
       }
       ctx.restore();
+      if (fade) {
+        ctx = main;
+        ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.globalAlpha = figAlpha; ctx.drawImage(figCanvas, 0, 0); ctx.restore();
+      }
     }
 
     // ---- the page --------------------------------------------------------------
@@ -321,6 +336,7 @@
       yaw = still ? yawGoal : yaw + (yawGoal - yaw) * (1 - Math.exp(-dt / 0.25));
       if (Math.abs(yawGoal - yaw) < 0.001) yaw = yawGoal;
       var figMoving = easeFig(still ? 1 : 1 - Math.exp(-dt / 0.08));
+      bodyZ = fig && figAlpha > 0.5 ? Math.max(1.3, Math.min(fig.S[2], fig.hip[2]) - 0.5) : Infinity;
       var want = now - figSeenAt < 800 ? 1 : 0, fa = figAlpha;              // fades out when they leave the picture
       figAlpha = still ? want : figAlpha + (want - figAlpha) * (1 - Math.exp(-dt / 0.3));
       if (Math.abs(want - figAlpha) < 0.01) figAlpha = want;

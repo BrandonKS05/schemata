@@ -14,17 +14,21 @@ const DEFAULTS = { CLAUDE_MODEL: 'claude-opus-5-5', CLAUDE_EFFORT: 'low' };
 const CAPTURES = ['camera', 'window'];
 const SMOKE = !!process.env.SCHEMATA_SMOKE; // automated launch check: load the page, probe, quit
 
-app.setName('Schemata');
+// "Schemata", or "Schemata (<branch>)" for a side-by-side build (scripts/install-side.js): the name picks the settings
+// folder and the single-instance lock, so each build keeps to itself
+const PRODUCT = require('../package.json').productName || 'Schemata';
+app.setName(PRODUCT);
 if (process.env.SCHEMATA_SMOKE) {
   // the automated launch check may run while the real app is open: keep it out of its way
   app.setPath('userData', require('os').tmpdir() + '/schemata-smoke-' + process.pid);
 } else if (!app.requestSingleInstanceLock()) app.quit();
 else {
-  // the app used to be called Circuit Scanner: bring its saved settings (the API key) along, once
+  // a first launch brings saved settings (the API key) along, once: a side-by-side build from the main Schemata,
+  // and Schemata from the app's old name, Circuit Scanner
   try {
     const here = path.join(app.getPath('userData'), 'config.json');
-    const before = path.join(app.getPath('appData'), 'Circuit Scanner', 'config.json');
-    if (!fs.existsSync(here) && fs.existsSync(before)) { fs.mkdirSync(path.dirname(here), { recursive: true }); fs.copyFileSync(before, here); fs.chmodSync(here, 0o600); }
+    const before = ['Schemata', 'Circuit Scanner'].filter((n) => n !== PRODUCT).map((n) => path.join(app.getPath('appData'), n, 'config.json')).find((f) => fs.existsSync(f));
+    if (!fs.existsSync(here) && before) { fs.mkdirSync(path.dirname(here), { recursive: true }); fs.copyFileSync(before, here); fs.chmodSync(here, 0o600); }
   } catch {}
 }
 

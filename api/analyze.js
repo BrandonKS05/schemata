@@ -17,6 +17,7 @@ const liveEffort = () => process.env.LIVE_EFFORT || 'medium';
 const effort = () => process.env.CLAUDE_EFFORT || 'low';
 // The description and the conversation may have to work an exam problem out, so they think harder than a read.
 const answerEffort = () => process.env.ANSWER_EFFORT || 'high';
+const carefulEffort = () => process.env.CAREFUL_EFFORT || 'medium';   // the first read of a new drawing
 const MAX_IMAGE_BYTES = 5 * 1024 * 1024;
 const MODES = new Set(['auto', 'schematic', 'resistor', 'board']);
 // Live frames arrive every few seconds, so ask for a compact answer: the schematic matters, long prose does not.
@@ -283,12 +284,14 @@ module.exports = async (req, res) => {
     if (streaming) stream.on('text', onText);
     return stream.finalMessage();
   };
-  const thinks = want === 'describe' || want === 'chat';   // the notes and the conversation may have a problem to work out
-  const useEffort = thinks ? answerEffort() : live && want !== 'circuit' ? liveEffort() : effort();
+  // careful: the first read of a new drawing. It is shown only once it is complete, so it may take longer: it thinks first.
+  const careful = body.careful === true && want === 'circuit';
+  const thinks = want === 'describe' || want === 'chat' || careful;   // the notes and the conversation may have a problem to work out
+  const useEffort = careful ? carefulEffort() : thinks ? answerEffort() : live && want !== 'circuit' ? liveEffort() : effort();
   const schema = want === 'describe' ? DESCRIBE_SCHEMA : want === 'chat' ? CHAT_SCHEMA : want === 'circuit' ? CIRCUIT_SCHEMA : RESULT_SCHEMA;
   const params = (withSchema) => ({
-    model: live ? liveModel() : model(),
-    max_tokens: 16000,
+    model: live && !careful ? liveModel() : model(),
+    max_tokens: careful ? 32000 : 16000,   // room for the thinking before the answer
     betas: ['server-side-fallback-2026-07-01'],
     fallbacks: 'default',
     system: [{ type: 'text', text: SYSTEM_PROMPT, cache_control: { type: 'ephemeral' } }],

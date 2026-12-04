@@ -31,15 +31,30 @@ with the right values in 10–16 s, medium took about 30 s, and Sonnet misread a
    live, lay the page inside the outline) and a **Start Desk View** button. Nothing is traced or sent to
    be read while this screen shows, since the picture has the room and you in it. The **Desk** button
    beside the zoom brings it back.
-   **Scan layout.** While a drawing is being scanned the camera takes about 70% of the window. A read
-   draws a line sweeping left to right across the picture: the ink glow is revealed behind it, and each
-   part the model names is held until the line reaches its place in the picture, then shows on both sides
-   at once (a reticle with its name and value, an arc carrying it across, its symbol in the schematic).
-   The model does not read left to right; the sweep only sets when parts are shown. Reticles mark real
-   parts only (not wire ends, junctions, net names, ground or supply marks); transistors and op-amps get
-   a larger bracket. When the read is done the schematic takes about 70% and the camera shrinks; paper
-   that keeps moving for 1.5 s at 1× zoom brings the camera back. The ask bar sits under the schematic as
-   soon as there is one; asking while live freezes the view first.
+   **Scan layout.** Until the first drawing is read the camera fills the window and there is no
+   schematic. First the whole circuit has to be in view: a faint box with corner marks follows the
+   circuit (its biggest connected piece of ink plus every piece touching it, so writing set apart from
+   the drawing stays outside), and the pill says what is missing (*Show the whole circuit*, *Move closer*)
+   or counts down *hold still · 3, 2, 1*. Any movement of the page or the box starts the 3 s over. Then the
+   box flashes once, softly, and the picture is held: frames stop, and the read, the line and the camera's
+   zoom all stay on that picture and inside that box. After the hand-off the held picture becomes the
+   frozen one (editing and the notes on it); **Start over** goes back to the live camera. The first read
+   is careful: the model thinks it through first (`careful` in the
+   request: effort `CAREFUL_EFFORT`, default medium, with adaptive thinking), and nothing is drawn on the
+   camera until its whole answer is in; a small pill only says *Analyzing the circuit · 12 s*, then how
+   many parts and wires it has found. Then a brown line traces, slowly (a page takes 6 to 11 s), only the
+   wires the model confirmed: for each wire it names, the cheapest path along the ink between the two
+   parts it joins (a step off the ink costs six times as much, so small gaps in a hand-drawn line are
+   bridged; a path that is mostly not ink is dropped), plus the ink of each joined part's own symbol.
+   Handwriting and stray marks are never traced. The line starts at the left and branches where the
+   circuit branches (each connected piece starts when a front moving left to right reaches its leftmost
+   point, then the line spreads along it pixel by pixel). If no wire can be followed on the ink (a dark
+   picture), the boxes still come one by one, left to right. The camera leans in on the line's tip.
+   Each part gets its target box (with its name and value) when the line reaches it. When the line has
+   covered every confirmed wire and every part has its box, the camera steps aside, small, and the
+   schematic takes most of the window: the wires fade in first, then each box is carried across, left to
+   right, and the part appears where it lands. Nothing else moves on its own (no status readout, event
+   log, twinkling marks or blinking). The camera only fills the window again after **Start over**.
 1. **Live Desk View.** Put the paper on the desk in front of the Mac. Schemata runs the Mac's
    Desk View camera itself (the same top-down picture Apple's Desk View app shows, at its full 1920×1440),
    finds the sheet of paper in it and shows that sheet flattened, square-on and lightly sharpened, so the

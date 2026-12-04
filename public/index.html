@@ -35,17 +35,8 @@
           <div class="setup-handle" data-i="0" title="Drag the corner"></div><div class="setup-handle" data-i="1" title="Drag the corner"></div><div class="setup-handle" data-i="2" title="Drag the corner"></div><div class="setup-handle" data-i="3" title="Drag the corner"></div>
         </div>
         <div class="home" id="home" hidden>
-          <svg class="home-outline" id="homeOutline" aria-hidden="true"><g class="presence" id="homePresence"><circle class="halo" r="14"/><circle class="core" r="5"/></g><polygon id="homePoly" points=""/></svg>
-          <div class="home-badge" id="homeBadge" hidden>
-            <svg class="home-dial" viewBox="0 0 56 44" width="42" height="33" aria-hidden="true">
-              <path class="zone" d="M28 38 L22.4 6.5 A32 32 0 0 1 33.6 6.5 Z"/>
-              <path class="base" d="M28 38 H52"/>
-              <path class="lid" id="homeNeedle" d="M28 38 V8"/>
-              <circle cx="28" cy="38" r="2.6"/>
-            </svg>
-            <span id="homeDeg">–</span>
-          </div>
-          <div class="home-card">
+          <svg class="home-outline" id="homeOutline" aria-hidden="true"><defs><radialGradient id="homeOrb" cx="38%" cy="34%" r="70%"><stop offset="0" stop-color="#ffffff"/><stop offset=".45" stop-color="#bdeeff"/><stop offset="1" stop-color="#3c8fb8"/></radialGradient></defs><g class="home-grid" id="homeGrid"></g><polygon class="slab-shadow" id="homeSlabShadow" points=""/><g class="slab-sides" id="homeSlabSides"></g><g class="presence" id="homePresence"><circle class="halo" r="14"/><circle class="core" r="5"/></g><polygon id="homePoly" points=""/></svg>
+          <div class="home-stage"><div class="home-card">
             <h2>Set up Desk View</h2>
             <div class="home-row" id="homeLightRow">
               <span class="home-tick" aria-hidden="true"><svg viewBox="0 0 24 24" width="26" height="26"><circle cx="12" cy="12" r="10.5"/><path d="M7 12.4l3.4 3.4L17 9"/></svg></span>
@@ -54,6 +45,7 @@
             <div class="home-row" id="homeAngleRow">
               <span class="home-tick" aria-hidden="true"><svg viewBox="0 0 24 24" width="26" height="26"><circle cx="12" cy="12" r="10.5"/><path d="M7 12.4l3.4 3.4L17 9"/></svg></span>
               <div><b>Adjust the screen angle</b><span id="homeAngle">Tilt the screen upright so the camera can see your desk.</span></div>
+              <div class="home-badge" id="homeBadge" hidden><div class="home-laptop" aria-hidden="true"><div class="lt-rig" id="homeLaptop"><div class="lt-base"><i></i></div><div class="lt-front"></div><div class="lt-lid"><i></i></div></div></div><span id="homeDeg">–</span></div>
             </div>
             <div class="home-row" id="homePaperRow">
               <span class="home-tick" aria-hidden="true"><svg viewBox="0 0 24 24" width="26" height="26"><circle cx="12" cy="12" r="10.5"/><path d="M7 12.4l3.4 3.4L17 9"/></svg></span>
@@ -61,7 +53,7 @@
             </div>
             <button class="home-start" id="homeStart" disabled>Start scanning</button>
             <button class="home-anyway" id="homeAnyway">Start anyway</button>
-          </div>
+          </div></div>
         </div>
         <div class="phase-badge" id="phaseBadge" hidden>Scanning</div>
         <aside class="readcard" id="readCard" hidden aria-live="polite">

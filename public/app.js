@@ -444,7 +444,7 @@
   // is on the desk. "Start scanning" works once all three hold ("Start anyway" is the way past a wrong reading).
   // The outline is dashed over an empty desk and solid around a page: it eases in to fit the page it sees, and scroll
   // or pinch sizes it by hand instead (double-click the picture hands it back). The screen's angle rides on the outline.
-  var HOMEK = { k: 1, target: 1, manual: false, cv: null, ctx: null, at: 0, m: null, raf: 0 };
+  var HOMEK = { lift: 1, liftT: 1, k: 1, target: 1, manual: false, cv: null, ctx: null, at: 0, m: null, raf: 0 };
   function homePoint(o, u, v) { return [(1 - u) * (1 - v) * o[0][0] + u * (1 - v) * o[1][0] + u * v * o[2][0] + (1 - u) * v * o[3][0], (1 - u) * (1 - v) * o[0][1] + u * (1 - v) * o[1][1] + u * v * o[2][1] + (1 - u) * v * o[3][1]]; }
   function homeQuad(o, k) {   // the outline shrunk to k of the desk, about its middle (corners: near-left, near-right, far-right, far-left)
     var lo = 0.5 - k / 2, hi = 0.5 + k / 2;
@@ -486,8 +486,37 @@
     };
     return pick(['nose', 'leye', 'reye', 'lear', 'rear']) || pick(['neck', 'lsho', 'rsho']) || pick(Object.keys(p));
   }
+  // The desk in 3D: the camera's desk outline is a real perspective (a homography from the unit square), so a grid
+  // laid on the desk plane through it sits on the desk itself, running on past the outline and fading into the room.
+  var REDUCED_MOTION = !!(window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches);
+  function squareToQuad(q) {   // (0,0) (1,0) (1,1) (0,1) → q[0] q[1] q[2] q[3]
+    var x0 = q[0][0], y0 = q[0][1], x1 = q[1][0], y1 = q[1][1], x2 = q[2][0], y2 = q[2][1], x3 = q[3][0], y3 = q[3][1];
+    var dx1 = x1 - x2, dx2 = x3 - x2, dx3 = x0 - x1 + x2 - x3, dy1 = y1 - y2, dy2 = y3 - y2, dy3 = y0 - y1 + y2 - y3;
+    var g = 0, h = 0, den = dx1 * dy2 - dx2 * dy1;
+    if (Math.abs(dx3) + Math.abs(dy3) > 1e-9 && Math.abs(den) > 1e-12) { g = (dx3 * dy2 - dx2 * dy3) / den; h = (dx1 * dy3 - dx3 * dy1) / den; }
+    var a = x1 - x0 + g * x1, b = x3 - x0 + h * x3, d = y1 - y0 + g * y1, e = y3 - y0 + h * y3;
+    return function (u, v) { var w = g * u + h * v + 1; return [(a * u + b * v + x0) / w, (d * u + e * v + y0) / w, w]; };
+  }
+  var GRID_FROM = -0.75, GRID_TO = 1.75, GRID_STEP = 0.125, GRID_BANDS = 5;
+  function homeGridPaths(q) {   // the grid as GRID_BANDS paths, brightest on the desk, fading with distance from it
+    var map = squareToQuad(q), bands = [], i, n = Math.round((GRID_TO - GRID_FROM) / GRID_STEP);
+    for (i = 0; i < GRID_BANDS; i++) bands.push('');
+    for (var dir = 0; dir < 2; dir++) for (i = 0; i <= n; i++) {
+      var t = GRID_FROM + i * GRID_STEP;
+      for (var j = 0; j < n; j++) {
+        var s0 = GRID_FROM + j * GRID_STEP, s1 = s0 + GRID_STEP;
+        var p0 = dir ? map(s0, t) : map(t, s0), p1 = dir ? map(s1, t) : map(t, s1);
+        if (p0[2] < 0.05 || p1[2] < 0.05) continue;   // at or past the horizon
+        var far = Math.max(Math.abs(t - 0.5), Math.abs((s0 + s1) / 2 - 0.5));   // 0.5 is the desk's own edge
+        var band = far <= 0.5 ? 0 : Math.min(GRID_BANDS - 1, 1 + Math.floor((far - 0.5) / 0.75 * (GRID_BANDS - 1)));
+        bands[band] += 'M' + p0[0].toFixed(1) + ' ' + p0[1].toFixed(1) + 'L' + p1[0].toFixed(1) + ' ' + p1[1].toFixed(1);
+      }
+    }
+    return bands.map(function (d, k) { return d ? '<path class="g' + k + '" d="' + d + '"/>' : ''; }).join('');
+  }
+  function pts(q) { return q.map(function (p) { return p[0].toFixed(1) + ',' + p[1].toFixed(1); }).join(' '); }
   function homeDraw() {   // the outline and the angle badge on it, from the current size
-    var s = CAM.status, o = s && s.outline, b = state.bitmap, box = els.viewfinder.getBoundingClientRect(), badge = document.getElementById('homeBadge');
+    var s = CAM.status, o = s && s.outline, b = state.bitmap, box = els.viewfinder.getBoundingClientRect();
     var dot = document.getElementById('homePresence'), at = null;
     if (b && box.width) {   // the picture covers the window and keeps its bottom edge (where the desk is) in view
       var sc0 = Math.max(box.width / b.width, box.height / b.height), dw0 = b.width * sc0, dh0 = b.height * sc0, ox0 = (box.width - dw0) / 2, oy0 = box.height - dh0;
@@ -496,18 +525,29 @@
     }
     dot.classList.toggle('on', !!at);
     if (at) dot.style.transform = 'translate(' + at[0].toFixed(1) + 'px,' + at[1].toFixed(1) + 'px)';
-    if (!o || !b || !box.width) { els.homePoly.setAttribute('points', ''); badge.hidden = true; return; }
+    var grid = document.getElementById('homeGrid'), sides = document.getElementById('homeSlabSides'), shadow = document.getElementById('homeSlabShadow');
+    if (!o || !b || !box.width) { els.homePoly.setAttribute('points', ''); grid.innerHTML = ''; sides.innerHTML = ''; shadow.setAttribute('points', ''); return; }
     var sc = Math.max(box.width / b.width, box.height / b.height), dw = b.width * sc, dh = b.height * sc, ox = (box.width - dw) / 2, oy = box.height - dh;
     var q = homeQuad(o, HOMEK.k).map(function (p) { return [ox + p[0] * dw, oy + p[1] * dh]; });
     els.homeOutline.setAttribute('viewBox', '0 0 ' + box.width + ' ' + box.height);
-    els.homePoly.setAttribute('points', q.map(function (p) { return p[0].toFixed(1) + ',' + p[1].toFixed(1); }).join(' '));
-    badge.hidden = s.lid == null;
-    badge.style.left = ((q[2][0] + q[3][0]) / 2).toFixed(1) + 'px'; badge.style.top = (Math.min(q[2][1], q[3][1]) - 10).toFixed(1) + 'px';
+    grid.innerHTML = homeGridPaths(homeQuad(o, 1).map(function (p) { return [ox + p[0] * dw, oy + p[1] * dh]; }));
+    // the outline as a tile raised off the desk: each corner lifted in proportion to how near it is (the far edge is
+    // drawn shorter, so it lifts less), with its sides and its shadow on the desk; it lands once the page is there
+    var near = Math.hypot(q[1][0] - q[0][0], q[1][1] - q[0][1]), farLen = Math.hypot(q[2][0] - q[3][0], q[2][1] - q[3][1]);
+    var L = near * 0.06 * HOMEK.lift, f = near ? farLen / near : 1;
+    var top = q.map(function (p, i) { return [p[0], p[1] - L * (i < 2 ? 1 : f)]; });
+    shadow.setAttribute('points', L > 0.5 ? pts(q) : ''); shadow.style.opacity = Math.min(1, HOMEK.lift).toFixed(2);
+    sides.innerHTML = L > 0.5 ? '<polygon class="side" points="' + pts([q[3], q[0], top[0], top[3]]) + '"/><polygon class="side" points="' + pts([q[1], q[2], top[2], top[1]]) + '"/>'
+      + '<polygon class="front" points="' + pts([q[0], q[1], top[1], top[0]]) + '"/>' : '';
+    els.homePoly.setAttribute('points', pts(top));
   }
   function homeTick() {   // eases the outline toward the page, a little each frame
     HOMEK.raf = 0;
     if (!HOME.open) return;
-    if (!HOMEK.manual && Math.abs(HOMEK.target - HOMEK.k) > 0.002) { HOMEK.k += (HOMEK.target - HOMEK.k) * 0.035; homeDraw(); }
+    var moved = false;
+    if (!HOMEK.manual && Math.abs(HOMEK.target - HOMEK.k) > 0.002) { HOMEK.k += (HOMEK.target - HOMEK.k) * 0.035; moved = true; }
+    if (Math.abs(HOMEK.liftT - HOMEK.lift) > 0.003) { HOMEK.lift += (HOMEK.liftT - HOMEK.lift) * (REDUCED_MOTION ? 1 : 0.08); moved = true; }
+    if (moved) homeDraw();
     HOMEK.raf = requestAnimationFrame(homeTick);
   }
   function renderHome(s) {
@@ -518,8 +558,8 @@
       : far ? 'Tilt the screen toward you, to about 90°.' : 'Good: the camera can see your desk.';
     els.homeAngleRow.classList.toggle('warn', far); els.homeAngleRow.classList.toggle('ok', angleOk);
     $id('homeDeg').textContent = lid == null ? '–' : lid + '°';
-    $id('homeNeedle').style.transform = 'rotate(' + (90 - clamp(lid == null ? 90 : lid, 45, 135)) + 'deg)';   // a side view: the lid over the keyboard
-    $id('homeBadge').classList.toggle('ok', angleOk);
+    $id('homeLaptop').style.setProperty('--lid', clamp(lid == null ? 90 : lid, 45, 135));   // the little laptop's lid opens as far as the real one
+    $id('homeBadge').classList.toggle('ok', angleOk); $id('homeBadge').hidden = lid == null;
     var o = s && s.outline, m = homeMeasure(o);
     var camOk = !!m && m.mean >= 12, paperOk = camOk && !!o && m.white >= 0.03;
     $id('homeLight').textContent = !m ? 'Waiting for the camera…' : camOk ? 'Good: the camera is on and can see.' : 'The picture is black. Uncover the camera or turn on a light.';
@@ -529,7 +569,7 @@
     var all = camOk && angleOk && paperOk;
     els.homeStart.disabled = !all; $id('homeAnyway').hidden = all;
     els.homeOutline.classList.toggle('warn', far); els.homeOutline.classList.toggle('ok', paperOk && !far);
-    HOMEK.target = paperOk ? m.fit : 1;
+    HOMEK.target = paperOk ? m.fit : 1; HOMEK.liftT = paperOk && !far ? 0 : 1;   // the tile settles onto the page once it is there
     homeDraw();
     if (!HOMEK.raf) HOMEK.raf = requestAnimationFrame(homeTick);
   }
@@ -675,6 +715,12 @@
       HOMEK.manual = true; HOMEK.k = clamp(HOMEK.k * Math.exp(-e.deltaY * (e.ctrlKey ? 0.012 : 0.0025)), 0.3, 1);
       homeDraw();
     }, { passive: false });
+    els.home.addEventListener('pointermove', function (e) {   // the card and the laptop turn a little toward the pointer
+      var r = els.home.getBoundingClientRect(); if (!r.width) return;
+      els.home.style.setProperty('--px', clamp((e.clientX - r.left) / r.width * 2 - 1, -1, 1).toFixed(3));
+      els.home.style.setProperty('--py', clamp((e.clientY - r.top) / r.height * 2 - 1, -1, 1).toFixed(3));
+    });
+    els.home.addEventListener('pointerleave', function () { els.home.style.setProperty('--px', 0); els.home.style.setProperty('--py', 0); });
     els.home.addEventListener('dblclick', function (e) { if (e.target.closest('button')) return; HOMEK.manual = false; });   // back to fitting the page on its own
     els.liveHintBtn.addEventListener('click', function () { openSetup(); });
     els.setup.addEventListener('wheel', function (e) { e.stopPropagation(); }, { passive: true });   // no zooming under the outline

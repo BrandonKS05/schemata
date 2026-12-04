@@ -19,7 +19,12 @@ telling the AI what to change, and export it as a PNG or editable LaTeX.
 4. Allow the **Camera** when macOS asks (System Settings → Privacy & Security → Camera). macOS remembers
    it per signing certificate, not per build.
 
-Click the ⚙️ button any time to change the key, the model (Opus 5.5 or Sonnet 5.5) or the effort.
+Click the ⚙️ button (or ⌘,) any time to change the key, the model (Opus 5.5 or Sonnet 5.5) or the effort.
+**Test** checks the key with Anthropic and says whether the chosen model is available to it (no tokens are
+used). Settings also turns off fast mode for the first read (cheaper, slower), hides the model's thinking
+while it reads, stops the notes from being written automatically after the shutter (the Notes box then
+has a **Write** button), and copies the page's other writing (titles, captions, equations) into the
+schematic. It lists the keyboard shortcuts and can show the settings file in Finder.
 Low effort is the default: on a printed transistor stage Opus at low effort drew the whole circuit
 with the right values in 10–16 s, medium took about 30 s, and Sonnet misread a resistor value.
 
@@ -159,14 +164,28 @@ with the right values in 10–16 s, medium took about 30 s, and Sonnet misread a
    answers in the thread, working the numbers out; tell it what is wrong ("R2 is 30 kΩ", "the top
    transistor is a PMOS", "add a 10 µF capacitor from Vout to ground") and it changes just that, says
    what it changed, and the thread marks the reply "schematic changed". It remembers the thread and the
-   notes, so follow-ups work. **Undo edits** goes back to what was read. **Back to live** keeps scanning
+   notes, so follow-ups work. **Undo edits** goes back to what was read; ⌘Z and ⌘⇧Z step back and forward one edit at a time
+   (hand edits and the changes the conversation makes alike). **Back to live** keeps scanning
    with your edits as the starting point and starts a new thread.
-5. **Save PNG** at any time, live or frozen. The image includes your edits.
+5. **Save PNG** at any time, live or frozen. The image includes your edits. **SVG** saves the same drawing as a vector file (sharp at any size, editable in Illustrator, Inkscape or Figma), with the notes as a caption when they go into the PNG too. **PDF** (the desktop app, ⌘P) puts that drawing, titled, on a Letter page turned to suit it; the main process prints it in a hidden window with scripts off.
    **LaTeX** opens a preview of editable [CircuiTikZ](https://ctan.org/pkg/circuitikz) code
    for the latest completed schematic, including edits. Uncheck **Include handwritten text**
    to omit free-form annotations, then click **Copy LaTeX**. Add `\usepackage[american]{circuitikz}`
    to your LaTeX preamble and paste the code into the document body. Export works offline;
    neither OCaml nor LaTeX is required to generate the snippet.
+   **Simulate** (or S) solves the circuit's DC operating point in the app, with no AI involved
+   (`public/simulate.js`): each wire is coloured by its voltage (green +, grey 0 V, red −) with the
+   voltage written on it, and dots run along the wires in the direction of the current, faster for
+   more current. A table lists each part's voltage, current and power (and the region of each
+   transistor), warns about parts pushed too hard (an LED over 30 mA, a resistor over ¼ W, an op-amp
+   past its rails; an op-amp whose supply pins are drawn clips at those rails), and lists what it had to assume (an LED's colour, a missing value). Switches and
+   potentiometers can be flipped and turned while it runs. **SPICE** saves the same circuit as a
+   `.cir` netlist for LTspice or ngspice.
+6. **Recent** reopens any of the last 20 drawings, with their notes. Each is saved on this computer
+   a moment after every read or edit, and **Start over** keeps the old one in the list. Opening one
+   goes straight into edit mode (nothing is read; questions and notes, which are about a photo, wait
+   until you freeze a page again). **Back to live** from it goes on as a new drawing, merging the page
+   under the camera, and the saved one stays as it was.
 6. **The HUD.** The camera view is a heads-up display of what the reader is doing. The ink it sees
    glows, with its junctions and line ends marked; the readout in the corner shows the state
    (Standby, Tracking while the page moves, Analyzing with a progress bar, Locked with the model,
@@ -304,8 +323,29 @@ up to `stackMax` frames); pixels that differ from the mean by more than `motion`
 are left out, a frame that differs almost everywhere or a difference that lasts a dozen frames starts the
 mean over, and a still of the mean goes to the app after `stackMin` frames and again at `stackMax`, or
 when the app asks (`{"cmd":"still"}`), as a type `K` message (2-byte header length, JSON header with the
-mean's `stackId`, the JPEG at quality 0.92). `deskview stacktest in.jpg out.jpg` proves the mask and the
-restart on a file. The app keeps the latest still and takes live reads from it when it belongs to the
+mean's `stackId`, the JPEG at `stillQuality`, 0.95). The still has a fraction of one frame's noise, so it
+gets its own, finer unsharp mask (`stillSharpen` 0.55 at `stillRadius` 1.2 px, against 0.45 at 1.6 px on
+the live frames). `maxSide` is 1920 px by default and can be raised to 2576, the most Claude reads.
+Live stacking (`liveStack`, on by default): once three frames of a still page are in the mean, the live view
+itself shows the mean, with the still's sharpening, and the live frame wherever the motion mask says
+something moves, so a hand or a pen still shows at once while the page underneath loses its grain.
+The Desk View camera sends 30 frames a second and the view shows `fps` (15) of them; with `stackExtra`
+(on) the frames in between still go into the mean (prepared the same way, about 7 ms each at 1920 px, no
+encode), so a still page clears up twice as fast.
+Clean paper (`clean`, off by default): the paper's own brightness, found at a quarter size with a maximum
+filter (which wipes out ink thinner than about 16 px) and a blur, is divided out so the paper goes evenly
+white, and a gamma (`cleanInk`, 1.5) deepens the ink; `deskview cleantest in.jpg out.jpg` shades a page
+from one side and prints the paper's brightness across it before and after. Both switches are in
+Settings → Camera ("Steady picture", "Clean paper").
+
+Settings → Usage shows what the API calls cost, this session and today (kept on this computer): every reply
+(reads, chat, notes) carries its token usage, priced at list prices (Opus 5.5 $4 / $20, Sonnet 5.5 $2 / $10
+per million tokens, fast mode on Opus $8 / $40, cache reads 0.05× and writes 1.25× the input price). A read
+cancelled midway reports nothing, so the figure is a floor; each reply's tokens also show in the debug log.
+The app sends Claude a freeze at up to 2048 px (JPEG 0.92) and a live read at up to 1600 px (0.88),
+downscaled with high-quality smoothing; a bigger picture costs more image tokens (about 4k at 2048 px
+against 1.6k at the old 1280). `deskview stacktest in.jpg out.jpg` proves the mask and the restart on a
+file. The app keeps the latest still and takes live reads from it when it belongs to the
 current mean (same `stackId` as the latest status) and has the live frame's size; the shutter asks for a
 fresh one and shows it as the frozen picture, so what you see is what the reader got. No full-resolution
 still is taken: the probe showed the Desk View camera's photo size equals its video size. Each finished
@@ -439,3 +479,10 @@ in a throwaway config directory, so it reports no key even when the real app has
 - `public/` – UI: `app.js` (camera frames or the Desk View window, zoom, live reading and merging, layout from the photo, streamed parts shown as ghosts, camera labels, HUD, freeze, editor, notes, conversation, PNG), `trace.js` (ink tracer for the camera glow), `schematic.js` (SVG renderer and export geometry), `latex-export.js` (generated OCaml CircuiTikZ exporter), styles, demo sample
 - `ocaml/` – CircuiTikZ exporter source, tests and build instructions in [ocaml/README.md](ocaml/README.md)
 - `build/` – icon and the signing hook; `scripts/` – dev server and the signing-certificate setup
+
+### The person on the start screen
+
+The start screen shows the camera's set-up picture, which has whoever sits at the desk in it. They are not shown:
+the helper finds them with Vision (person segmentation, about 20 ms a frame), paints them out with the room around
+them, and sends their body joints in the status; the app shows only a small pulsing dot where their head is, a
+sign someone is there. `deskview persontest IN.jpg OUT.jpg` runs the same on a photo.

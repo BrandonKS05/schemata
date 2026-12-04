@@ -90,6 +90,7 @@
           <input type="range" id="zoomRange" min="1" max="4" step="0.1" value="1" aria-label="Zoom">
           <button data-zoom="+" aria-label="Zoom in">+</button>
           <span id="zoomLabel">1.0×</span>
+          <span class="steady" id="steadyMark" title="The page is still: the view averages the last frames, so it is sharper" hidden>● Steady</span>
           <button data-zoom="reset" id="zoomReset" hidden>Reset</button>
           <button id="setupBtn" title="Set up the page outline again" hidden>Page</button>
           <button id="homeBtn" title="Back to the Desk View set-up screen" hidden>Desk</button>
@@ -127,9 +128,14 @@
           <div class="meta" id="meta">Nothing read yet</div>
         </div>
         <div class="tools">
+          <button class="btn small" id="recentBtn" title="Drawings from before: reopen one">Recent</button>
           <button class="btn small" id="clearBtn" title="Forget everything read so far and start a new drawing">Start over</button>
           <button class="btn small" id="undoBtn" hidden>Undo edits</button>
+          <button class="btn small" id="simBtn" aria-pressed="false" title="Solve the circuit: voltages on every wire, current flowing along it (S)">Simulate</button>
+          <button class="btn small" id="spiceBtn" title="Save a SPICE netlist (.cir) for LTspice or ngspice">SPICE</button>
           <button class="btn small" id="latexBtn" title="Export editable CircuiTikZ code">LaTeX</button>
+          <button class="btn small" id="svgBtn" title="Save the schematic as a vector drawing (.svg): sharp at any size; opens in Illustrator, Inkscape, Figma, Word and browsers">SVG</button>
+          <button class="btn small" id="pdfBtn" title="Save the schematic as a PDF, titled, on a Letter page" hidden>PDF</button>
           <button class="btn small primary" id="pngBtn">Save PNG</button>
         </div>
       </div>
@@ -140,6 +146,14 @@
       </div>
       <div class="paper-wrap">
         <div class="paper" id="paper"><div class="empty">Waiting for the first scan.</div></div>
+      </div>
+      <div class="sim" id="simPanel" hidden>
+        <div class="sim-h"><span class="sim-title">DC operating point</span><span class="sim-legend"><i class="neg"></i>− <i class="zero"></i>0 V <i class="pos"></i>+</span></div>
+        <div class="sim-controls" id="simControls" hidden></div>
+        <div class="sim-error" id="simError" hidden></div>
+        <ul class="sim-warn" id="simWarn" hidden></ul>
+        <table class="sim-table" id="simTable"></table>
+        <details class="sim-assume" id="simAssumeBox" hidden><summary>Assumed</summary><ul id="simAssume"></ul></details>
       </div>
       <div class="error" id="errorBox" hidden><span class="err-text"></span><button class="btn small" id="errRetry">Try again</button></div>
       <div class="inspector" id="inspector" hidden>
@@ -190,10 +204,17 @@
       <div class="card-h"><span>Settings</span><button class="icon-btn" data-close aria-label="Close">✕</button></div>
       <div class="card-b">
         <p class="note first" id="settingsNote" hidden></p>
-        <label class="field">Anthropic API key
-          <input id="setKey" type="password" autocomplete="off" spellcheck="false" placeholder="sk-ant-…">
+        <h3 class="set-h">Anthropic</h3>
+        <label class="field">API key
+          <span class="key-row">
+            <input id="setKey" type="password" autocomplete="off" spellcheck="false" placeholder="sk-ant-…">
+            <button class="btn small" id="setTest" type="button" title="Check the key with Anthropic (no tokens are used)">Test</button>
+          </span>
         </label>
         <div class="sub key-status"><span id="keyStatus"></span> <button class="link" id="setRemove" hidden>Remove key</button></div>
+        <div class="key-test" id="keyTest" hidden></div>
+
+        <h3 class="set-h">Reading</h3>
         <label class="field">Model
           <select id="setModel">
             <option value="claude-opus-5-5">Claude Opus 5.5 — most accurate, recommended</option>
@@ -214,15 +235,63 @@
             <option value="xhigh">Extra high — slowest</option>
           </select>
         </label>
+        <label class="toggle"><input type="checkbox" id="setFast">
+          <span><b>Fast first read</b><small>Fast mode for the first read of a new drawing: about 3 s instead of 14 s, at about 1.2 times the price. Opus only.</small></span></label>
+        <label class="toggle"><input type="checkbox" id="setThinking">
+          <span><b>Show the model's thinking</b><small>A summary of its reasoning types out in the card while it reads.</small></span></label>
+
+        <h3 class="set-h">Camera</h3>
+        <label class="toggle"><input type="checkbox" id="setSteady">
+          <span><b>Steady picture</b><small>While the page is still, the view averages the last frames: far less grain, sharper ink. A hand or pen still shows at once.</small></span></label>
+        <label class="toggle"><input type="checkbox" id="setClean">
+          <span><b>Clean paper</b><small>Evens out shadows and uneven light so the paper goes white and the ink stands out, like a scanner. Colours look flatter; large filled areas fade.</small></span></label>
+
+        <h3 class="set-h">Usage</h3>
+        <p class="set-usage" id="setUsage"></p>
+        <p class="set-small">Estimated from each reply's token count at list prices (Opus 5.5 $4 / $20, Sonnet 5.5 $2 / $10 per million tokens in / out). A bigger picture costs more: about 4k tokens a freeze.</p>
+
+        <h3 class="set-h">After the shutter</h3>
+        <label class="toggle"><input type="checkbox" id="setNotes">
+          <span><b>Write notes automatically</b><small>Explain the circuit and work out any question on the page. Turn off to save tokens; the Notes box then has a Write button.</small></span></label>
+        <label class="toggle"><input type="checkbox" id="setWords">
+          <span><b>Copy the page's other writing</b><small>Titles, captions, notes and equations go into the schematic where they sit on the page.</small></span></label>
+
+        <details class="set-keys">
+          <summary>Keyboard shortcuts</summary>
+          <dl>
+            <dt>Space</dt><dd>Freeze / back to live</dd>
+            <dt>S</dt><dd>Simulate on or off</dd>
+            <dt>R</dt><dd>Rotate the selected part</dd>
+            <dt>⌫</dt><dd>Delete the selection</dd>
+            <dt>← ↑ → ↓</dt><dd>Nudge the selection</dd>
+            <dt>⌘ Z / ⌘ ⇧ Z</dt><dd>Undo / redo an edit</dd>
+            <dt>Esc</dt><dd>Cancel a wire, clear the selection</dd>
+            <dt>⌘ S / ⌘ ⇧ S</dt><dd>Save the PNG / the SVG</dd>
+            <dt>⌘ P</dt><dd>Save a PDF</dd>
+            <dt>⌘ O</dt><dd>Recent drawings</dd>
+            <dt>⌘ ,</dt><dd>Settings</dd>
+            <dt>⌥ D</dt><dd>Camera tuning panel</dd>
+          </dl>
+        </details>
+
         <div class="row">
           <button class="btn" data-close>Cancel</button>
           <button class="btn primary" id="setSave">Save</button>
         </div>
         <p class="note">The key is stored only on this computer and is sent only to Anthropic. Get one at platform.claude.com → API keys.</p>
+        <p class="note set-foot"><span id="setVersion"></span> <button class="link" id="setReveal" type="button">Show settings file</button></p>
       </div>
     </div>
   </div>
 
+  <dialog class="latex-dialog recent-dialog" id="recentDialog" aria-labelledby="recentTitle">
+    <div class="card-h"><span id="recentTitle">Recent drawings</span><button class="icon-btn" id="recentClose" aria-label="Close recent drawings" autofocus>✕</button></div>
+    <div class="card-b">
+      <p class="note first">The last 20 schematics, with their notes, kept on this computer. One opens ready to edit; back to live, it goes on as a new drawing.</p>
+      <p class="sub" id="recentEmpty">Nothing yet: drawings appear here once something has been read.</p>
+      <div class="recent-list" id="recentList"></div>
+    </div>
+  </dialog>
   <dialog class="latex-dialog" id="latexDialog" aria-labelledby="latexTitle" aria-describedby="latexHelp">
     <div class="card-h"><span id="latexTitle">Export LaTeX</span><button class="icon-btn" id="latexClose" aria-label="Close LaTeX export" autofocus>✕</button></div>
     <div class="card-b">
@@ -239,6 +308,7 @@
 
   <script src="/trace.js"></script>
   <script src="/schematic.js"></script>
+  <script src="/simulate.js"></script>
   <script src="/latex-export.js"></script>
   <script src="/lid-angle-view.js"></script>
   <script src="/vendor/katex/katex.min.js"></script>

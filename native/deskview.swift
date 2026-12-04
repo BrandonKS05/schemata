@@ -168,7 +168,7 @@ struct Quad {   // pixels, Core Image coordinates (origin bottom-left)
 // (then the set corners slide with it) or was replaced by another sheet.
 // The output picture keeps one fixed size for the whole lock, so places on it stay comparable frame to frame.
 final class Tracker {
-  var deadZone = 20.0, smoothing = 0.6, holdSeconds = 4.0, jumpConfirm = 10, maxSide = 1600
+  var deadZone = 20.0, smoothing = 0.6, holdSeconds = 4.0, jumpConfirm = 10, maxSide = 1920
   var target: Quad? = nil          // where the page is: the latest accepted detection
   var cur: Quad? = nil             // the corners in use, easing toward target
   var lockSize = CGSize.zero       // the fixed output size of this lock
@@ -265,6 +265,7 @@ enum StackMode { case add, pause, reset }
 final class Stacker {
   let ci: CIContext, dev: MTLDevice
   var stackMax = 24, stackMin = 8, threshold = 0.08
+  var lastMask: CIImage? = nil   // after a frame was merged into the mean: where it was moving (white), for the live view
   var tex: [MTLTexture] = []
   var which = 0
   var size = CGSize.zero
@@ -297,6 +298,7 @@ final class Stacker {
   func push(_ cur: CIImage, _ mode: StackMode, lockId: Int) -> Bool {
     let ext = CGRect(origin: .zero, size: CGSize(width: cur.extent.width.rounded(), height: cur.extent.height.rounded()))
     if ext.size != size { ensure(ext.size) }
+    lastMask = nil
     if lastLock != lockId { lastLock = lockId; reset() }
     switch mode {
     case .reset: if n > 0 { reset() }; return false
@@ -322,6 +324,7 @@ final class Stacker {
     let blend = CIFilter.blendWithMask(); blend.inputImage = avg; blend.backgroundImage = dis.outputImage; blend.maskImage = mask
     guard let out = blend.outputImage?.cropped(to: ext) else { return false }
     let o = 1 - which; store(out, into: o); which = o
+    lastMask = mask
     n = min(n + 1, stackMax)
     let due = (n >= stackMin && sentAt < stackMin) || (n >= stackMax && sentAt < stackMax)
     return due
@@ -340,6 +343,15 @@ final class Engine: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate {
   var frameW = 0, frameH = 0, outW = 0, outH = 0
   // tunables, changed live from the app's debug panel
   var sharpen = 0.45, sharpRadius = 1.6, quality = 0.86, minConf = 0.6, fps = 15.0
+  // The stacked still has a fraction of a single frame's noise, so it takes a finer, stronger unsharp mask
+  // without turning grain into speckle; it is the picture the model reads, so it is also encoded near-losslessly.
+  var stillSharpen = 0.55, stillRadius = 1.2, stillQuality = 0.95
+  // Live stacking: once `liveMin` frames of a still page are in the mean, the live view shows the mean (far less grain,
+  // so it also takes the still's finer sharpening) with the live frame wherever something moves (a hand, a pen).
+  var liveStack = true, liveMin = 3
+  // Clean paper: divide out the paper's own brightness (shadows, a lamp to one side) so it goes evenly white, then
+  // deepen the ink (`cleanInk`, a gamma). Off by default: it changes how colours look.
+  var clean = false, cleanInk = 1.5
   var minArea = 8.0                    // a page covers at least this much of the view (percent); smaller things on the desk are not pages
   var detectEvery = 2
   var warp = true                      // off: the whole frame goes out as it is (still resampled and sharpened)
@@ -391,7 +403,8 @@ final class Engine: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate {
   var params: [String: Any] {
     ["sharpen": sharpen, "radius": sharpRadius, "quality": quality, "maxSide": track.maxSide, "detectEvery": detectEvery, "minConf": minConf, "minArea": minArea,
      "deadZone": track.deadZone, "warp": warp, "smoothing": track.smoothing, "holdSeconds": track.holdSeconds, "jumpConfirm": track.jumpConfirm, "fps": fps,
-     "stackMax": stack.stackMax, "stackMin": stack.stackMin, "motion": stack.threshold]
+     "stackMax": stack.stackMax, "stackMin": stack.stackMin, "motion": stack.threshold,
+     "stillSharpen": stillSharpen, "stillRadius": stillRadius, "stillQuality": stillQuality, "liveStack": liveStack, "clean": clean, "cleanInk": cleanInk, "stackExtra": stackExtra]
   }
 
   func start(_ d: AVCaptureDevice) throws {
@@ -451,6 +464,96 @@ final class Engine: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate {
   }
   // The set-up picture as Apple's Desk View app shows it: everything the camera sees, turned left to right like a
   // mirror, with no page search and no stacking. The desk's outline in it goes out with the status.
+  // The start screen shows the camera's set-up picture, which has the person at the desk in it. They are not shown:
+  // Vision finds them (person segmentation), they are painted out with the room around them, and their pose (body
+  // joints) goes to the app in the status, which draws them as a thin skeleton. Both run every other set-up frame.
+  var hidePerson = false   // off: the set-up screen no longer shows the camera picture (it draws a figure from the "seen" pose instead)
+  // balanced segmentation (about 20 ms at 1280 px; accurate took twice that and covered no more), its soft mask
+  // scaled up 3 times so a pixel that is only probably the person (a pale sleeve) is painted out too
+  var personQuality = 1, personBoost = 3.0   // quality: 0 fast, 1 balanced, 2 accurate
+  var personMask: CIImage? = nil       // the last segmentation, in its own pixel size
+  var poses: [[String: [Double]]] = []  // per person: joint name → [x, y] in the mirrored picture, 0–1 from top-left
+  var setupCount = 0
+  static let joints: [(VNHumanBodyPoseObservation.JointName, String)] = [
+    (.nose, "nose"), (.neck, "neck"), (.leftEye, "leye"), (.rightEye, "reye"), (.leftEar, "lear"), (.rightEar, "rear"),
+    (.leftShoulder, "lsho"), (.rightShoulder, "rsho"), (.leftElbow, "lelb"), (.rightElbow, "relb"),
+    (.leftWrist, "lwri"), (.rightWrist, "rwri"), (.leftHip, "lhip"), (.rightHip, "rhip"), (.root, "root"),
+    (.leftKnee, "lkne"), (.rightKnee, "rkne"), (.leftAnkle, "lank"), (.rightAnkle, "rank")]
+  func findPerson(_ img: CIImage) {
+    let handler = VNImageRequestHandler(ciImage: img, options: [:])
+    let seg = VNGeneratePersonSegmentationRequest()
+    seg.qualityLevel = personQuality == 2 ? .accurate : personQuality == 0 ? .fast : .balanced
+    seg.outputPixelFormat = kCVPixelFormatType_OneComponent8
+    let pose = VNDetectHumanBodyPoseRequest()
+    guard (try? handler.perform([seg, pose])) != nil else { return }
+    if let pb = seg.results?.first?.pixelBuffer { personMask = CIImage(cvPixelBuffer: pb) } else { personMask = nil }
+    poses = (pose.results ?? []).prefix(3).compactMap { o -> [String: [Double]]? in
+      guard let pts = try? o.recognizedPoints(.all) else { return nil }
+      var out: [String: [Double]] = [:]
+      for (j, name) in Engine.joints {
+        guard let p = pts[j], p.confidence > 0.3 else { continue }
+        // Vision: 0–1 from bottom-left of the unmirrored picture; the app gets the mirrored picture from top-left
+        out[name] = [((1 - Double(p.location.x)) * 1000).rounded() / 1000, ((1 - Double(p.location.y)) * 1000).rounded() / 1000]
+      }
+      return out.count >= 3 ? out : nil
+    }
+  }
+  // The person painted out: the mask grown a little and feathered so no outline of them is left, filled with the room.
+  func personHidden(_ img: CIImage) -> CIImage {
+    guard let m = personMask, m.extent.width > 0 else { return img }
+    let ext = img.extent
+    let fit = m.transformed(by: CGAffineTransform(scaleX: ext.width / m.extent.width, y: ext.height / m.extent.height)).transformed(by: CGAffineTransform(translationX: ext.minX, y: ext.minY))
+    let k = CIFilter.colorMatrix(); k.inputImage = fit.clampedToExtent()
+    let b0 = CGFloat(personBoost)
+    k.rVector = CIVector(x: b0, y: 0, z: 0, w: 0); k.gVector = CIVector(x: b0, y: 0, z: 0, w: 0); k.bVector = CIVector(x: b0, y: 0, z: 0, w: 0)
+    // grown and blurred a long way (at a quarter size: about 60 and 45 px), so what is left is a vague smudge, not
+    // their outline
+    let q4 = CGAffineTransform(scaleX: 0.25, y: 0.25)
+    let grow = CIFilter.morphologyMaximum(); grow.inputImage = k.outputImage?.transformed(by: q4); grow.radius = 15
+    let soft = CIFilter.gaussianBlur(); soft.inputImage = grow.outputImage; soft.radius = 11
+    let one = CIFilter.colorClamp(); one.inputImage = soft.outputImage?.transformed(by: q4.inverted())   // boosted above 1 a blend would overshoot
+    one.minComponents = CIVector(x: 0, y: 0, z: 0, w: 1); one.maxComponents = CIVector(x: 1, y: 1, z: 1, w: 1)
+    guard let mask = one.outputImage?.cropped(to: ext) else { return img }
+    // Filled with the room around them, not a silhouette: the picture without the person, blurred, divided by the
+    // blurred share of it that is not the person (normalised convolution), at an eighth of the size.
+    let inv = CIFilter.colorInvert(); inv.inputImage = mask
+    guard let keep = inv.outputImage?.cropped(to: ext) else { return img }
+    let only = CIFilter.multiplyCompositing(); only.inputImage = keep; only.backgroundImage = img
+    guard let room = only.outputImage?.cropped(to: ext) else { return img }
+    // Coarse to fine (push-pull): each scale fills what it can reach, the coarsest reaches across any person, the
+    // finer ones keep the room's detail near their edge.
+    func level(_ k: CGFloat) -> (CIImage, CIImage)? {
+      let down = CGAffineTransform(scaleX: k, y: k), up = down.inverted()
+      func spread(_ i: CIImage) -> CIImage? {
+        let g = CIFilter.gaussianBlur(); g.inputImage = i.transformed(by: down).clampedToExtent(); g.radius = 12
+        return g.outputImage
+      }
+      guard let roomB = spread(room), let keepB0 = spread(keep) else { return nil }
+      let fl = CIFilter.colorClamp(); fl.inputImage = keepB0
+      fl.minComponents = CIVector(x: 0.002, y: 0.002, z: 0.002, w: 1); fl.maxComponents = CIVector(x: 1, y: 1, z: 1, w: 1)
+      guard let keepB = fl.outputImage else { return nil }
+      let div = CIFilter.divideBlendMode(); div.inputImage = keepB; div.backgroundImage = roomB
+      // how sure this scale is: enough of the room inside its reach (x4, so a quarter of it counts as all)
+      let w = CIFilter.colorMatrix(); w.inputImage = keepB0
+      w.rVector = CIVector(x: 4, y: 0, z: 0, w: 0); w.gVector = CIVector(x: 4, y: 0, z: 0, w: 0); w.bVector = CIVector(x: 4, y: 0, z: 0, w: 0)
+      w.aVector = CIVector(x: 0, y: 0, z: 0, w: 0); w.biasVector = CIVector(x: 0, y: 0, z: 0, w: 1)
+      let wc = CIFilter.colorClamp(); wc.inputImage = w.outputImage
+      wc.minComponents = CIVector(x: 0, y: 0, z: 0, w: 1); wc.maxComponents = CIVector(x: 1, y: 1, z: 1, w: 1)
+      guard let ratio = div.outputImage, let weight = wc.outputImage else { return nil }
+      return (ratio.transformed(by: up).cropped(to: ext), weight.transformed(by: up).cropped(to: ext))
+    }
+    guard var fill = level(1.0 / 64)?.0 else { return img }
+    for k in [1.0 / 24, 1.0 / 8] as [CGFloat] {
+      guard let (r, w) = level(k) else { continue }
+      let bl = CIFilter.blendWithMask(); bl.inputImage = r; bl.backgroundImage = fill; bl.maskImage = w
+      if let o = bl.outputImage?.cropped(to: ext) { fill = o }
+    }
+    let pos = CIFilter.colorClamp(); pos.inputImage = fill
+    pos.minComponents = CIVector(x: 0, y: 0, z: 0, w: 1); pos.maxComponents = CIVector(x: 1, y: 1, z: 1, w: 1)
+    fill = pos.outputImage?.cropped(to: ext) ?? fill
+    let b = CIFilter.blendWithMask(); b.inputImage = fill; b.backgroundImage = img; b.maskImage = mask
+    return b.outputImage?.cropped(to: ext) ?? img
+  }
   func renderSetup(_ pb: CVPixelBuffer) {
     let t0 = CFAbsoluteTimeGetCurrent()
     frameW = CVPixelBufferGetWidth(pb); frameH = CVPixelBufferGetHeight(pb)
@@ -461,6 +564,11 @@ final class Engine: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate {
       l.inputImage = img; l.scale = Float(scale); l.aspectRatio = 1
       if let o = l.outputImage { img = o }
     }
+    if hidePerson {
+      setupCount += 1
+      if setupCount % 2 == 1 || personMask == nil { findPerson(img) }
+      img = personHidden(img)
+    } else { poses = [] }
     img = img.transformed(by: CGAffineTransform(scaleX: -1, y: 1))
     img = img.transformed(by: CGAffineTransform(translationX: -img.extent.origin.x, y: -img.extent.origin.y))
     guard let data = encode(img, 0.8) else { return }
@@ -554,16 +662,20 @@ final class Engine: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate {
   func captureOutput(_ output: AVCaptureOutput, didOutput sb: CMSampleBuffer, from connection: AVCaptureConnection) {
     guard let pb = CMSampleBufferGetImageBuffer(sb) else { return }
     let arrived = Date()
-    if arrived.timeIntervalSince(lastFrameAt) < 0.9 / (setupView ? 30.0 : fps) { return }   // the start screen is a live mirror: every frame the camera has (30 a second)
-    lastFrameAt = arrived
+    // Frames beyond `fps` are not shown, but with live stacking they still go into the mean (flattened, no encode):
+    // twice the frames a second, so the still page clears up in half the time.
+    let show = arrived.timeIntervalSince(lastFrameAt) >= 0.9 / (setupView ? 30.0 : fps)   // the start screen is a live mirror: every frame the camera has (30 a second)
+    if !show && !(liveStack && stackExtra && !setupView) { return }
+    if show { lastFrameAt = arrived }
     if deskCam {
       let kind = deskFrame(sb, arrived)
       if kind != 1 {
-        if kind == 2 { renderSetup(pb) }
-        if arrived.timeIntervalSince(lastStatus) >= 0.2 { lastStatus = arrived; sendStatus() }
+        if kind == 2 && show { renderSetup(pb) }
+        if arrived.timeIntervalSince(lastStatus) >= (kind == 2 && hidePerson ? 0.066 : 0.2) { lastStatus = arrived; sendStatus() }
         return
       }
     }
+    if !show { stackOnly(pb); return }
     frames += 1
     let w = CVPixelBufferGetWidth(pb), h = CVPixelBufferGetHeight(pb)
     if frameW != w || frameH != h { frameW = w; frameH = h }
@@ -601,12 +713,14 @@ final class Engine: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate {
   }
 
   // Flatten the page to the lock's fixed size (or pass the whole frame when there is none), sharpen, encode, send.
-  func render(_ pb: CVPixelBuffer) {
-    let t0 = CFAbsoluteTimeGetCurrent()
+  // the stack: only frames that line up (the page still, or covered in part, or no page and the fixed camera)
+  var stackMode: StackMode { track.target == nil ? .add : (track.state == "locked" || track.state == "covered") ? .add : track.state == "holding" ? .pause : .reset }
+  // The frame as it is shown and stacked: the page flattened to the lock's size (or the whole frame at most maxSide),
+  // origin at zero, cleaned when Clean paper is on.
+  func prepared(_ pb: CVPixelBuffer, _ q: Quad?) -> CIImage {
     var img = CIImage(cvPixelBuffer: pb)
     var ext = img.extent
     var done = false
-    let q = track.step()   // every frame, flattened or not, so the outline on the setup page follows a sliding sheet
     if warp, let q = q, track.lockSize.width > 0, let r = flatten(img, q, track.lockSize) { img = r; ext = img.extent; done = true }
     if !done {
       let scale = min(1.0, Double(track.maxSide) / Double(max(ext.width, ext.height)))
@@ -617,21 +731,62 @@ final class Engine: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate {
       }
     }
     img = img.transformed(by: CGAffineTransform(translationX: -ext.origin.x, y: -ext.origin.y))
-    ext = img.extent
-    guard let data = encode(sharpened(img), quality) else { return }
+    if clean { img = cleaned(img) }
+    return img
+  }
+  func render(_ pb: CVPixelBuffer) {
+    let t0 = CFAbsoluteTimeGetCurrent()
+    let img = prepared(pb, track.step())   // a step every shown frame, flattened or not, so the outline on the setup page follows a sliding sheet
+    let ext = img.extent
+    let mode = stackMode
+    let t1 = CFAbsoluteTimeGetCurrent()
+    let due = stack.push(img, mode, lockId: track.lockId)
+    tStack = (CFAbsoluteTimeGetCurrent() - t1) * 1000
+    var shown = sharpened(img)
+    liveStacked = 0
+    if liveStack, stack.n >= liveMin, let mask = stack.lastMask, let avg = stack.average {
+      let b = CIFilter.blendWithMask(); b.inputImage = img; b.backgroundImage = avg; b.maskImage = mask
+      if let o = b.outputImage?.cropped(to: ext) { shown = sharpened(o, stillSharpen, stillRadius); liveStacked = stack.n }
+    }
+    guard let data = encode(shown, quality) else { return }
     outW = Int(ext.width.rounded()); outH = Int(ext.height.rounded())
     tRender = (CFAbsoluteTimeGetCurrent() - t0) * 1000
     if let s = sink { s(data) } else { send(0x4A, data) }
-    // the stack: only frames that line up (the page still, or covered in part, or no page and the fixed camera)
-    let mode: StackMode = track.target == nil ? .add : (track.state == "locked" || track.state == "covered") ? .add : track.state == "holding" ? .pause : .reset
-    let t1 = CFAbsoluteTimeGetCurrent()
-    if stack.push(img, mode, lockId: track.lockId) { sendStill() }
-    tStack = (CFAbsoluteTimeGetCurrent() - t1) * 1000
+    if due { sendStill() }
   }
-  func sharpened(_ img: CIImage) -> CIImage {
-    guard sharpen > 0.01 else { return img }
+  var liveStacked = 0   // frames in the mean the last live frame showed (0: it showed the raw frame)
+  var stackExtra = true, extraFrames = 0
+  // A frame between shown ones: prepared with the corners as they are (no easing step, no page search) and put in
+  // the mean while frames line up; nothing is encoded or sent unless a still falls due.
+  func stackOnly(_ pb: CVPixelBuffer) {
+    guard stackMode == .add, stack.n > 0 else { return }   // only into a mean the shown frames have started
+    extraFrames += 1
+    if stack.push(prepared(pb, track.cur), .add, lockId: track.lockId) { sendStill() }
+  }
+  // The paper's brightness is found at a quarter size: a maximum filter wipes out the ink (thinner than ~16 px), a blur
+  // smooths what is left; the picture divided by it is white paper, and a gamma deepens what is not paper.
+  func cleaned(_ img: CIImage) -> CIImage {
+    let ext = img.extent, k: CGFloat = 0.25
+    let small = img.transformed(by: CGAffineTransform(scaleX: k, y: k))
+    let mx = CIFilter.morphologyMaximum(); mx.inputImage = small.clampedToExtent(); mx.radius = 4
+    let bl = CIFilter.gaussianBlur(); bl.inputImage = mx.outputImage; bl.radius = 6
+    guard let bgSmall = bl.outputImage else { return img }
+    // where it is dark anyway (the desk past the page, a deep shadow) dividing by almost nothing would blow the noise up
+    // into bright speckle: brighten at most 4 times
+    let floor = CIFilter.colorClamp(); floor.inputImage = bgSmall
+    floor.minComponents = CIVector(x: 0.25, y: 0.25, z: 0.25, w: 0); floor.maxComponents = CIVector(x: 1, y: 1, z: 1, w: 1)
+    guard let bgFloor = floor.outputImage else { return img }
+    let bg = bgFloor.transformed(by: CGAffineTransform(scaleX: 1 / k, y: 1 / k)).cropped(to: ext)
+    let div = CIFilter.divideBlendMode(); div.inputImage = bg; div.backgroundImage = img
+    guard let flat = div.outputImage?.cropped(to: ext) else { return img }
+    let g = CIFilter.gammaAdjust(); g.inputImage = flat; g.power = Float(cleanInk)
+    return g.outputImage?.cropped(to: ext) ?? flat
+  }
+  func sharpened(_ img: CIImage, _ amount: Double? = nil, _ radius: Double? = nil) -> CIImage {
+    let amount = amount ?? sharpen, radius = radius ?? sharpRadius
+    guard amount > 0.01 else { return img }
     let u = CIFilter.unsharpMask()
-    u.inputImage = img; u.radius = Float(sharpRadius); u.intensity = Float(sharpen)
+    u.inputImage = img; u.radius = Float(radius); u.intensity = Float(amount)
     return u.outputImage?.cropped(to: img.extent) ?? img
   }
   func encode(_ img: CIImage, _ q: Double) -> Data? {
@@ -639,7 +794,7 @@ final class Engine: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate {
   }
   // The stacked still: a 2-byte big-endian header length, a JSON header, then the JPEG.
   func sendStill() {
-    guard let avg = stack.average, let jpeg = encode(sharpened(avg), 0.92) else { return }
+    guard let avg = stack.average, let jpeg = encode(sharpened(avg, stillSharpen, stillRadius), stillQuality) else { return }
     stack.seq += 1; stack.sentAt = stack.n
     let header: [String: Any] = ["type": "still", "n": stack.n, "seq": stack.seq, "stackId": stack.stackId, "w": Int(stack.size.width), "h": Int(stack.size.height), "lock": track.state]
     guard let hd = try? JSONSerialization.data(withJSONObject: header) else { return }
@@ -653,13 +808,14 @@ final class Engine: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate {
 
   func sendStatus() {
     var obj: [String: Any] = ["type": "status", "w": frameW, "h": frameH, "warp": warp, "fps": (fpsNow * 10).rounded() / 10,
-                              "detectMs": (tDetect * 10).rounded() / 10, "renderMs": (tRender * 10).rounded() / 10, "stackMs": (tStack * 10).rounded() / 10, "out": [outW, outH], "frames": frames]
+                              "detectMs": (tDetect * 10).rounded() / 10, "renderMs": (tRender * 10).rounded() / 10, "stackMs": (tStack * 10).rounded() / 10, "out": [outW, outH], "frames": frames, "liveStacked": liveStacked, "extraFrames": extraFrames]
     for (k, v) in track.status(CGFloat(frameW), CGFloat(frameH)) { obj[k] = v }
     for (k, v) in stack.status() { obj[k] = v }
     if deskCam {
       obj["desk"] = ["out": deskOut, "valid": deskValid, "starts": deskStarts, "view": setupView ? "setup" : "desk"]
       if setupView, let o = deskOutline { obj["outline"] = o }
     }
+    if setupView && hidePerson { obj["poses"] = poses }
     let now = Date()
     if lidTimer == nil, now.timeIntervalSince(lidAt) >= 0.5 { lidAt = now; lidAngle = Lid.shared.angle ?? -1 }   // else the timer keeps it
     if lidAngle >= 0 { obj["lid"] = lidAngle }
@@ -696,7 +852,15 @@ final class Engine: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate {
         if let v = o["sharpen"] as? Double { self.sharpen = max(0, min(2, v)) }
         if let v = o["radius"] as? Double { self.sharpRadius = max(0.3, min(6, v)) }
         if let v = o["quality"] as? Double { self.quality = max(0.5, min(0.98, v)) }
-        if let v = o["maxSide"] as? Double { self.track.maxSide = Int(max(640, min(1920, v))); if let t = self.track.target { self.track.lockSize = self.track.sized(t) } }
+        if let v = o["stillSharpen"] as? Double { self.stillSharpen = max(0, min(2, v)) }
+        if let v = o["stillRadius"] as? Double { self.stillRadius = max(0.3, min(6, v)) }
+        if let v = o["liveStack"] as? Bool { self.liveStack = v } else if let v = o["liveStack"] as? Double { self.liveStack = v != 0 }
+        if let v = o["stackExtra"] as? Bool { self.stackExtra = v } else if let v = o["stackExtra"] as? Double { self.stackExtra = v != 0 }
+        if let v = o["hidePerson"] as? Bool { self.hidePerson = v } else if let v = o["hidePerson"] as? Double { self.hidePerson = v != 0 }
+        if let v = o["clean"] as? Bool { self.clean = v } else if let v = o["clean"] as? Double { self.clean = v != 0 }
+        if let v = o["cleanInk"] as? Double { self.cleanInk = max(1, min(3, v)) }
+        if let v = o["stillQuality"] as? Double { self.stillQuality = max(0.5, min(0.99, v)) }
+        if let v = o["maxSide"] as? Double { self.track.maxSide = Int(max(640, min(2576, v))); if let t = self.track.target { self.track.lockSize = self.track.sized(t) } }
         if let v = o["detectEvery"] as? Double { self.detectEvery = Int(max(1, min(30, v))) }
         if let v = o["minConf"] as? Double { self.minConf = max(0, min(1, v)) }
         if let v = o["minArea"] as? Double { self.minArea = max(1, min(60, v)) }
@@ -1297,8 +1461,8 @@ case "stacktest":
   guard let buf = pb else { log("no pixel buffer"); exit(2) }
   e.ci.render(src, to: buf)
   e.frameW = w; e.frameH = h
-  var lastStill: Data? = nil, stills = 0
-  e.sink = { _ in }
+  var lastStill: Data? = nil, stills = 0, lastShown: Data? = nil
+  e.sink = { d in lastShown = d }
   e.stillSink = { d in lastStill = d; stills += 1 }
   // a dark blob (a hand) over the middle of the page, drawn into a second buffer
   var pb2: CVPixelBuffer? = nil
@@ -1317,12 +1481,32 @@ case "stacktest":
   for _ in 0..<10 { e.render(buf) }
   // the blob region of the flattened page lies where the mean's size maps the frame: use the mean's own middle
   let S = e.stack.size, mid = CGRect(x: S.width * 0.45, y: S.height * 0.45, width: S.width * 0.06, height: S.height * 0.06)
-  out["afterPlain"] = ["n": e.stack.n, "stills": stills, "mid": mean(e.stack.average!, mid), "restarts": e.stack.restarts, "size": [Int(S.width), Int(S.height)]]
+  out["afterPlain"] = ["liveStacked": e.liveStacked, "n": e.stack.n, "stills": stills, "mid": mean(e.stack.average!, mid), "restarts": e.stack.restarts, "size": [Int(S.width), Int(S.height)]]
+  // in-between frames (not shown) join the mean while the page is locked
+  e.detect(buf); e.render(buf)
+  let nBefore = e.stack.n
+  for _ in 0..<4 { e.stackOnly(buf) }
+  out["stackOnly"] = ["added": e.stack.n - nBefore, "extraFrames": e.extraFrames, "lock": e.track.state]
+  let t2 = CFAbsoluteTimeGetCurrent()
+  for _ in 0..<20 { e.stackOnly(buf) }
+  out["msStackOnly"] = ((CFAbsoluteTimeGetCurrent() - t2) * 1000 / 20 * 10).rounded() / 10
   for _ in 0..<5 { e.render(pb2!) }
-  out["blob5"] = ["n": e.stack.n, "moving": e.stack.moving, "mid": mean(e.stack.average!, mid), "restarts": e.stack.restarts, "changed": e.stack.changed]
+  // the live view: from the mean (liveStacked > 0), with the blob, which is moving, shown as it is (dark in the middle)
+  let shownMid = lastShown.flatMap { CIImage(data: $0) }.map { mean($0, mid) } ?? -1
+  out["blob5"] = ["n": e.stack.n, "moving": e.stack.moving, "mid": mean(e.stack.average!, mid), "restarts": e.stack.restarts, "changed": e.stack.changed,
+                  "liveStacked": e.liveStacked, "shownMid": shownMid]
   for _ in 0..<10 { e.render(pb2!) }
   out["blob15"] = ["n": e.stack.n, "moving": e.stack.moving, "mid": mean(e.stack.average!, mid), "restarts": e.stack.restarts]
   for _ in 0..<10 { e.render(buf) }
+  // timing: one frame through render (flatten, stack, live view, encode), averaged over 20, with and without Clean paper
+  for c in [false, true] {
+    e.clean = c
+    let t = CFAbsoluteTimeGetCurrent()
+    for _ in 0..<20 { e.render(buf) }
+    out[c ? "msPerFrameClean" : "msPerFrame"] = ((CFAbsoluteTimeGetCurrent() - t) * 1000 / 20 * 10).rounded() / 10
+    out[c ? "stackMsClean" : "stackMs"] = (e.tStack * 10).rounded() / 10
+  }
+  e.clean = false
   out["plainAgain10"] = ["n": e.stack.n, "mid": mean(e.stack.average!, mid), "restarts": e.stack.restarts, "stills": stills]
   if let d = lastStill {
     let hl = Int(d[0]) << 8 | Int(d[1])
@@ -1330,6 +1514,52 @@ case "stacktest":
     try? d.subdata(in: (2 + hl)..<d.count).write(to: URL(fileURLWithPath: args[3]))
   }
   printJSON(out)
+  exit(0)
+case "persontest":
+  // deskview persontest IN.jpg OUT.jpg: the start screen's treatment of a picture with a person in it: painted out
+  // (OUT, unmirrored) and their joints (printed, mirrored 0–1 from top-left, as the app gets them)
+  guard args.count > 3, let src = CIImage(contentsOf: URL(fileURLWithPath: args[2])) else { log("usage: deskview persontest IN.jpg OUT.jpg"); exit(2) }
+  plainStatus = true
+  engine = Engine()
+  let e = engine!
+  let img = src.transformed(by: CGAffineTransform(translationX: -src.extent.minX, y: -src.extent.minY))
+  let t0 = CFAbsoluteTimeGetCurrent()
+  e.findPerson(img)
+  let msFirst = (CFAbsoluteTimeGetCurrent() - t0) * 1000
+  let t1 = CFAbsoluteTimeGetCurrent()
+  e.findPerson(img)
+  let ms = (CFAbsoluteTimeGetCurrent() - t1) * 1000
+  log("first call \(Int(msFirst)) ms (models loading), then \(Int(ms)) ms")
+  let out = e.personHidden(img)
+  try? e.encode(out, 0.9)?.write(to: URL(fileURLWithPath: args[3]))
+  printJSON(["people": e.poses.count, "joints": e.poses.map { $0.count }, "masked": e.personMask != nil, "ms": (ms * 10).rounded() / 10, "poses": e.poses])
+  exit(0)
+case "cleantest":
+  // deskview cleantest IN.jpg OUT.jpg: shades the picture (dark at one side, as a lamp would) and cleans it; prints
+  // the paper's brightness at the dark side, the middle and the bright side, before and after (0–1), and the darkest ink.
+  guard args.count > 3, let src = CIImage(contentsOf: URL(fileURLWithPath: args[2])) else { log("usage: deskview cleantest IN.jpg OUT.jpg"); exit(2) }
+  plainStatus = true
+  engine = Engine()
+  let e = engine!
+  let ext = src.extent.offsetBy(dx: -src.extent.minX, dy: -src.extent.minY), page = src.transformed(by: CGAffineTransform(translationX: -src.extent.minX, y: -src.extent.minY))
+  let ramp = CIFilter.linearGradient(); ramp.point0 = CGPoint(x: 0, y: 0); ramp.point1 = CGPoint(x: ext.width, y: 0)
+  ramp.color0 = CIColor(red: 0.5, green: 0.5, blue: 0.5); ramp.color1 = CIColor(red: 1, green: 1, blue: 1)
+  let mul = CIFilter.multiplyCompositing(); mul.inputImage = ramp.outputImage!.cropped(to: ext); mul.backgroundImage = page
+  let shaded = mul.outputImage!.cropped(to: ext)
+  func px(_ img: CIImage, _ r: CGRect, _ f: (CIImage) -> CIFilter & CIAreaReductionFilter) -> Double {
+    let a = f(img); a.extent = r
+    var b = [UInt8](repeating: 0, count: 4)
+    e.ci.render(a.outputImage!, toBitmap: &b, rowBytes: 4, bounds: CGRect(x: 0, y: 0, width: 1, height: 1), format: .RGBA8, colorSpace: CGColorSpace(name: CGColorSpace.sRGB)!)
+    return (Double(b[1]) / 255 * 1000).rounded() / 1000
+  }
+  func paper(_ img: CIImage, _ fx: CGFloat) -> Double {   // the brightest of a column strip: paper, not ink
+    px(img, CGRect(x: ext.width * fx, y: ext.height * 0.1, width: ext.width * 0.04, height: ext.height * 0.8)) { i in let f = CIFilter.areaMaximum(); f.inputImage = i; return f }
+  }
+  func ink(_ img: CIImage) -> Double { px(img, ext.insetBy(dx: 8, dy: 8)) { i in let f = CIFilter.areaMinimum(); f.inputImage = i; return f } }
+  let out = e.cleaned(shaded)
+  printJSON(["shaded": ["paper": [paper(shaded, 0.05), paper(shaded, 0.48), paper(shaded, 0.9)], "ink": ink(shaded)],
+             "cleaned": ["paper": [paper(out, 0.05), paper(out, 0.48), paper(out, 0.9)], "ink": ink(out)]])
+  try? e.encode(out, 0.95)?.write(to: URL(fileURLWithPath: args[3]))
   exit(0)
 case "dvprobe":
   exit(dvProbe(args))

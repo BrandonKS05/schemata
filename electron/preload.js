@@ -5,6 +5,8 @@ contextBridge.exposeInMainWorld('schemata', {
   platform: process.platform,   // the page leaves room for the macOS traffic lights
   getSettings: () => ipcRenderer.invoke('settings:get'),
   saveSettings: (patch) => ipcRenderer.invoke('settings:save', patch),
+  testKey: (key, model) => ipcRenderer.invoke('settings:testKey', key, model),
+  revealConfig: () => ipcRenderer.invoke('settings:reveal'),
   info: () => ipcRenderer.invoke('app:info'),
   deskView: {
     check: () => ipcRenderer.invoke('deskview:check'),
@@ -25,4 +27,5 @@ contextBridge.exposeInMainWorld('schemata', {
   },
   openPrivacy: (pane) => ipcRenderer.invoke('app:openPrivacy', pane),
   savePng: (name, bytes) => ipcRenderer.invoke('files:savePng', name, bytes),
+  exportPdf: (html, landscape) => ipcRenderer.invoke('files:pdf', html, landscape),
 });

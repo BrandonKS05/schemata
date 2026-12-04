@@ -5,6 +5,13 @@
 // The variant is SCHEMATA_VARIANT, else the git branch (a leading "worktree-" dropped). On the main
 // branch it refuses: use `npm run install:mac` for the real app.
 //   npm run install:mac:side            (SCHEMATA_VARIANT=demo npm run install:mac:side to pick the name)
+// Switched off: there is one app only, /Applications/Schemata.app, the master build (scripts/app-master.js).
+// SCHEMATA_ALLOW_SIDE_APPS=1 turns this back on, should a separate app be wanted again.
+if (process.env.SCHEMATA_ALLOW_SIDE_APPS !== '1') {
+  console.error('install-side: per-checkout apps are switched off; there is one app, /Applications/Schemata.app, rebuilt\n'
+    + 'from main and every worktree-* branch after each commit (scripts/app-master.js). SCHEMATA_ALLOW_SIDE_APPS=1 overrides.');
+  process.exit(1);
+}
 const { execFileSync } = require('child_process');
 const path = require('path');
 

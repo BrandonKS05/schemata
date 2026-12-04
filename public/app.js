@@ -587,7 +587,7 @@
     var cm = LID.view && LID.view.reach ? LID.view.reach() : null;
     var said = (lid == null ? 'Laptop screen angle not known yet.' : 'Laptop screen at ' + Math.round(lid) + ' degrees; best is about 90.')
       + (paperOk ? ' The camera sees the page.' : outside ? ' There is a page, outside what the camera sees.' : ' No page on the desk yet.')
-      + (cm ? ' You are about ' + cm + ' cm from the screen.' : '');
+      + (cm ? ' You are about ' + cm + ' cm from the screen.' : ' Nobody seen in front of the laptop yet.');
     if (els.homeLidView.getAttribute('aria-label') !== said) els.homeLidView.setAttribute('aria-label', said);
     HOMEK.target = paperOk ? clamp(HPAGE.uv.reduce(function (r, p) { return Math.max(r, 2 * Math.abs(p[0] - 0.5), 2 * Math.abs(p[1] - 0.5)); }, 0) + 0.12, 0.3, 1) : 1;
     if (!HOMEK.raf) HOMEK.raf = requestAnimationFrame(homeTick);

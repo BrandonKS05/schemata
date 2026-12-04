@@ -237,6 +237,28 @@
       ctx.fillStyle = ball; ctx.beginPath(); ctx.arc(c[0], c[1], r, 0, Math.PI * 2); ctx.fill();
       ctx.restore();
     }
+    // Nobody seen: a dim, hollow orb breathing where a head would be (where they were last, else a usual seat about
+    // 45 cm back), and a short line under it. It fades out as the real orb fades in.
+    var SEAT_HEAD = [0, 1.85, 1.85];
+    function drawWaiting(now) {
+      var a = 1 - figAlpha;
+      if (a < 0.01) return;
+      var at = fig ? fig.head : SEAT_HEAD, c = toScreen(at), r = Math.max(3, px(at, ORB));
+      var k = reduceMotion() ? 0.5 : 0.5 + 0.5 * Math.sin(now / 650);
+      ctx.save();
+      ctx.globalAlpha = a;
+      var glow = ctx.createRadialGradient(c[0], c[1], r * 0.6, c[0], c[1], r * (2.4 + 0.8 * k));
+      glow.addColorStop(0, rgba(o.colors.presenceGlow, 0.1 + 0.08 * k)); glow.addColorStop(1, rgba(o.colors.presenceGlow, 0));
+      ctx.fillStyle = glow; ctx.beginPath(); ctx.arc(c[0], c[1], r * (2.4 + 0.8 * k), 0, Math.PI * 2); ctx.fill();
+      ctx.setLineDash([3, 3]); ctx.lineWidth = 1.3; ctx.strokeStyle = rgba(o.colors.presence, 0.35 + 0.25 * k);
+      ctx.beginPath(); ctx.arc(c[0], c[1], r, 0, Math.PI * 2); ctx.stroke(); ctx.setLineDash([]);
+      var size = clamp(scale * 0.09, 11, 14), y = c[1] + r * 3.2 + 6;
+      ctx.font = '500 ' + size.toFixed(1) + 'px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
+      ctx.textAlign = 'center'; ctx.textBaseline = 'top';
+      ctx.lineWidth = 4; ctx.strokeStyle = 'rgba(30,25,20,0.85)'; ctx.strokeText('Sit in front of the laptop', c[0], y);
+      ctx.fillStyle = rgba(o.colors.presence, 0.8); ctx.fillText('Sit in front of the laptop', c[0], y);
+      ctx.restore();
+    }
 
     // ---- the page --------------------------------------------------------------
     function drawPage(t, now) {
@@ -291,6 +313,7 @@
       ctx.beginPath(); ctx.arc(c[0], c[1], 5, 0, Math.PI * 2); ctx.fillStyle = accent; ctx.fill();
       ctx.beginPath(); ctx.arc(c[0], c[1], 2, 0, Math.PI * 2); ctx.fillStyle = o.colors.lens; ctx.fill();
       drawReach(t);
+      drawWaiting(now);
     }
 
     // How far the person's face is from the screen, to scale: a thin dashed line from the face to the middle of the
@@ -339,7 +362,7 @@
       if (Math.abs(want - figAlpha) < 0.01) figAlpha = want;
       draw(now);
       if (o.onFrame && shown !== told) { told = shown; o.onFrame(shown); }
-      var breathing = (!page || page.state === 'none') && !still;            // the empty page outline pulses
+      var breathing = ((!page || page.state === 'none') || figAlpha < 1) && !still;   // the empty page outline and the empty seat pulse
       if (shown !== goal || yaw !== yawWas || pulseStart || figMoving || figAlpha !== fa || (figAlpha > 0 && want === 0) || breathing) raf = requestAnimationFrame(frame);
       else lastT = 0;
     }

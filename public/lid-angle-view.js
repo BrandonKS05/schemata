@@ -5,7 +5,7 @@
    green (with one pulse of the lens) within ±tolerance.
    The patch of desk comes from the camera itself: the desk picture's outline in the camera's whole view (setOutline)
    turned into rays from the lens, through a camera of about 108° x 92°.
-   The person is a plain dark silhouette at their real place: setPerson() takes their body points in the camera's
+   The person is not drawn as a body: a small glowing orb marks where their head is, at their real place. setPerson() takes their body points in the camera's
    picture, and their distance comes from how wide their shoulders look (about 40 cm across), their direction from
    where they are in the picture. They sit at the desk facing it; when the camera sees them off to one side (they
    moved, or the laptop was turned), the laptop turns on the desk to match.
@@ -172,7 +172,7 @@
     // ---- the person ------------------------------------------------------------
     // Their joints in the scene (world terms, the laptop's turn applied), each eased; `hipZ` is learnt slowly, so
     // leaning in moves the shoulders, not the chair.
-    var figCanvas = null, fig = null, figGoal = null, figAlpha = 0, figSeenAt = -1e9, hipZ = null;
+    var fig = null, figGoal = null, figAlpha = 0, figSeenAt = -1e9, hipZ = null;
     var KEYS = ['S', 'ls', 'rs', 'head', 'le', 're', 'lw', 'rw', 'hip'];
     function personFrom(pts) {
       var a = pts.lsh, b = pts.rsh;
@@ -221,54 +221,21 @@
       });
       return moving;
     }
-    // the silhouette: one dark shape (every part the same colour, so they merge), with a thin warm rim
-    function silhouette(parts) {
-      [true, false].forEach(function (rim) {
-        parts.forEach(function (p) {
-          if (p.length === 3) {   // a tube: a, b, radius
-            var a = toScreen(p[0]), b = toScreen(p[1]), w = 2 * px(mid(p[0], p[1]), p[2]);
-            ctx.beginPath(); ctx.moveTo(a[0], a[1]); ctx.lineTo(b[0], b[1]);
-            ctx.lineCap = 'round'; ctx.lineWidth = w + (rim ? 3 : 0);
-            ctx.strokeStyle = rim ? o.colors.figureRim : o.colors.figure; ctx.stroke();
-          } else {                // a ball: centre, radius
-            var c = toScreen(p[0]), r = px(p[0], p[1]) + (rim ? 1.5 : 0);
-            ctx.beginPath(); ctx.arc(c[0], c[1], r, 0, Math.PI * 2);
-            ctx.fillStyle = rim ? o.colors.figureRim : o.colors.figure; ctx.fill();
-          }
-        });
-      });
-    }
+    // Someone is there: a small glowing orb where their head is, nothing of their body. (`below` was the legs under
+    // the desk; there is nothing to draw there now.)
+    var ORB = 0.1;   // its radius, in scene units (about 2 cm)
     function drawFigure(below) {
-      if (!fig || figAlpha < 0.01) return;
-      var f = fig, U = norm(sub(f.S, f.hip)), R = norm(sub(f.rs, f.ls)), waist = add(f.hip, mul(U, 0.75));
-      // fading in or out: draw it whole on a side canvas and fade that, so its overlapping parts don't show through
-      var main = ctx, fade = figAlpha < 0.999;
-      if (fade) {
-        if (!figCanvas) figCanvas = document.createElement('canvas');
-        if (figCanvas.width !== canvas.width || figCanvas.height !== canvas.height) { figCanvas.width = canvas.width; figCanvas.height = canvas.height; }
-        ctx = figCanvas.getContext('2d');
-        ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.clearRect(0, 0, figCanvas.width, figCanvas.height);
-        ctx.setTransform(main.getTransform());
-      }
+      if (below || !fig || figAlpha < 0.01) return;
+      var c = toScreen(fig.head), r = Math.max(3, px(fig.head, ORB));
       ctx.save();
-      if (below) {   // thighs, forward under the desk (the desk, drawn next, hides what is under it)
-        silhouette([-1, 1].map(function (s) { var h = add(f.hip, mul(R, s * 0.36)); return [h, add(h, [0, 0.05, -2.1]), 0.32]; }));
-      } else {
-        silhouette([
-          [f.hip, waist, 0.5],                                       // hips and belly
-          [waist, add(f.S, mul(U, -0.32)), 0.52],                      // chest
-          [add(f.ls, mul(R, 0.2)), add(f.rs, mul(R, -0.2)), 0.27],  // shoulders
-          [f.S, add(f.S, mul(U, NECK + 0.1)), 0.24],                  // neck
-          [f.head, HEADR],
-          [f.ls, f.le, 0.2], [f.le, f.lw, 0.16], [f.lw, 0.19],
-          [f.rs, f.re, 0.2], [f.re, f.rw, 0.16], [f.rw, 0.19],
-        ]);
-      }
+      ctx.globalAlpha = figAlpha;
+      var glow = ctx.createRadialGradient(c[0], c[1], r * 0.6, c[0], c[1], r * 3.2);   // the soft light around it
+      glow.addColorStop(0, rgba(o.colors.presenceGlow, 0.42)); glow.addColorStop(1, rgba(o.colors.presenceGlow, 0));
+      ctx.fillStyle = glow; ctx.beginPath(); ctx.arc(c[0], c[1], r * 3.2, 0, Math.PI * 2); ctx.fill();
+      var ball = ctx.createRadialGradient(c[0] - r * 0.35, c[1] - r * 0.4, r * 0.1, c[0], c[1], r);   // lit from the upper left
+      ball.addColorStop(0, '#ffffff'); ball.addColorStop(0.45, o.colors.presence); ball.addColorStop(1, o.colors.presenceDeep);
+      ctx.fillStyle = ball; ctx.beginPath(); ctx.arc(c[0], c[1], r, 0, Math.PI * 2); ctx.fill();
       ctx.restore();
-      if (fade) {
-        ctx = main;
-        ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.globalAlpha = figAlpha; ctx.drawImage(figCanvas, 0, 0); ctx.restore();
-      }
     }
 
     // ---- the page --------------------------------------------------------------
@@ -334,7 +301,7 @@
       var q = LWs(lidQuad(t)), mid4 = mul(add(add(q[0], q[1]), add(q[2], q[3])), 0.25);
       var d = sub(mid4, fig.head), len = Math.sqrt(dot(d, d));
       if (len < HEADR * 1.5) return;
-      var u = mul(d, 1 / len), a = add(fig.head, mul(u, HEADR * 1.15)), b = mid4;
+      var u = mul(d, 1 / len), a = add(fig.head, mul(u, ORB * 2.2)), b = mid4;
       // in 5 cm steps (the estimate isn't finer than that), and sticky: it moves on only once clearly past a step
       var raw = len * CM;
       if (reachCm == null || Math.abs(raw - reachCm) > 3.5) reachCm = Math.round(raw / 5) * 5;
@@ -421,7 +388,7 @@
     colors: {              // the dark palette (style.css .theme-dark): the set-up screen is always dark
       line: '#B8936E', laptopFill: 'rgba(184,147,110,0.20)', lidFill: 'rgba(184,147,110,0.30)', ghost: 'rgba(237,229,217,0.45)',
       desk: 'rgba(237,229,217,0.22)', deskFill: 'rgba(50,40,31,0.92)', lens: '#1E1914', ok: '#9CC27A', warn: '#E3AE55',
-      figure: '#0B0908', figureRim: 'rgba(184,147,110,0.55)',
+      presence: '#BDEEFF', presenceDeep: '#3C8FB8', presenceGlow: '#8CE1FF',
     },
   };
 

@@ -2524,7 +2524,16 @@
     if (els.meta.innerHTML !== html) els.meta.innerHTML = html;   // unchanged, the button stays put under the pointer
     checksFollow();
   }
-  function showError(msg) { els.errorBox.hidden = !msg; $('.err-text', els.errorBox).textContent = msg || ''; }
+  function showError(msg) {
+    var kind = !msg ? '' : /API key|ANTHROPIC_API_KEY|\b401\b|authenticat|x-api-key/i.test(msg) ? 'key' : /network|fetch|ENOTFOUND|ECONN|EAI_AGAIN|offline|timed out|socket/i.test(msg) ? 'net' : '';
+    els.errorBox.hidden = !msg; $('.err-text', els.errorBox).textContent = msg || '';
+    $('.err-h', els.errorBox).textContent = kind === 'key' ? 'Check your API key' : kind === 'net' ? 'Can’t reach Anthropic' : 'The read didn’t work';
+    $('#errSettings').hidden = !kind || !desktop;   // key or network trouble: settings is where it's fixed
+  }
+  // The empty drawing area: a small drawing (style.css), one line saying why, and the one action that helps.
+  function emptyState(msg, act) {
+    return '<div class="empty"><div class="empty-pic" aria-hidden="true"></div><p>' + msg + '</p>' + (act ? '<button class="btn small" type="button" data-empty-act="' + act + '">' + { add: 'Add a part', settings: 'Open settings' }[act] + '</button>' : '') + '</div>';
+  }
 
   // ---------- freeze → edit, back to live
   function freeze(o) {
@@ -2922,7 +2931,7 @@
       });
     }
     else if (state.busy && TR.tracer && TR.tracer.count) { els.paper.innerHTML = ''; els.paper.appendChild(TR.paperGhost); TR.pctx.putImageData(TR.tracer.image([120, 88, 62], 1, null), 0, 0); }   // the ink skeleton while the first read is in flight
-    else els.paper.innerHTML = '<div class="empty">' + (state.busy ? 'Reading the drawing…' : state.circuit ? 'Nothing to draw. Add a part to start.' : state.live ? 'Waiting for the first read.' : 'Live reading is paused.') + '</div>';
+    else els.paper.innerHTML = state.busy ? emptyState('Reading the drawing…') : state.circuit ? emptyState('Nothing to draw yet.', 'add') : state.live ? emptyState('Waiting for the first read. Hold a drawn circuit in view.') : emptyState('Live reading is paused until the API key works.', 'settings');   // only a refused key pauses it
     if (d && inc) {
       var cls = function (t) { var age = now - t; return age < GHOST_MS ? 'ghost' : age < GHOST_MS + 700 ? 'settle' : ''; };
       shown.components.forEach(function (c) {
@@ -3564,6 +3573,8 @@
     initSetup();
     els.shutterBtn.addEventListener('click', freeze);
     els.retakeBtn.addEventListener('click', retake);
+    $('#errSettings').addEventListener('click', function () { openSettings(null); });
+    els.paper.addEventListener('click', function (e) { var b = e.target.closest('[data-empty-act]'), a = b && b.getAttribute('data-empty-act'); if (a === 'add') els.addType.focus(); else if (a === 'settings') openSettings(null); });
     els.errRetry.addEventListener('click', function () { if (state.frozen) scan({ frozen: true, thumb: thumbOf() }).then(function () { if (state.frozen && comps().length) autoDescribe(); }); else { LV.failedAt = 0; LV.scanned = null; } showError(null); });
     els.descRefresh.addEventListener('click', function () { describe(true); });
     try { state.words = localStorage.getItem(WORDS_KEY) === '1'; els.descInPng.checked = localStorage.getItem(DESC_PNG_KEY) !== '0'; } catch (e) {}

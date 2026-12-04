@@ -109,6 +109,7 @@
         <div class="tools">
           <button class="btn small" id="clearBtn" title="Forget everything read so far and start a new drawing">Start over</button>
           <button class="btn small" id="undoBtn" hidden>Undo edits</button>
+          <button class="btn small" id="latexBtn" title="Export editable CircuiTikZ code">LaTeX</button>
           <button class="btn small primary" id="pngBtn">Save PNG</button>
         </div>
       </div>
@@ -201,8 +202,23 @@
     </div>
   </div>
 
+  <dialog class="latex-dialog" id="latexDialog" aria-labelledby="latexTitle" aria-describedby="latexHelp">
+    <div class="card-h"><span id="latexTitle">Export LaTeX</span><button class="icon-btn" id="latexClose" aria-label="Close LaTeX export" autofocus>✕</button></div>
+    <div class="card-b">
+      <p class="note first" id="latexHelp">Add <code>\usepackage[american]{circuitikz}</code> to your document preamble, then paste the code below into the document body.</p>
+      <label class="latex-check"><input type="checkbox" id="latexAnnotations" checked> Include handwritten text</label>
+      <textarea id="latexCode" class="mono" aria-label="Generated LaTeX code" readonly spellcheck="false" wrap="off" rows="12"></textarea>
+      <ul class="latex-warnings" id="latexWarnings" aria-label="Export warnings" hidden></ul>
+      <div class="latex-actions">
+        <span id="latexStatus" role="status" class="sub"></span>
+        <button class="btn primary" id="latexCopy" disabled>Copy LaTeX</button>
+      </div>
+    </div>
+  </dialog>
+
   <script src="/trace.js"></script>
   <script src="/schematic.js"></script>
+  <script src="/latex-export.js"></script>
   <script src="/app.js"></script>
 </body>
 </html>

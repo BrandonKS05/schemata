@@ -5,7 +5,7 @@ the circuit drawn on it as you look at it, and builds a clean textbook schematic
 black lines on white, standard symbols, labels and values. The ink it is looking at glows in the camera
 view, and the schematic grows part by part while the read is still running. Move the paper or zoom in on
 a part that was read wrong and the schematic corrects itself. Press the shutter to freeze it, fix anything by hand or by
-telling the AI what to change, and save it as a PNG.
+telling the AI what to change, and export it as a PNG or editable LaTeX.
 
 ## Install (macOS, Apple Silicon)
 
@@ -120,6 +120,11 @@ with the right values in 10–16 s, medium took about 30 s, and Sonnet misread a
    notes, so follow-ups work. **Undo edits** goes back to what was read. **Back to live** keeps scanning
    with your edits as the starting point and starts a new thread.
 5. **Save PNG** at any time, live or frozen. The image includes your edits.
+   **LaTeX** opens a preview of editable [CircuiTikZ](https://ctan.org/pkg/circuitikz) code
+   for the latest completed schematic, including edits. Uncheck **Include handwritten text**
+   to omit free-form annotations, then click **Copy LaTeX**. Add `\usepackage[american]{circuitikz}`
+   to your LaTeX preamble and paste the code into the document body. Export works offline;
+   neither OCaml nor LaTeX is required to generate the snippet.
 6. **The HUD.** The camera view is a heads-up display of what the reader is doing. The ink it sees
    glows, with its junctions and line ends marked; the readout in the corner shows the state
    (Standby, Tracking while the page moves, Analyzing with a progress bar, Locked with the model,
@@ -351,5 +356,6 @@ in a throwaway config directory, so it reports no key even when the real app has
 - `lib/server.js` – static files + `/api/analyze`
 - `api/analyze.js` – Claude call (structured output streamed as part-by-part and word-by-word events, refusal and grammar fallbacks, normalisation; the app asks for `want: 'circuit'` for reads, `describe` for the notes and `chat` for the conversation)
 - `lib/prompt.js`, `lib/schema.js` – system prompt and the result, drawing-only, notes and chat schemas
-- `public/` – UI: `app.js` (camera frames or the Desk View window, zoom, live reading and merging, layout from the photo, streamed parts shown as ghosts, camera labels, HUD, freeze, editor, notes, conversation, PNG), `trace.js` (ink tracer for the camera glow), `schematic.js` (SVG renderer), styles, demo sample
+- `public/` – UI: `app.js` (camera frames or the Desk View window, zoom, live reading and merging, layout from the photo, streamed parts shown as ghosts, camera labels, HUD, freeze, editor, notes, conversation, PNG), `trace.js` (ink tracer for the camera glow), `schematic.js` (SVG renderer and export geometry), `latex-export.js` (generated OCaml CircuiTikZ exporter), styles, demo sample
+- `ocaml/` – CircuiTikZ exporter source, tests and build instructions in [ocaml/README.md](ocaml/README.md)
 - `build/` – icon and the signing hook; `scripts/` – dev server and the signing-certificate setup

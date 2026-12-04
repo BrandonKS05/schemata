@@ -1,9 +1,9 @@
-# CircuiTikZ exporter (Stage 2)
+# CircuiTikZ exporter
 
-The OCaml source is implemented but the compiler-backed acceptance gate remains
-open. The app does not import the exporter yet. Stage 1's geometry and renderer
-are unchanged. No generated JavaScript is checked in at this stage because
-Melange was unavailable in the development environment.
+The exporter is written in OCaml, compiled with Melange, and bundled with
+esbuild. `public/latex-export.js` is the checked-in browser bundle; the app
+loads it directly. The source and generated bundle must be updated together.
+The initial bundle was built by the successful GitHub Actions workflow.
 
 ## Modules
 
@@ -42,15 +42,18 @@ cd ..
 sh scripts/build-latex-export.sh
 node --test tests/latex-export/geometry.test.js
 REQUIRE_TEX=1 node --test tests/latex-export/export.test.js
+cp ocaml/_build/latex-export.js public/latex-export.js
 ```
 
 If the local switch already exists, skip `opam switch create`. The opam manifest
 pins the primary tool versions; transitive dependencies are not locked. The
 build script uses the pinned esbuild package via npm and produces a browser
-IIFE at `ocaml/_build/latex-export.js` (ignored by Git). Stage 3 should copy the
-verified bundle into `public/latex-export.js` and commit that generated file,
-not the `_build` tree. The existing app does not need opam, a LaTeX distribution,
-or any new npm runtime dependencies to run.
+IIFE at `ocaml/_build/latex-export.js` (ignored by Git). Copy the verified bundle into `public/latex-export.js` and commit that generated
+file, not the `_build` tree. The workflow checks formatting and compares the
+freshly generated bundle with the checked-in bundle. If dependency changes
+produce a different bundle, inspect and test it before updating the checked-in
+file. The existing app does not need opam, a LaTeX distribution, or any new
+npm runtime dependencies to run.
 
 The bundle exposes the following API (no imports, no native executable):
 
@@ -80,14 +83,38 @@ new generator's intended scoped native nodes, external anchor references,
 font sizing and escaping, but is hand-authored. These fixtures are not evidence
 that the OCaml generator compiles or emits identical output.
 
-## Outstanding work before UI integration
+## Shipped bundle and browser checks
 
-- Run OCamlFormat and compile the source with Melange/Dune.
-- Run the generated-bundle tests and inspect the compiled test diagrams,
-  particularly symbol polarity, orientation and multi-terminal pin geometry.
-- Fix any failures before promoting the bundle and implementing the button.
-- Preserve exact source and generated bundle together in the final feature PR.
+Run the exporter tests against the shipped bundle without installing OCaml:
 
-The local environment lacked opam, OCaml, Dune, Melange and OCamlFormat; access
-to the opam and npm registries failed. No compiler-generated bundle or passing
-exporter test result is represented as existing.
+```sh
+LATEX_EXPORT_BUNDLE=public/latex-export.js node --test tests/latex-export/export.test.js
+```
+
+The LaTeX dialog takes a read-only snapshot of the last completed circuit at
+open time, like PNG export. Live scans can continue, but the preview changes
+only when the annotation checkbox changes; reopen it to capture a later scan.
+The checkbox defaults to checked and retains its selection while the app is
+open. Export warnings appear in the dialog; errors disable copying.
+
+Optional browser smoke tests (Python and Playwright are only test tools):
+
+```sh
+python -m pip install playwright
+python -m playwright install chromium
+python tests/latex-export/browser.test.py
+```
+
+Use `--chromium /path/to/chromium` to select an installed browser. The `--offline`
+flag loads the real app assets in memory and uses a clipboard double for
+restricted environments. Normal mode tests clipboard and PNG download through
+localhost. Both modes test annotation toggling, snapshots, error handling,
+keyboard isolation, warnings, and the PNG rendering pipeline. Native macOS
+camera behavior is outside the scope of these tests.
+
+## Distribution note
+
+The checked-in bundle incorporates the Melange 6.0.1-54 runtime and standard
+library code. Review the applicable upstream license and redistribution notices
+before packaging for public release; see the [Melange license at this version](https://github.com/melange-re/melange/blob/6.0.1-54/LICENSE)
+and [OCaml's license](https://github.com/ocaml/ocaml/blob/5.4.0/LICENSE).

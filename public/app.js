@@ -73,7 +73,7 @@
   function bindEls() {
     ['frame', 'overlay', 'viewfinder', 'tags', 'cameraMsg', 'cameraMsgText', 'openDeskBtn', 'restartBtn', 'privacyBtn', 'dbg', 'dbgStat', 'dbgGrid', 'dbgForget', 'dbgDefaults', 'setup', 'setupCard', 'setupOutline', 'setupPoly', 'setupHint', 'setupBar', 'setupScore', 'setupUse', 'setupSkip', 'home', 'homeOutline', 'homePoly', 'homeAngle', 'homeAngleRow', 'homeStart', 'homeBtn', 'phaseBadge', 'fly', 'liveHint', 'liveHintText', 'liveHintBtn', 'setupBtn', 'hudStatus', 'hudMode', 'hudBar', 'hudInfo', 'hudStats', 'hudLog', 'zoomBar', 'zoomRange', 'zoomLabel', 'zoomReset',
       'settingsBtn', 'liveControls', 'frozenControls', 'shutterBtn', 'retakeBtn',
-      'resultCard', 'title', 'meta', 'clearBtn', 'undoBtn', 'pngBtn', 'editbar', 'addType', 'addBtn', 'paper', 'errorBox', 'errRetry',
+      'resultCard', 'title', 'meta', 'clearBtn', 'undoBtn', 'pngBtn', 'latexBtn', 'latexDialog', 'latexClose', 'latexAnnotations', 'latexCode', 'latexWarnings', 'latexStatus', 'latexCopy', 'editbar', 'addType', 'addBtn', 'paper', 'errorBox', 'errRetry',
       'inspector', 'inspHint', 'inspComp', 'inspWire', 'popType', 'popId', 'popValue', 'popRole', 'popRotate', 'popDelete', 'wireLabel', 'wireDelete',
       'chat', 'chatLog', 'askbar', 'askInput', 'askBtn', 'problems', 'toast', 'inspLabel', 'popText', 'popSize', 'labelDelete', 'descBox', 'descText', 'descRefresh', 'descInPng', 'descQa', 'descQ', 'descA'].forEach(function (id) { els[id] = document.getElementById(id); });
   }
@@ -1751,6 +1751,7 @@
     els.addBtn.addEventListener('click', function () { addPart(els.addType.value); });
     els.undoBtn.addEventListener('click', function () { if (!state.original) return; state.circuit = copy(state.original); state.sel = null; state.wiring = null; changed(); toast('Back to what was read'); });
     els.pngBtn.addEventListener('click', savePng);
+    initLatexExport();
     els.clearBtn.addEventListener('click', function () { clearAll(); toast('Cleared'); });
     els.askbar.addEventListener('submit', function (e) { e.preventDefault(); askAI(); });
 
@@ -1815,7 +1816,7 @@
     els.paper.addEventListener('pointerup', endDrag); els.paper.addEventListener('pointercancel', endDrag);
 
     document.addEventListener('keydown', function (e) {
-      if (!state.frozen) return;
+      if (!state.frozen || els.latexDialog.open) return;
       var tag = (e.target.tagName || '').toLowerCase();
       if (tag === 'input' || tag === 'select' || tag === 'textarea') return;
       if (e.key === 'Escape') { if (state.wiring) { state.wiring = null; renderPaper(); } else select(null); return; }
@@ -1835,6 +1836,54 @@
     svgToPng(d.svg, d.width, d.height, scale, state.description && els.descInPng.checked ? notesText() : '')
       .then(function (b) { download(b, slug(state.title) + '.png'); toast('PNG saved'); })
       .catch(function (e) { toast(e.message); });
+  }
+
+  // ---------- LaTeX export
+  function initLatexExport() {
+    var snapshot = null, revision = 0;
+    function update() {
+      revision++;
+      els.latexCode.value = '';
+      els.latexWarnings.replaceChildren();
+      els.latexWarnings.hidden = true;
+      els.latexStatus.textContent = '';
+      els.latexCopy.disabled = true;
+      try {
+        var result = LatexExport.generate(snapshot, els.latexAnnotations.checked);
+        if (result.error) { els.latexStatus.textContent = result.error; return; }
+        els.latexCode.value = result.code;
+        result.warnings.forEach(function (warning) {
+          var item = document.createElement('li'); item.textContent = warning; els.latexWarnings.appendChild(item);
+        });
+        els.latexWarnings.hidden = !result.warnings.length;
+        els.latexCopy.disabled = !result.code;
+      } catch (e) { els.latexStatus.textContent = 'Could not generate LaTeX.'; }
+    }
+    els.latexBtn.addEventListener('click', function () {
+      if (!state.circuit || !comps().length) { toast('Nothing to export yet'); return; }
+      if (typeof LatexExport === 'undefined') { toast('LaTeX exporter is unavailable'); return; }
+      try { snapshot = Schematic.exportGeometry(state.circuit); }
+      catch (e) { toast('Could not read schematic for export'); return; }
+      update();
+      els.latexDialog.showModal();
+    });
+    els.latexClose.addEventListener('click', function () { els.latexDialog.close(); });
+    els.latexDialog.addEventListener('close', function () { if (!els.latexDialog.open) { snapshot = null; revision++; } });
+    els.latexAnnotations.addEventListener('change', update);
+    els.latexCopy.addEventListener('click', async function () {
+      var code = els.latexCode.value, current = revision;
+      if (!code || els.latexCopy.disabled) return;
+      els.latexCopy.disabled = true;
+      var copied = false;
+      try { await navigator.clipboard.writeText(code); copied = true; } catch (e) {}
+      if (current !== revision || !els.latexDialog.open) return;
+      if (!copied) {
+        els.latexCode.focus(); els.latexCode.select();
+        try { copied = document.execCommand('copy'); } catch (e) {}
+      }
+      els.latexStatus.textContent = copied ? 'LaTeX copied' : 'Copy unavailable. Select and copy the code manually.';
+      els.latexCopy.disabled = false;
+    });
   }
 
   // ---------- settings sheet (desktop app)
@@ -1901,6 +1950,7 @@
     els.descInPng.addEventListener('change', function () { try { localStorage.setItem(DESC_PNG_KEY, els.descInPng.checked ? '1' : '0'); } catch (e) {} });
     state.live = true;   // always live: there is no pause switch any more
     document.addEventListener('keydown', function (e) {
+      if (els.latexDialog.open) return;
       var tag = (e.target.tagName || '').toLowerCase();
       if (e.key === ' ' && tag !== 'input' && tag !== 'select' && tag !== 'button' && tag !== 'textarea' && !(sheet && !sheet.hidden) && !SETUP.open) { e.preventDefault(); if (state.frozen) retake(); else freeze(); }
       if (e.altKey && e.code === 'KeyD' && !e.metaKey && !e.ctrlKey && tag !== 'input' && tag !== 'textarea') { e.preventDefault(); toggleDbg(); }

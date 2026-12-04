@@ -12,7 +12,9 @@ require('../../public/schematic');
 const { exportGeometry } = globalThis.Schematic;
 const sample = require('../../public/sample.json').circuit;
 
-const bundle = path.resolve(__dirname, '../../ocaml/_build/latex-export.js');
+const bundle = process.env.LATEX_EXPORT_BUNDLE
+  ? path.resolve(process.env.LATEX_EXPORT_BUNDLE)
+  : path.resolve(__dirname, '../../ocaml/_build/latex-export.js');
 assert.ok(fs.existsSync(bundle), 'Build the real OCaml bundle first: sh scripts/build-latex-export.sh');
 const sandbox = {};
 vm.runInNewContext(fs.readFileSync(bundle, 'utf8'), sandbox, { filename: bundle });

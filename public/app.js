@@ -3212,14 +3212,19 @@
     els.paper.classList.toggle('simulating', !!on);
     els.simPanel.hidden = !on;
     if (!on) return;
-    var r = simulate(d), svg = $('svg', els.paper), fmt = Simulate.format;
+    // a transistor or op-amp with a pin no wire reaches has no defined state: say so plainly instead of showing voltages
+    var open = ScanMath.openPins(d.parts, d.connections, Schematic.PINS), pre = ScanMath.simNotes(shown.components || [], open);
+    var r = pre.blocked ? { ok: false, error: pre.blocked, assumptions: [] } : simulate(d), svg = $('svg', els.paper), fmt = Simulate.format;
     els.simError.hidden = r.ok; els.simError.textContent = r.ok ? '' : r.error;
     els.simAssumeBox.hidden = !(r.assumptions && r.assumptions.length);
     els.simAssume.innerHTML = (r.assumptions || []).map(function (a) { return '<li>' + escapeHtml(a) + '</li>'; }).join('');
     renderSimControls(d);
     if (!r.ok || !svg) { els.simTable.innerHTML = ''; els.simWarn.hidden = true; return; }
-    els.simWarn.hidden = !r.warnings.length;
-    els.simWarn.innerHTML = r.warnings.map(function (w) { return '<li>' + escapeHtml(w) + '</li>'; }).join('');
+    // the numbers rest on parts still marked to check: that goes first
+    var unsure = ScanMath.simNotes(shown.components || [], [], function (id) { return !!r.parts[id]; }).unsure;
+    var warn = (unsure ? [unsure] : []).concat(r.warnings);
+    els.simWarn.hidden = !warn.length;
+    els.simWarn.innerHTML = warn.map(function (w) { return '<li>' + escapeHtml(w) + '</li>'; }).join('');
 
     var vmax = 0;
     r.nets.forEach(function (n) { if (!n.floating) vmax = Math.max(vmax, Math.abs(n.v)); });

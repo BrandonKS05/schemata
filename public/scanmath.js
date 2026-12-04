@@ -168,6 +168,29 @@
     return out;
   }
 
-  global.ScanMath = { nudgeText: nudgeText, labelSpots: labelSpots, circuitSig: circuitSig, fitLayout: fitLayout, openPins: openPins, openPinNote: openPinNote, valueNote: valueNote, recheckNotes: recheckNotes };
+  // What Simulate must say before its numbers. blocked: a transistor pin or an op-amp input with no wire leaves the
+  // device's state undefined (a floating base, an open gate), so the voltages would mean nothing and are not shown.
+  // unsure: the parts the simulation uses that are still marked to check, so its numbers rest on them.
+  //   components: [{ id, type, unclear }]; open: openPins on the circuit; used(id): whether the simulator used the part
+  //   returns { blocked: '' or "Can't simulate: …", unsure: '' or 'Uses parts still to check: …' }
+  var NEEDED = { npn: /^[bce]$/, pnp: /^[bce]$/, nmos: /^[gds]$/, pmos: /^[gds]$/, opamp: /^(inn|inp)$/ };
+  var PIN_WORD = { b: 'base', c: 'collector', e: 'emitter', g: 'gate', d: 'drain', s: 'source', inn: '− input', inp: '+ input' };
+  function andList(a) { return a.length < 2 ? a.join('') : a.slice(0, -1).join(', ') + ' and ' + a[a.length - 1]; }
+  function simNotes(components, open, used) {
+    var typeOf = {}, n = 0;
+    components.forEach(function (c) { typeOf[c.id] = c.type; });
+    var dead = open.map(function (o) {
+      var re = NEEDED[typeOf[o.id]], pins = re ? o.pins.filter(function (p) { return re.test(p); }) : [];
+      n += pins.length;
+      return pins.length ? o.id + '’s ' + andList(pins.map(function (p) { return PIN_WORD[p] || p; })) : '';
+    }).filter(Boolean);
+    var unsure = components.filter(function (c) { return c.unclear && (!used || used(c.id)); }).map(function (c) { return c.id; });
+    return {
+      blocked: dead.length ? 'Can’t simulate: ' + andList(dead) + (n > 1 ? ' are' : ' is') + ' not connected.' : '',
+      unsure: unsure.length ? 'Uses parts still to check: ' + unsure.join(', ') : '',
+    };
+  }
+
+  global.ScanMath = { nudgeText: nudgeText, labelSpots: labelSpots, circuitSig: circuitSig, fitLayout: fitLayout, openPins: openPins, openPinNote: openPinNote, valueNote: valueNote, recheckNotes: recheckNotes, simNotes: simNotes };
   if (typeof module !== 'undefined' && module.exports) module.exports = global.ScanMath;
 })(typeof window !== 'undefined' ? window : globalThis);

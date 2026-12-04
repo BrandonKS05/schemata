@@ -1091,8 +1091,8 @@
       for (var j = 0; j < n; j++) if (arr[j] >= 0) order.push(j);
       order.sort(function (u, v) { return arr[u] - arr[v]; });
     }
-    var parts = (circuit.components || []).filter(function (c) { return realPart(c) && placed(c); });
-    INK.W = W; INK.H = H; INK.arr = arr; INK.order = order; INK.n = order.length; INK.next = 0; INK.t = 0; INK.maxT = maxT; INK.total = parts.length;
+    var parts = (circuit.components || []).filter(placed);   // every part gets a time; only real parts get a box
+    INK.W = W; INK.H = H; INK.arr = arr; INK.order = order; INK.n = order.length; INK.next = 0; INK.t = 0; INK.maxT = maxT; INK.total = parts.filter(realPart).length;
     // slowly enough to watch, the fronts running together: a whole page takes 4 to 7 s; without ink, about half a second a part
     INK.speed = mask ? maxT / clamp(maxT / 40, 4, 7) : W / clamp(parts.length * 0.55, 2, 7);
     INK.cv.width = W; INK.cv.height = H; INK.ctx = INK.cv.getContext('2d'); INK.img = INK.ctx.createImageData(W, H);
@@ -1102,7 +1102,7 @@
   }
   // When the line reaches a part: the time the line arrives at the ink nearest the part's place in the picture.
   function inkPart(c) {
-    if (!INK.on || !realPart(c)) return;
+    if (!INK.on) return;
     var px = Number(c.px), py = Number(c.py); if (!(px > 0 || py > 0) || px > 1 || py > 1) return;
     var W = INK.W, H = INK.H, cx = Math.round(px * W), cy = Math.round(py * H), best = -1, R = Math.round(W * 0.05);
     for (var y = Math.max(0, cy - R); y <= Math.min(H - 1, cy + R); y++) for (var x = Math.max(0, cx - R); x <= Math.min(W - 1, cx + R); x++) {
@@ -1111,7 +1111,7 @@
     INK.parts[c.id] = { c: c, at: best >= 0 ? best : cx, shown: false };
   }
   function inkTags() {
-    var list = []; Object.keys(INK.parts).forEach(function (id) { var p = INK.parts[id]; if (p.shown) list.push(p.c); });
+    var list = []; Object.keys(INK.parts).forEach(function (id) { var p = INK.parts[id]; if (p.shown && realPart(p.c)) list.push(p.c); });
     setTags(list, INK.shot);
   }
   function inkTick(ts) {
@@ -1131,9 +1131,16 @@
     }
     if (best) INK.head = best;
     INK.ctx.putImageData(INK.img, 0, 0);
-    var newBox = false;
-    Object.keys(INK.parts).forEach(function (id) { var p = INK.parts[id]; if (!p.shown && INK.t >= p.at) { p.shown = true; newBox = true; } });
-    if (newBox) inkTags();
+    var reached = [];
+    Object.keys(INK.parts).forEach(function (id) { var p = INK.parts[id]; if (!p.shown && INK.t >= p.at) { p.shown = true; reached.push(id); } });
+    if (reached.length) {
+      inkTags();
+      if (REVEAL) {   // the same parts appear on the schematic, carried over from their boxes
+        var fresh = {}; reached.forEach(function (id) { REVEAL.ids[id] = true; fresh[id] = true; });
+        revealApply(fresh);
+        reached.forEach(function (id) { if (realPart(INK.parts[id].c)) fly(id); });
+      }
+    }
     if (INK.next >= INK.n && !INK.doneAt) INK.doneAt = ts;
     inkCheck();
   }
@@ -1191,21 +1198,27 @@
     [els.frame, els.overlay, els.tags].forEach(function (el) { if (el.style.transform !== t) el.style.transform = t; });
   }
 
-  // ---------- the hand-off: the camera steps aside and the schematic is drawn from it. First the wires fade in, then
-  // each part's target box is carried across, left to right, and the part appears where it lands.
-  function handOff(done) {
-    setPhase('locked');
-    var ids = (state.tags || []).slice().sort(function (a, b) { return a.sx - b.sx; }).map(function (t) { return t.id; });
-    var mine = {}; ids.forEach(function (id) { mine[id] = true; });
-    els.paper.classList.add('intro');
-    $$('g.comp, g.lbl', els.paper).forEach(function (g) { if (mine[g.getAttribute('data-id')]) g.classList.add('wait'); });
-    ids.forEach(function (id, i) {
-      setTimeout(function () {
-        fly(id);
-        setTimeout(function () { $$('g.comp, g.lbl', els.paper).forEach(function (g) { if (g.getAttribute('data-id') === id) g.classList.remove('wait'); }); }, 470);
-      }, 1500 + i * 320);
+  // ---------- the schematic while the line traces: only what the line has reached is shown
+  var REVEAL = null;   // { ids: { id: true } } during the trace
+  function wireEnd(pin) { return String(pin || '').split('.')[0]; }
+  function revealApply(fresh) {
+    if (!REVEAL) return;
+    var ws = wires();
+    $$('g.comp, g.lbl', els.paper).forEach(function (g) {
+      var id = g.getAttribute('data-id'), on = !!REVEAL.ids[id];
+      g.classList.toggle('wait', !on); if (on && fresh && fresh[id]) g.classList.add('pop');
     });
-    setTimeout(function () { els.paper.classList.remove('intro'); $$('.wait', els.paper).forEach(function (g) { g.classList.remove('wait'); }); if (done) done(); }, 1500 + ids.length * 320 + 900);
+    $$('polyline.wire, polyline.wire-hit', els.paper).forEach(function (pl) {
+      var w = ws[Number(pl.getAttribute('data-w'))], on = !!w && !!REVEAL.ids[wireEnd(w.from)] && !!REVEAL.ids[wireEnd(w.to)];
+      if (on && pl.classList.contains('wait')) pl.classList.add('pop');
+      pl.classList.toggle('wait', !on);
+    });
+  }
+  function revealEnd() {   // whatever the line did not reach (a part out of view) comes in at the end, with the joints
+    if (!REVEAL) return;
+    REVEAL = null;
+    $$('.wait', els.paper).forEach(function (el) { el.classList.remove('wait'); el.classList.add('pop'); });
+    els.paper.classList.remove('tracing');
   }
 
   // ---------- the carry line: from a part's reticle in the camera to its symbol in the schematic
@@ -1246,22 +1259,24 @@
   var PHASE = { now: '', movedAt: 0 };
   function setPhase(p) {
     if (PHASE.now === p) return;
+    var prev = PHASE.now;
     PHASE.now = p; PHASE.movedAt = 0;
     var m = document.querySelector('main');
-    m.classList.add('phased'); m.classList.toggle('phase-scan', p === 'scan'); m.classList.toggle('phase-locked', p === 'locked');
+    m.classList.toggle('after-trace', p === 'locked' && prev === 'trace');   // the schematic is already in: it does not slide in again
+    m.classList.add('phased'); m.classList.toggle('phase-scan', p === 'scan'); m.classList.toggle('phase-locked', p === 'locked'); m.classList.toggle('phase-trace', p === 'trace');
     renderBadge();
     var t0 = performance.now();   // the picture, the reticles and the setup outline follow the panels as they resize
     (function follow() { positionTags(); if (SETUP.open) renderSetup(CAM.status); if (performance.now() - t0 < 800) requestAnimationFrame(follow); })();
   }
   function renderBadge() {
     // Only around the careful first read: a few steady words that change with the step, never a ticking count.
-    var inc = state.incoming, early = PHASE.now === 'scan' || PHASE.now === 'trace', reading = early && !!(inc && inc.careful);
+    var inc = state.incoming, early = PHASE.now === 'scan' || PHASE.now === 'trace', reading = early && (!!REVEAL || !!(inc && inc.careful));
     var gate = PHASE.now === 'scan' && !reading && !HOME.open && !HOME.wait && !SETUP.open && !!state.frames && state.source === 'camera';
     var show = reading || gate;
     els.phaseBadge.hidden = !show; if (!show) return;
     var t;
     if (!reading) t = state.hold ? 'Got it' : GATE.ok ? 'Hold still · ' + Math.max(1, Math.ceil(GATE.left / 1000)) : (GATE.msg || 'Looking for a circuit');
-    else t = inc.tracing ? 'Tracing' : 'Reading…';
+    else t = REVEAL ? 'Tracing' : 'Reading…';
     if (els.phaseBadge.textContent !== t) els.phaseBadge.textContent = t;
   }
 
@@ -1589,7 +1604,7 @@
   // The faint box around the circuit, on the overlay. It eases to where the circuit is; while the picture is held it
   // is drawn where it was held, and it flashes once when the picture is taken.
   function drawGate(ctx, m, dpr, ts) {
-    var b = PHASE.now === 'scan' && !HOME.open && !SETUP.open ? (state.hold ? GATE.held : GATE.box) : null;
+    var b = (PHASE.now === 'scan' || PHASE.now === 'trace') && !HOME.open && !SETUP.open ? (state.hold ? GATE.held : GATE.box) : null;
     if (!b) { GATE.shown = null; return false; }
     var g = GATE.shown;
     if (!g) g = GATE.shown = { x0: b.x0, y0: b.y0, x1: b.x1, y1: b.y1 };
@@ -1628,6 +1643,7 @@
     var now = Date.now(), t = thumbOf();
     var motion = LV.last ? diff(t, LV.last) : 99;
     LV.last = t;
+    if (PHASE.now === 'trace') return;   // the held picture is being traced
     if (PHASE.now === 'scan') { gateTick(now); return; }   // the first read waits for the whole circuit to hold still
     if (motion > 5) {
       LV.stillSince = now; setStale(true);
@@ -1743,12 +1759,17 @@
         }
         var first = careful && PHASE.now === 'scan';
         if (first) {   // the answer is complete: now the line traces what it confirmed, then the schematic is drawn
-          state.incoming.tracing = true; inkStart(shot, circuit, snap); renderBadge();
+          // The schematic is laid out now and shown large beside the camera, empty: each part appears on it the moment the
+          // line reaches that part in the picture, and each wire once both of its ends are there.
+          state.incoming = null;
+          applyResult(r, shot, opts);
+          REVEAL = { ids: {} }; els.paper.classList.add('tracing'); revealApply();
+          setPhase('trace'); inkStart(shot, circuit, snap); renderBadge();
           return inkFinish().then(function () {
-            state.incoming = null;
-            if (PHASE.now !== 'scan') { inkStop(); applyResult(r, shot, opts); return; }   // frozen meanwhile
-            inkStop(); applyResult(r, shot, opts);
-            handOff(function () { if (state.hold && !state.frozen) freeze({ keep: true }); });   // the camera stays on this picture: edit it, read the notes
+            revealEnd(); inkStop();
+            if (PHASE.now !== 'trace') return;   // frozen meanwhile
+            setPhase('locked');
+            if (state.hold && !state.frozen) freeze({ keep: true });   // the camera stays on this picture: edit it, read the notes
             hudLog('✓ locked · <b>' + comps().filter(function (c) { return !isNet(c); }).length + '</b> parts · <b>' + wires().length + '</b> wires · ' + ((last.ms || 0) / 1000).toFixed(1) + ' s', 'ok');
           });
         }
@@ -1912,7 +1933,7 @@
   function freeze(o) {
     var keep = !!(o && o.keep);   // keep: the picture on screen is the one to freeze (the held picture of a first read)
     if (state.frozen || !state.frames || SETUP.open || HOME.open || HOME.wait) return;
-    state.frozen = true; state.hold = false; GATE.held = null; if (PHASE.now === 'scan') { inkStop(); setPhase('locked'); }
+    state.frozen = true; state.hold = false; GATE.held = null; if (PHASE.now === 'scan' || PHASE.now === 'trace') { inkStop(); revealEnd(); setPhase('locked'); }
     els.zoomBar.hidden = true; hudLog('■ frozen · edit mode');
     els.liveControls.hidden = true; els.frozenControls.hidden = false;
     setEditable(true);
@@ -1954,6 +1975,7 @@
     els.tags.innerHTML = '';
     LV.scanned = null; clearDesc(); state.confidence = 0;
     GATE.blocked = null; if (state.hold && !state.busy) release();
+    if (REVEAL) { revealEnd(); inkStop(); release(); }   // started over while the line was tracing
     renderPaper(); renderMeta(); renderHud(); setPhase('scan');
   }
   // ---------- the conversation under the schematic: a question gets an answer, a request for a change changes the schematic
@@ -2120,6 +2142,7 @@
         if (g) { g.setAttribute('data-key', l._key); if (k) g.classList.add(k); }
       });
     }
+    if (REVEAL) revealApply();   // a redraw during the trace keeps showing only what the line has reached
     var problems = d ? d.problems : [];
     els.problems.hidden = !problems.length || !!inc;   // half-arrived wires are not problems yet
     els.problems.textContent = problems.join(' · ');

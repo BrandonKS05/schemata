@@ -325,6 +325,7 @@ main.phase-scan .controls .help { display: none; }
 main.phase-scan .controls { justify-content: center; }
 main.phase-locked { grid-template-columns: minmax(0, 26fr) minmax(0, 74fr); gap: 16px; }
 main.phase-locked .result { animation: padIn .9s ease both; }
+main.phase-locked.after-trace .result { animation: none; }
 @keyframes padIn { from { opacity: 0; transform: translateX(24px); } }
 main.phase-locked .controls .help { display: none; }
 main.phase-locked .controls { padding: 10px 12px; justify-content: center; }
@@ -344,7 +345,18 @@ main.phased .hud, main.phased .hud-log { display: none !important; }
 .paper.intro svg polyline.wire, .paper.intro svg circle, .paper.intro svg g.comp, .paper.intro svg g.lbl, .paper.intro svg g.free { animation: wireIn 1.4s ease both; }
 @keyframes wireIn { from { opacity: 0; } }
 .paper svg g.comp, .paper svg g.lbl { transition: opacity .45s ease; }
-.paper.intro svg g.wait { opacity: 0; animation: none; }
+/* while the line traces: the schematic is large and empty, and each part pops in as the line reaches it */
+.paper.tracing svg .wait, .paper.tracing svg > circle, .paper.tracing svg g.free { opacity: 0; animation: none; }
+.paper svg .pop { animation: popIn .55s cubic-bezier(.2,.9,.3,1) both; }
+.paper svg polyline.wire.pop { animation: wireIn .5s ease both; }
+@keyframes popIn { from { opacity: 0; } 40% { opacity: 1; } }
+main.phase-trace { grid-template-columns: minmax(0, 38fr) minmax(0, 62fr); gap: 16px; }
+main.phase-trace .result { animation: padIn .6s ease both; }
+main.phase-trace .controls .help { display: none; }
+main.phase-trace .controls { padding: 10px 12px; justify-content: center; }
+main.phase-trace .vf-zoom #zoomLabel, main.phase-trace .vf-zoom input { display: none; }
+main.phase-trace .tag .lab { font-size: 10px; }
+@media (max-width: 899px) { main.phase-trace { grid-template-columns: minmax(0, 1fr); } }
 
 /* reticles only on real parts: complex parts get a larger bracket, every part a short label */
 .tag.big .ret { left: -26px; top: -26px; width: 52px; height: 52px;

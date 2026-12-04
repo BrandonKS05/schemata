@@ -204,7 +204,7 @@ npm install
 npm start          # Electron app, loads ANTHROPIC_API_KEY from .env.local when present
 npm run dev        # plain local server on http://localhost:3457 (browser only; no Desk View there)
 npm run build:mac  # dmg + zip into dist/ (no unpacked app is left behind, so Spotlight lists the app once)
-npm run install:mac  # build, then replace /Applications/Schemata.app with it and open it
+npm run install:mac  # build, then replace /Applications/Schemata.app with it and open it (in the background)
 npm test           # the JS tests, then the camera helper's selftest and seentest (macOS only; skipped elsewhere)
 ```
 
@@ -212,6 +212,13 @@ npm test           # the JS tests, then the camera helper's selftest and seentes
 `native/deskview.swift` is newer, runs `deskview selftest`, and runs `deskview seentest` on `tests/fixtures/desk-page.jpg`
 (a drawn sheet on a desk, made by `swift tests/fixtures/make-desk-page.swift tests/fixtures/desk-page.jpg`), which must
 find the page. The LaTeX exporter's tests have their own CI job.
+
+**One app.** `/Applications/Schemata.app` is the master build: main with every local `worktree-*` branch merged in
+(`npm run app:master`, `scripts/app-master.js`; a branch that conflicts is left out and named in `.git/schemata-apps.log`).
+`npm run app:hooks` installs a post-commit hook that rebuilds it in the background after each commit in any checkout;
+it never opens or restarts the app: an open one is updated once it is quit. Builds and installs open the app with
+`open -g`, behind whatever is in front. A checkout's own app (`npm run app`, `npm run install:mac:side`, "Schemata
+(<branch>)") is switched off; `SCHEMATA_ALLOW_SIDE_APPS=1` turns it back on.
 
 Copy `.env.example` to `.env.local` for development. `MOCK_ANALYSIS=1` returns `public/sample.json`
 without calling the API. The packaged app ignores `CLAUDE_MODEL` / `CLAUDE_EFFORT` from the shell

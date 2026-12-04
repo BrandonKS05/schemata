@@ -1,5 +1,6 @@
 'use strict';
-// Puts this checkout into its own app, "Schemata (<variant>)", as fast as it can:
+// Puts a checkout into an app as fast as it can. app-master.js uses it for the one real app (SCHEMATA_REAL); a
+// checkout's own app, "Schemata (<variant>)", is switched off unless SCHEMATA_ALLOW_SIDE_APPS=1 (see below):
 //  - quick (a few seconds): the app is installed and only app code changed (electron/, lib/, api/, public/), so
 //    those folders are copied into the installed app, it is signed again with the same local certificate (the
 //    camera permission stays) and restarted if it was open;
@@ -23,6 +24,13 @@ const t0 = Date.now();
 const log = (m) => console.log(`app: ${m}`);
 
 const REAL = !!process.env.SCHEMATA_REAL;
+// A per-checkout app, "Schemata (<branch>)", is switched off: there is one app only, the master build, which
+// scripts/app-master.js makes by calling this with SCHEMATA_REAL. SCHEMATA_ALLOW_SIDE_APPS=1 turns it back on.
+if (!REAL && process.env.SCHEMATA_ALLOW_SIDE_APPS !== '1') {
+  console.error('app: per-checkout apps are switched off; there is one app, /Applications/Schemata.app, rebuilt from main\n'
+    + 'and every worktree-* branch after each commit (npm run app:master). SCHEMATA_ALLOW_SIDE_APPS=1 overrides.');
+  process.exit(1);
+}
 let variant = REAL ? 'master' : process.env.SCHEMATA_VARIANT;
 if (!variant) {
   try { variant = execFileSync('git', ['rev-parse', '--abbrev-ref', 'HEAD'], { cwd: ROOT }).toString().trim(); } catch (e) { variant = ''; }

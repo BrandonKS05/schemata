@@ -369,32 +369,37 @@ main.phase-locked .tag .lab { display: none; }
 /* the line that carries a part from the camera to the schematic */
 .fly { position: fixed; inset: 0; z-index: 30; pointer-events: none; width: 100vw; height: 100vh; }
 
-/* ---- The Desk View set-up screen: fills the window, espresso, no camera picture. One column: the 3D lid view (the
-   laptop, the patch of desk its camera sees, where the page goes), the angle and its bar, the three checks, Start.
-   Short wide windows put the view beside the checks. The column scrolls if the window is too small for it. */
+/* ---- The Desk View set-up screen: fills the window, espresso, no camera picture. The 3D view is the screen: the
+   laptop at its real angle, what its camera sees, the page (or the place for one) and the person at the desk, with
+   the angle and its bar right under it. The three checks and Start sit in a slim panel at the side (under the view on
+   narrow windows). */
 .viewfinder.home { position: fixed; inset: 0; z-index: 40; aspect-ratio: auto; border-radius: 0; height: auto; min-height: 0; background: var(--espresso); }
 main.phase-scan .viewfinder.home { height: auto; min-height: 0; }   /* the scan layout's fixed height left a black band */
 .viewfinder.home canvas#frame { visibility: hidden; }   /* the camera still runs (the checks read it), unseen */
-.home { position: absolute; inset: 0; z-index: 6; color: var(--text); background: radial-gradient(ellipse 80% 60% at 50% 38%, #2A2119, var(--espresso)); }
+.home { position: absolute; inset: 0; z-index: 6; color: var(--text); background: radial-gradient(ellipse 70% 70% at 38% 50%, #2C231B, var(--espresso)); }
 .home[hidden] { display: none; }
 .home-chrome { position: absolute; left: 0; right: 0; top: 0; z-index: 2; height: var(--chrome-h); display: flex; align-items: center; padding: 0 20px 0 max(20px, var(--chrome-left)); -webkit-app-region: drag; }
 .home-chrome .brand { color: var(--brown-light); font-size: 14px; }
 .home-chrome .brand svg { color: currentColor; }
-.home-scroll { position: absolute; inset: 0; overflow-y: auto; overscroll-behavior: contain; display: grid; padding: var(--chrome-h) 20px 20px; }
-.home-card { place-self: center; width: min(560px, 100%); display: flex; flex-direction: column; gap: 18px; }
-.home-card h2 { margin: 0; font-size: 26px; line-height: 1.15; font-weight: 700; letter-spacing: -.01em; text-align: center; }
-.home-lid { margin: 0; display: flex; flex-direction: column; align-items: center; gap: 10px; }
-.viewfinder .home-lid-view { position: static; display: block; width: 100%; height: clamp(150px, 34vh, 380px); }   /* not one of the picture canvases */
-.home-lid.no-sensor .home-lid-view, .home-lid.no-sensor .home-meter { opacity: .35; }
-.home-lid-readout { display: flex; align-items: baseline; justify-content: center; flex-wrap: wrap; gap: 4px 12px; min-height: 1.4em; text-align: center; }
-.home-deg { font: 700 17px ui-monospace, "SF Mono", Menlo, monospace; color: var(--amber); font-variant-numeric: tabular-nums; }
-.home-lid-hint { font-size: 15px; color: var(--amber); }
+.home-layout { position: absolute; inset: var(--chrome-h) 0 0 0; display: grid; grid-template-columns: minmax(0, 1fr) clamp(300px, 28vw, 380px); }
+/* the view */
+.home-lid { margin: 0; min-width: 0; min-height: 0; display: flex; flex-direction: column; padding: 0 12px 22px 20px; }
+.home-stage { position: relative; flex: 1; min-height: 0; }
+.viewfinder .home-lid-view { position: absolute; inset: 0; display: block; width: 100%; height: 100%; }   /* not one of the picture canvases */
+.home-lid.no-sensor .home-stage, .home-lid.no-sensor .home-meter { opacity: .35; }
+.home-lid-hud { flex: none; display: flex; flex-direction: column; align-items: center; gap: 12px; padding-top: 6px; }
+.home-lid-readout { display: flex; align-items: baseline; justify-content: center; flex-wrap: wrap; gap: 4px 14px; min-height: 1.4em; text-align: center; }
+.home-deg { font: 700 30px/1 ui-monospace, "SF Mono", Menlo, monospace; color: var(--amber); font-variant-numeric: tabular-nums; letter-spacing: -.02em; }
+.home-lid-hint { font-size: 17px; color: var(--amber); }
 .home-lid-readout.ok .home-deg, .home-lid-readout.ok .home-lid-hint { color: var(--green); }
 .home-lid-readout.bad .home-deg, .home-lid-readout.bad .home-lid-hint { color: #E07A62; }
 /* how close the angle is to 90°: the bar fills and turns from red through yellow to green, darkest green at 90° */
-.home-meter { position: relative; width: min(340px, 100%); height: 10px; border-radius: 999px; background: rgba(var(--cream-rgb),.1); box-shadow: inset 0 0 0 1px rgba(var(--cream-rgb),.08); overflow: hidden; }
+.home-meter { position: relative; width: min(480px, 90%); height: 12px; border-radius: 999px; background: rgba(var(--cream-rgb),.1); box-shadow: inset 0 0 0 1px rgba(var(--cream-rgb),.08); overflow: hidden; }
 .home-meter-fill { position: absolute; left: 0; top: 0; bottom: 0; width: 4%; border-radius: 999px; background: rgb(196,80,58); }   /* moved every frame with the 3D view: no transition */
-.home-steps { display: flex; flex-direction: column; gap: 14px; width: min(440px, 100%); align-self: center; }
+/* the panel */
+.home-side { min-height: 0; overflow-y: auto; overscroll-behavior: contain; display: flex; flex-direction: column; justify-content: center; gap: 22px; padding: 24px 26px 28px; border-left: 1px solid rgba(var(--cream-rgb),.08); background: rgba(var(--scrim-rgb),.45); }
+.home-side h2 { margin: 0; font-size: 22px; line-height: 1.2; font-weight: 700; letter-spacing: -.01em; }
+.home-steps { display: flex; flex-direction: column; gap: 16px; }
 .home-row { display: flex; align-items: flex-start; gap: 12px; }
 .home-row > div { flex: 1; min-width: 0; }
 .home-tick { flex: none; margin-top: 1px; }
@@ -404,12 +409,12 @@ main.phase-scan .viewfinder.home { height: auto; min-height: 0; }   /* the scan 
 .home-row.ok .home-tick circle { fill: var(--green); stroke: var(--green); }
 .home-row.ok .home-tick path { opacity: 1; }
 .home-row.warn .home-tick circle { stroke: var(--amber); }
-.home-row b { display: block; font-size: 15.5px; font-weight: 650; }
-.home-row span { display: block; font-size: 14px; line-height: 1.38; color: var(--muted); }
+.home-row b { display: block; font-size: 15px; font-weight: 650; }
+.home-row span { display: block; font-size: 13.5px; line-height: 1.38; color: var(--muted); }
 .home-row.warn div span { color: var(--amber); }
 .home-row.ok div span { color: var(--green); }
-.home-actions { display: flex; flex-direction: column; align-items: stretch; gap: 8px; width: min(440px, 100%); align-self: center; margin-top: 4px; }
-.home-start { padding: 12px 22px; border: 1.5px solid var(--brown); border-radius: 11px; background: var(--brown); color: var(--cream); font-size: 19px; line-height: 1.2; font-weight: 700; cursor: pointer; box-shadow: 0 6px 22px rgba(var(--scrim-rgb),.45); transition: background .2s, border-color .2s, color .2s; }
+.home-actions { display: flex; flex-direction: column; align-items: stretch; gap: 8px; }
+.home-start { padding: 12px 22px; border: 1.5px solid var(--brown); border-radius: 11px; background: var(--brown); color: var(--cream); font-size: 18px; line-height: 1.2; font-weight: 700; cursor: pointer; box-shadow: 0 6px 22px rgba(var(--scrim-rgb),.45); transition: background .2s, border-color .2s, color .2s; }
 .home-start:hover:not(:disabled) { background: #765A42; border-color: #765A42; }
 .home-start:active:not(:disabled) { transform: scale(.985); }
 .home-start:focus-visible { outline: 2px solid var(--brown-light); outline-offset: 3px; }
@@ -418,18 +423,14 @@ main.phase-scan .viewfinder.home { height: auto; min-height: 0; }   /* the scan 
 .home-anyway { align-self: center; padding: 2px 6px; border: 0; background: none; color: rgba(var(--cream-rgb),.75); font-size: 13px; text-decoration: underline; text-underline-offset: 2px; cursor: pointer; }
 .home-anyway:hover { color: var(--cream); }
 .home-anyway[hidden] { display: none; }
-/* wide but short: the view on the left, the checks and Start on the right */
-@media (min-width: 900px) and (max-height: 760px) {
-  .home-card { width: min(980px, 100%); display: grid; grid-template-columns: 1.15fr 1fr; grid-template-rows: auto auto 1fr; column-gap: 40px; row-gap: 16px; align-items: start; }
-  .home-card h2 { grid-column: 1 / -1; }
-  .home-lid { grid-row: 2 / 4; }
-  .viewfinder .home-lid-view { height: clamp(150px, 46vh, 360px); }
-  .home-steps, .home-actions { width: 100%; }
+/* narrow: the view on top (most of the height), the panel under it; the whole screen scrolls if it must */
+@media (max-width: 859.98px) {
+  .home-layout { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(260px, 62vh) auto; overflow-y: auto; overscroll-behavior: contain; }
+  .home-lid { padding: 0 12px 16px; }
+  .home-deg { font-size: 24px; }
+  .home-lid-hint { font-size: 15px; }
+  .home-side { overflow: visible; justify-content: flex-start; border-left: 0; border-top: 1px solid rgba(var(--cream-rgb),.08); padding: 20px 20px 24px; gap: 18px; }
 }
-@media (max-height: 620px) and (max-width: 899.98px) {
-  .home-card { gap: 12px; }
-  .home-card h2 { font-size: 21px; }
-  .viewfinder .home-lid-view { height: clamp(110px, 26vh, 200px); }
-  .home-steps { gap: 9px; }
-  .home-row span { font-size: 13px; }
+@media (max-width: 859.98px) and (max-height: 640px) {
+  .home-layout { grid-template-rows: minmax(220px, 56vh) auto; }
 }

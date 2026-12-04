@@ -32,7 +32,14 @@ with the right values in 10–16 s, medium took about 30 s, and Sonnet misread a
    be read while this screen shows, since the picture has the room and you in it. The **Desk** button
    beside the zoom brings it back.
    **Scan layout.** Until the first drawing is read the camera fills the window and there is no
-   schematic. The first read of a drawing is careful: the model thinks it through first (`careful` in the
+   schematic. First the whole circuit has to be in view: a faint box with corner marks follows the
+   circuit (its biggest connected piece of ink plus every piece touching it, so writing set apart from
+   the drawing stays outside), and the pill says what is missing (*Show the whole circuit*, *Move closer*)
+   or counts down *hold still · 3, 2, 1*. Any movement of the page or the box starts the 3 s over. Then the
+   box flashes once, softly, and the picture is held: frames stop, and the read, the line and the camera's
+   zoom all stay on that picture and inside that box. After the hand-off the held picture becomes the
+   frozen one (editing and the notes on it); **Start over** goes back to the live camera. The first read
+   is careful: the model thinks it through first (`careful` in the
    request: effort `CAREFUL_EFFORT`, default medium, with adaptive thinking), and nothing is drawn on the
    camera until its whole answer is in; a small pill only says *Analyzing the circuit · 12 s*, then how
    many parts and wires it has found. Then a brown line traces, slowly (a page takes 6 to 11 s), only the

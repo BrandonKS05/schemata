@@ -173,11 +173,11 @@
   }
   var framePending = false;
   function takeFrame(source) {
-    if (state.frozen || framePending) return;
+    if (state.frozen || state.hold || framePending) return;   // hold: the picture of a first read stays put while it is read and traced
     framePending = true;
     createImageBitmap(source).then(function (bmp) {
       framePending = false;
-      if (state.frozen) { bmp.close(); return; }
+      if (state.frozen || state.hold) { bmp.close(); return; }
       if (state.bitmap) state.bitmap.close();
       state.bitmap = bmp;
       if (state.frames === 0) cameraMessage(null);
@@ -915,8 +915,8 @@
     var fresh = !(state.frozen && TR.frozenOk && !resized) && ts - TR.computed >= (state.busy ? 150 : 110);
     if (fresh) { traceOnce(bw, bh, dpr); TR.computed = ts; TR.frozenOk = state.frozen; }
     inkTick(ts); follow();
-    if (fresh || INK.on || INK.fade > 0 || TR.inkWas) drawOverlay(ts, bw, bh, dpr);
-    TR.inkWas = INK.on || INK.fade > 0;
+    if (fresh || INK.on || INK.fade > 0 || TR.inkWas || GATE.shown) drawOverlay(ts, bw, bh, dpr);
+    TR.inkWas = INK.on || INK.fade > 0 || !!GATE.shown;
     if (ts - HUD.tick > 200) { HUD.tick = ts; hudTick(ts); renderBadge(); }
   }
   function traceOnce(bw, bh, dpr) {
@@ -951,6 +951,7 @@
   function drawOverlay(ts, bw, bh, dpr) {
     var ctx = TR.ctx || (TR.ctx = els.overlay.getContext('2d')), m = TR.map; if (!m) return;
     ctx.clearRect(0, 0, bw, bh);
+    drawGate(ctx, m, dpr, ts);
     if (INK.on || INK.fade > 0) drawInk(ctx, m, dpr);
   }
   function ring(c, shot) {
@@ -971,20 +972,13 @@
   // A copy of the tracer's skeleton of the frame being read, kept until the model's answer is in.
   function inkSnap() {
     var tr = TR.tracer; if (!tr || !tr.count) return null;
-    return { W: tr.W, H: tr.H, sk: new Uint8Array(tr.skel) };
+    var W = tr.W, H = tr.H, sk = new Uint8Array(tr.skel), b = GATE.held;
+    if (b) for (var y = 0; y < H; y++) for (var x = 0; x < W; x++)   // nothing outside the circuit's box is ever traced
+      if (x < b.x0 * W || x > b.x1 * W || y < b.y0 * H || y > b.y1 * H) sk[y * W + x] = 0;
+    return { W: W, H: H, sk: sk };
   }
-  // The skeleton to trace on: the live one if the page has not moved since the frame was read (it lines up with what
-  // is on screen now), else the copy of the frame that was read.
-  function inkSkel(snap) {
-    var tr = TR.tracer; if (!snap) return null;
-    if (!tr || !tr.count || tr.W !== snap.W || tr.H !== snap.H) return snap;
-    var W = snap.W, H = snap.H, a = snap.sk, b = tr.skel, tot = 0, hit = 0;
-    for (var y = 2; y < H - 2; y++) for (var x = 2; x < W - 2; x++) {
-      var i = y * W + x; if (!a[i]) continue; tot++;
-      search: for (var dy = -2; dy <= 2; dy++) for (var dx = -2; dx <= 2; dx++) if (b[i + dy * W + dx]) { hit++; break search; }
-    }
-    return tot && hit / tot > 0.6 ? { W: W, H: H, sk: new Uint8Array(b) } : snap;
-  }
+  // The skeleton to trace on: the copy of the held picture that was read (the picture does not change while it is held).
+  function inkSkel(snap) { return snap; }
   var INKBUF = { n: 0, d: null, p: null, s: null, gen: 0 };
   // The cheapest path along the ink from any pixel in `from` to any in `to` (pixel indices). A step on the ink costs 1,
   // a step off it 6, so the small gaps of a hand-drawn line are bridged but a path never wanders across blank paper.
@@ -1170,6 +1164,13 @@
     if (INK.on && INK.head && m && box.width) {
       ts = 1.4;
       var hx = (m.ox + (INK.head[0] + .5) / INK.W * m.dw) / dpr, hy = (m.oy + (INK.head[1] + .5) / INK.H * m.dh) / dpr;
+      var gb = GATE.held;   // the camera never looks outside the circuit's box
+      if (gb) {
+        var vw = box.width / ts, vh = box.height / ts;
+        var bx0 = (m.ox + gb.x0 * m.dw) / dpr, bx1 = (m.ox + gb.x1 * m.dw) / dpr, by0 = (m.oy + gb.y0 * m.dh) / dpr, by1 = (m.oy + gb.y1 * m.dh) / dpr;
+        hx = bx1 - bx0 <= vw ? (bx0 + bx1) / 2 : clamp(hx, bx0 + vw / 2, bx1 - vw / 2);
+        hy = by1 - by0 <= vh ? (by0 + by1) / 2 : clamp(hy, by0 + vh / 2, by1 - vh / 2);
+      }
       tx = clamp(box.width / 2 - ts * hx, box.width - ts * box.width, 0); ty = clamp(box.height / 2 - ts * hy, box.height - ts * box.height, 0);
     }
     var k = 0.045;
@@ -1181,7 +1182,7 @@
 
   // ---------- the hand-off: the camera steps aside and the schematic is drawn from it. First the wires fade in, then
   // each part's target box is carried across, left to right, and the part appears where it lands.
-  function handOff() {
+  function handOff(done) {
     setPhase('locked');
     var ids = (state.tags || []).slice().sort(function (a, b) { return a.sx - b.sx; }).map(function (t) { return t.id; });
     var mine = {}; ids.forEach(function (id) { mine[id] = true; });
@@ -1193,7 +1194,7 @@
         setTimeout(function () { $$('g.comp, g.lbl', els.paper).forEach(function (g) { if (g.getAttribute('data-id') === id) g.classList.remove('wait'); }); }, 470);
       }, 1500 + i * 320);
     });
-    setTimeout(function () { els.paper.classList.remove('intro'); $$('.wait', els.paper).forEach(function (g) { g.classList.remove('wait'); }); }, 1500 + ids.length * 320 + 900);
+    setTimeout(function () { els.paper.classList.remove('intro'); $$('.wait', els.paper).forEach(function (g) { g.classList.remove('wait'); }); if (done) done(); }, 1500 + ids.length * 320 + 900);
   }
 
   // ---------- the carry line: from a part's reticle in the camera to its symbol in the schematic
@@ -1243,10 +1244,13 @@
   }
   function renderBadge() {
     // Only during the careful first read: a quiet line saying what the model is doing, while the camera stays clean.
-    var inc = state.incoming, show = PHASE.now === 'scan' && !!(inc && inc.careful);
+    var inc = state.incoming, reading = PHASE.now === 'scan' && !!(inc && inc.careful);
+    var gate = PHASE.now === 'scan' && !reading && !HOME.open && !HOME.wait && !SETUP.open && !!state.frames && state.source === 'camera';
+    var show = reading || gate;
     els.phaseBadge.hidden = !show; if (!show) return;
     var t;
-    if (inc.tracing) {
+    if (!reading) t = state.hold ? 'Holding this picture' : GATE.ok ? 'Circuit found · hold still · ' + Math.max(1, Math.ceil(GATE.left / 1000)) : (GATE.msg || 'Looking for a circuit');
+    else if (inc.tracing) {
       var shown = Object.keys(INK.parts).filter(function (id) { return INK.parts[id].shown; }).length;
       t = 'Tracing the confirmed wires · ' + shown + ' of ' + INK.total + ' part' + (INK.total === 1 ? '' : 's');
     } else {
@@ -1299,6 +1303,96 @@
     while (els.hudLog.children.length > 3) els.hudLog.firstChild.remove();
   }
 
+  // ---------- the gate: before the first read of a drawing, the whole circuit must be in view, big enough, and hold
+  // still for 3 s. A faint box marks the circuit (its wires and symbols, not the writing around it); any movement
+  // starts the 3 s over. Then the box flashes once, softly, the picture is held (frames stop), and the read and the
+  // line both work on that held picture, never outside the box.
+  var GATE = { box: null, raw: null, anchor: null, since: 0, ok: false, msg: '', left: 0, held: null, shown: null, flashAt: 0, blocked: null };
+  var GATE_MS = 3000;
+  // The circuit's box, in fractions of the frame: the largest connected piece of ink, plus every piece that touches
+  // it or what has been added so far (within a small gap). Words written apart from the drawing stay outside.
+  function circuitBox(tr) {
+    var W = tr.W, H = tr.H, n = W * H, sk = tr.skel, seen = new Uint8Array(n), q = new Int32Array(n), list = [], big = null;
+    for (var i = 0; i < n; i++) {
+      if (!sk[i] || seen[i]) continue;
+      var h = 0, t = 0, x0 = W, y0 = H, x1 = 0, y1 = 0; q[t++] = i; seen[i] = 1;
+      while (h < t) {
+        var p = q[h++], x = p % W, y = (p / W) | 0;
+        if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y;
+        for (var dy = -1; dy <= 1; dy++) for (var dx = -1; dx <= 1; dx++) {
+          var nx = x + dx, ny = y + dy; if ((!dx && !dy) || nx < 0 || ny < 0 || nx >= W || ny >= H) continue;
+          var k = ny * W + nx; if (sk[k] && !seen[k]) { seen[k] = 1; q[t++] = k; }
+        }
+      }
+      if (t < 10) continue;
+      var c = { n: t, x0: x0, y0: y0, x1: x1, y1: y1, d: Math.hypot(x1 - x0, y1 - y0) };
+      list.push(c); if (!big || c.d > big.d) big = c;
+    }
+    if (!big || big.d < W * 0.15) return null;
+    var u = { x0: big.x0, y0: big.y0, x1: big.x1, y1: big.y1 }, m = W * 0.03, inn = [big], grew = true;
+    for (var pass = 0; pass < 4 && grew; pass++) {
+      grew = false;
+      list.forEach(function (c) {
+        if (inn.indexOf(c) >= 0 || c.x1 < u.x0 - m || c.x0 > u.x1 + m || c.y1 < u.y0 - m || c.y0 > u.y1 + m) return;
+        inn.push(c); grew = true;
+        u.x0 = Math.min(u.x0, c.x0); u.y0 = Math.min(u.y0, c.y0); u.x1 = Math.max(u.x1, c.x1); u.y1 = Math.max(u.y1, c.y1);
+      });
+    }
+    var e = W * 0.012, pad = W * 0.03;
+    return {
+      edge: u.x0 < e || u.y0 < e || u.x1 > W - 1 - e || u.y1 > H - 1 - e,
+      small: (u.x1 - u.x0) * (u.y1 - u.y0) < W * H * 0.1 && Math.max((u.x1 - u.x0) / W, (u.y1 - u.y0) / H) < 0.4,
+      box: { x0: Math.max(0, u.x0 - pad) / W, y0: Math.max(0, u.y0 - pad) / H, x1: Math.min(W, u.x1 + pad) / W, y1: Math.min(H, u.y1 + pad) / H }
+    };
+  }
+  function boxMoved(a, b) { return Math.abs(a.x0 - b.x0) > 0.035 || Math.abs(a.x1 - b.x1) > 0.035 || Math.abs(a.y0 - b.y0) > 0.035 || Math.abs(a.y1 - b.y1) > 0.035; }
+  function gateTick(now, motion, thumb) {
+    if (state.busy || state.hold || SETUP.open) return;
+    var c = TR.tracer && TR.tracer.count ? circuitBox(TR.tracer) : null;
+    GATE.box = c ? c.box : null;
+    var why = !c ? 'Looking for a circuit' : c.edge ? 'Show the whole circuit' : c.small ? 'Move closer · the circuit is small' : '';
+    if (!why && GATE.blocked) { if (diff(thumb, GATE.blocked) <= 4) why = 'No circuit read here · move the page'; else GATE.blocked = null; }
+    if (why || motion > 5 || !GATE.anchor || boxMoved(GATE.anchor, c.box)) { GATE.since = now; GATE.anchor = c ? c.box : null; }   // still again from now
+    GATE.ok = !why; GATE.msg = why; GATE.left = why ? GATE_MS : Math.max(0, GATE_MS - (now - GATE.since));
+    if (GATE.ok && GATE.left <= 0 && state.live && now - LV.failedAt >= 8000) holdAndRead();
+    renderBadge();
+  }
+  // Hold the picture (the stacked still when there is one, so the read gets the sharpest copy), flash the box, read.
+  function holdAndRead() {
+    state.hold = true; GATE.held = GATE.box; GATE.flashAt = performance.now(); renderBadge();
+    withStill(function () {
+      if (!state.hold) return;
+      if (useStill()) renderFrame();
+      setTimeout(function () { if (state.hold && PHASE.now === 'scan' && !state.frozen) scan({ live: true, thumb: thumbOf() }); else release(); }, 750);   // after the flash
+    });
+  }
+  function release() { state.hold = false; GATE.held = null; GATE.anchor = null; GATE.since = Date.now(); renderBadge(); }
+  // The faint box around the circuit, on the overlay. It eases to where the circuit is; while the picture is held it
+  // is drawn where it was held, and it flashes once when the picture is taken.
+  function drawGate(ctx, m, dpr, ts) {
+    var b = PHASE.now === 'scan' && !HOME.open && !SETUP.open ? (state.hold ? GATE.held : GATE.box) : null;
+    if (!b) { GATE.shown = null; return false; }
+    var g = GATE.shown;
+    if (!g) g = GATE.shown = { x0: b.x0, y0: b.y0, x1: b.x1, y1: b.y1 };
+    else ['x0', 'y0', 'x1', 'y1'].forEach(function (k) { g[k] += (b[k] - g[k]) * 0.2; });
+    var x = m.ox + g.x0 * m.dw, y = m.oy + g.y0 * m.dh, w = (g.x1 - g.x0) * m.dw, h = (g.y1 - g.y0) * m.dh;
+    var a = state.hold ? (INK.on ? 0.3 : 0.45) : GATE.ok ? 0.28 + 0.3 * (1 - GATE.left / GATE_MS) : 0.16;   // firmer as the 3 s pass
+    var f = state.hold && GATE.flashAt ? (ts - GATE.flashAt) / 700 : 1, flash = f >= 0 && f < 1 ? Math.sin(Math.PI * f) : 0;
+    ctx.save();
+    if (flash) { ctx.fillStyle = 'rgba(255,236,214,' + (0.14 * flash).toFixed(3) + ')'; ctx.fillRect(x, y, w, h); }
+    ctx.strokeStyle = 'rgba(214,170,128,' + Math.min(1, a * 0.5 + flash * 0.4).toFixed(3) + ')'; ctx.lineWidth = dpr;
+    ctx.strokeRect(x + .5, y + .5, w, h);
+    var L = Math.min(18 * dpr, w / 4, h / 4);   // corner brackets
+    ctx.strokeStyle = 'rgba(214,170,128,' + Math.min(1, a + flash * 0.4).toFixed(3) + ')'; ctx.lineWidth = 2 * dpr; ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(x, y + L); ctx.lineTo(x, y); ctx.lineTo(x + L, y);
+    ctx.moveTo(x + w - L, y); ctx.lineTo(x + w, y); ctx.lineTo(x + w, y + L);
+    ctx.moveTo(x + w, y + h - L); ctx.lineTo(x + w, y + h); ctx.lineTo(x + w - L, y + h);
+    ctx.moveTo(x + L, y + h); ctx.lineTo(x, y + h); ctx.lineTo(x, y + h - L);
+    ctx.stroke(); ctx.restore();
+    return true;
+  }
+
   // ---------- live reading: send the frame whenever the view holds still and looks new
   var LV = { last: null, scanned: null, stillSince: 0, failedAt: 0, canvas: document.createElement('canvas'), ctx: null };
   LV.canvas.width = 48; LV.canvas.height = 36;
@@ -1315,6 +1409,7 @@
     var now = Date.now(), t = thumbOf();
     var motion = LV.last ? diff(t, LV.last) : 99;
     LV.last = t;
+    if (PHASE.now === 'scan') { gateTick(now, motion, t); return; }   // the first read waits for the whole circuit to hold still
     if (motion > 5) {
       LV.stillSince = now; setStale(true);
       return;
@@ -1424,7 +1519,7 @@
         var r = last.result, circuit = r.circuit || {}, list = Array.isArray(circuit.components) ? circuit.components : [];
         if (opts.thumb) LV.scanned = opts.thumb;
         if (!list.length) {
-          if (opts.live) { inkStop(); hudLog('– nothing read in this frame'); if (!comps().length) { els.meta.textContent = 'No circuit in view yet'; keepMeta = true; } return; }
+          if (opts.live) { inkStop(); if (careful) { GATE.blocked = opts.thumb; release(); } hudLog('– nothing read in this frame'); if (!comps().length) { els.meta.textContent = 'No circuit in view yet'; keepMeta = true; } return; }
           throw new Error((r.summary && r.kind === 'unclear' ? r.summary + ' ' : '') + 'No circuit could be read from this frame. Lay the paper flat under the camera, zoom in on the drawing and try again.');
         }
         var first = careful && PHASE.now === 'scan';
@@ -1433,7 +1528,8 @@
           return inkFinish().then(function () {
             state.incoming = null;
             if (PHASE.now !== 'scan') { inkStop(); applyResult(r, shot, opts); return; }   // frozen meanwhile
-            inkStop(); applyResult(r, shot, opts); handOff();
+            inkStop(); applyResult(r, shot, opts);
+            handOff(function () { if (state.hold && !state.frozen) freeze({ keep: true }); });   // the camera stays on this picture: edit it, read the notes
             hudLog('✓ locked · <b>' + comps().filter(function (c) { return !isNet(c); }).length + '</b> parts · <b>' + wires().length + '</b> wires · ' + ((last.ms || 0) / 1000).toFixed(1) + ' s', 'ok');
           });
         }
@@ -1444,7 +1540,7 @@
         if (opts.frozen) toast('Read in ' + Math.round((last.ms || 0) / 1000) + ' s');
       })
       .catch(function (err) {
-        inkStop();
+        inkStop(); if (careful && state.hold) release();
         var msg = err && err.name === 'AbortError' ? 'The read timed out. Try again.' : (err && err.message) || 'Something went wrong.';
         hudLog('✗ ' + escapeHtml(msg.slice(0, 60)), 'bad');
         if (opts.chat) { if (turn) { turn.a = msg; turn.error = true; turn.pending = false; renderChat(); } }
@@ -1594,16 +1690,17 @@
   function showError(msg) { els.errorBox.hidden = !msg; $('.err-text', els.errorBox).textContent = msg || ''; }
 
   // ---------- freeze → edit, back to live
-  function freeze() {
+  function freeze(o) {
+    var keep = !!(o && o.keep);   // keep: the picture on screen is the one to freeze (the held picture of a first read)
     if (state.frozen || !state.frames || SETUP.open || HOME.open || HOME.wait) return;
-    state.frozen = true; if (PHASE.now === 'scan') { inkStop(); setPhase('locked'); }
+    state.frozen = true; state.hold = false; GATE.held = null; if (PHASE.now === 'scan') { inkStop(); setPhase('locked'); }
     els.zoomBar.hidden = true; hudLog('■ frozen · edit mode');
     els.liveControls.hidden = true; els.frozenControls.hidden = false;
     setEditable(true);
     setChip();
-    withStill(function () {   // the frozen picture is the stacked still when there is one for this view
+    (keep ? function (f) { f(); } : withStill)(function () {   // the frozen picture is the stacked still when there is one for this view
       if (!state.frozen) return;
-      if (useStill()) renderFrame();
+      if (!keep && useStill()) renderFrame();
       state.capture = drawToDataUrl(els.frame, els.frame.width, els.frame.height, 1280, 0.85);
       var s = sourcePicture(); state.capture.crop = s ? cropRect(s.w, s.h) : null;
       // If this exact view was just read, there is nothing new to ask; otherwise read it (merging into what is known).
@@ -1637,6 +1734,7 @@
     state.src = {}; state.layout = null; state.chat = []; renderChat();
     els.tags.innerHTML = '';
     LV.scanned = null; clearDesc(); state.confidence = 0;
+    GATE.blocked = null; if (state.hold && !state.busy) release();
     renderPaper(); renderMeta(); renderHud(); setPhase('scan');
   }
   // ---------- the conversation under the schematic: a question gets an answer, a request for a change changes the schematic
@@ -1919,7 +2017,7 @@
     els.addBtn.addEventListener('click', function () { addPart(els.addType.value); });
     els.undoBtn.addEventListener('click', function () { if (!state.original) return; state.circuit = copy(state.original); state.sel = null; state.wiring = null; changed(); toast('Back to what was read'); });
     els.pngBtn.addEventListener('click', savePng);
-    els.clearBtn.addEventListener('click', function () { clearAll(); toast('Cleared'); });
+    els.clearBtn.addEventListener('click', function () { if (state.frozen) retake(); clearAll(); toast('Cleared'); });
     els.askbar.addEventListener('submit', function (e) { e.preventDefault(); askAI(); });
 
     // inspector
@@ -2082,7 +2180,7 @@
     if (desktop) desktop.getSettings().then(function (st) { state.source = st.capture || 'camera'; CAM.device = st.camera || ''; startSource(); }).catch(function () { startSource(); });
     else startSource();
     // Test hook: feed frames from a canvas or image when there is no Desk View (dev server in a browser).
-    window.__cs = { feed: function (src) { state.running = true; takeFrame(src); }, state: state, cam: CAM, setFit: setFit, SETUP: SETUP, HOME: HOME, INK: INK, TR: TR, PHASE: PHASE, HOMEK: HOMEK, openHome: openHome, closeHome: closeHome, renderHome: renderHome, openSetup: openSetup, closeSetup: closeSetup, status: function (s) { CAM.status = s; renderSetup(s); liveHints(s); }, scanNow: function () { return scan({ live: true, thumb: thumbOf() }); }, LV: LV, TR: TR, describe: describe, setWords: setWords, renderPng: function () { var d = Schematic.render(state.circuit); return svgToPng(d.svg, d.width, d.height, 2, state.description && els.descInPng.checked ? notesText() : ''); }, ask: function (t) { els.askInput.value = t; askAI(); } };
+    window.__cs = { feed: function (src) { state.running = true; takeFrame(src); }, state: state, cam: CAM, setFit: setFit, SETUP: SETUP, HOME: HOME, INK: INK, GATE: GATE, TR: TR, PHASE: PHASE, HOMEK: HOMEK, openHome: openHome, closeHome: closeHome, renderHome: renderHome, openSetup: openSetup, closeSetup: closeSetup, status: function (s) { CAM.status = s; renderSetup(s); liveHints(s); }, scanNow: function () { return scan({ live: true, thumb: thumbOf() }); }, LV: LV, TR: TR, describe: describe, setWords: setWords, renderPng: function () { var d = Schematic.render(state.circuit); return svgToPng(d.svg, d.width, d.height, 2, state.description && els.descInPng.checked ? notesText() : ''); }, ask: function (t) { els.askInput.value = t; askAI(); } };
   }
 
   document.addEventListener('DOMContentLoaded', init);

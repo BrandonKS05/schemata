@@ -367,6 +367,13 @@ final class Engine: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate {
   var viewAsked = Date.distantPast
   var lidAngle = -1                    // the screen's hinge angle in degrees, where the Mac has that sensor
   var lidAt = Date.distantPast
+  // The start screen's live extras. The hinge, read 60 times a second and sent the moment it changes (its own small
+  // "lid" message), so the 3D view follows the screen as it moves. And the person in front of the screen as a few
+  // body points (Vision's body pose, run here on the Mac, about 20 times a second): a "person" message with numbers
+  // only, for the figure in the 3D view. Neither runs outside the start screen.
+  var lidTimer: DispatchSourceTimer? = nil
+  let poseQueue = DispatchQueue(label: "schemata.pose", qos: .userInitiated)
+  var poseBusy = false, poseAt = 0.0
   // state
   var frames = 0
   var lastFrameAt = Date.distantPast   // the Desk View camera ignores the frame-duration setting and sends 30 fps: thin it to `fps` here
@@ -418,6 +425,7 @@ final class Engine: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate {
     session.commitConfiguration()
     session.startRunning()
     if deskCam { DeskCam.setMode(d, setupView ? 1 : 2) }   // Start Desk View, or its set-up picture for the start screen
+    if deskCam && setupView { lidWatch(true) }
     status(["type": "ready", "device": d.localizedName, "uid": d.uniqueID, "w": frameW, "h": frameH, "fps": fps, "deskCam": deskCam, "params": params])
   }
   // Is this frame the desk? A set-up frame (the whole view: Apple's Desk View app is on its set-up screen, or was left
@@ -462,6 +470,49 @@ final class Engine: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate {
     frames += 1; fpsCount += 1
     let now = Date(), dt = now.timeIntervalSince(fpsAt)
     if dt >= 1 { fpsNow = Double(fpsCount) / dt; fpsCount = 0; fpsAt = now }
+    let t = CFAbsoluteTimeGetCurrent()
+    if !poseBusy && t - poseAt >= 0.045 { poseBusy = true; poseAt = t; detectPose(pb) }
+  }
+  // The hinge, fast: see lidTimer.
+  func lidWatch(_ on: Bool) {
+    if !on { lidTimer?.cancel(); lidTimer = nil; return }
+    if lidTimer != nil { return }
+    let t = DispatchSource.makeTimerSource(queue: DispatchQueue(label: "schemata.lid", qos: .userInteractive))
+    var last = -2
+    t.schedule(deadline: .now(), repeating: .milliseconds(16), leeway: .milliseconds(2))
+    t.setEventHandler { [weak self] in
+      let a = Lid.shared.angle ?? -1
+      if a == last { return }
+      last = a
+      self?.queue.async { self?.lidAngle = a; self?.lidAt = Date() }
+      if a >= 0 { status(["type": "lid", "lid": a]) }
+    }
+    t.resume(); lidTimer = t
+  }
+  // The person in the set-up picture, as body points: 0-1 of the mirrored picture (as the start screen would show
+  // it), origin top-left, only the ones Vision is fairly sure of. The nearest person (widest shoulders) when several.
+  static let poseJoints: [(String, VNHumanBodyPoseObservation.JointName)] = [
+    ("nose", .nose), ("leye", .leftEye), ("reye", .rightEye), ("lear", .leftEar), ("rear", .rightEar), ("neck", .neck),
+    ("lsh", .leftShoulder), ("rsh", .rightShoulder), ("lel", .leftElbow), ("rel", .rightElbow), ("lwr", .leftWrist), ("rwr", .rightWrist)]
+  func detectPose(_ pb: CVPixelBuffer) {
+    poseQueue.async {
+      var msg: [String: Any] = ["type": "person"]
+      defer { status(msg); self.queue.async { self.poseBusy = false } }
+      let req = VNDetectHumanBodyPoseRequest()
+      do { try VNImageRequestHandler(cvPixelBuffer: pb, orientation: .up, options: [:]).perform([req]) } catch { log("pose: \(error.localizedDescription)"); return }
+      var best: [String: [Double]] = [:], bestW = -1.0
+      for ob in req.results ?? [] {
+        var pts: [String: [Double]] = [:]
+        for (k, j) in Engine.poseJoints {
+          guard let p = try? ob.recognizedPoint(j), p.confidence >= 0.3 else { continue }
+          pts[k] = [((1 - Double(p.location.x)) * 1000).rounded() / 1000, ((1 - Double(p.location.y)) * 1000).rounded() / 1000]
+        }
+        guard let l = pts["lsh"], let r = pts["rsh"] else { continue }
+        let w = hypot(l[0] - r[0], l[1] - r[1])
+        if w > bestW { bestW = w; best = pts }
+      }
+      if bestW > 0 { msg["pts"] = best }
+    }
   }
   // Where the desk picture's four corners fall in the mirrored set-up picture (0–1, origin top-left), in the order
   // near-left, near-right, far-right, far-left as seen on screen. This is the white outline in Apple's set-up screen.
@@ -588,7 +639,7 @@ final class Engine: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate {
       if setupView, let o = deskOutline { obj["outline"] = o }
     }
     let now = Date()
-    if now.timeIntervalSince(lidAt) >= 0.5 { lidAt = now; lidAngle = Lid.shared.angle ?? -1 }
+    if lidTimer == nil, now.timeIntervalSince(lidAt) >= 0.5 { lidAt = now; lidAngle = Lid.shared.angle ?? -1 }   // else the timer keeps it
     if lidAngle >= 0 { obj["lid"] = lidAngle }
     status(obj)
   }
@@ -606,6 +657,7 @@ final class Engine: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate {
           self.setupView = want; self.deskOut = 0
           self.track.unlock(); self.stack.reset()
           DeskCam.setMode(d, want ? 1 : 2)
+          self.lidWatch(want)
           self.viewAsked = Date(); self.deskAsked = Date()
           if !want { self.deskStarts += 1; log("Desk View started: asked for from the start screen") }
         }

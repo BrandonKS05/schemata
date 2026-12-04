@@ -2135,7 +2135,7 @@
     setEditable(true);
     setChip();
     (keep ? function (f) { f(); } : withStill)(function () {   // the frozen picture is the stacked still when there is one for this view
-      if (!state.frozen) return;
+      if (!state.frozen || state.reopened) return;   // reopened: a recent drawing was opened while this freeze waited
       if (!keep && useStill()) renderFrame();
       state.capture = drawToDataUrl(els.frame, els.frame.width, els.frame.height, STILL_SIDE, STILL_Q);
       var s = sourcePicture(); state.capture.crop = s ? cropRect(s.w, s.h) : null;
@@ -2183,9 +2183,11 @@
     if (!state.drawId && state.forkFrom && state.forkFrom === JSON.stringify(state.circuit)) return;   // gone back to live from a reopened drawing, nothing new yet
     state.forkFrom = null;
     if (!state.drawId) state.drawId = Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+    var list = recentList(), old = list.filter(function (x) { return x && x.id === state.drawId; })[0];
     var item = { id: state.drawId, title: state.title || 'Schematic', at: Date.now(), circuit: copy(state.circuit),
-      notes: state.description ? { description: state.description, question: state.question, answer: state.answer } : null };
-    var list = recentList().filter(function (x) { return x && x.id !== item.id; });
+      // the notes on screen; when there are none (Back to live and Start over clear them) the ones saved before stay
+      notes: state.description ? { description: state.description, question: state.question, answer: state.answer } : (old && old.notes) || null };
+    list = list.filter(function (x) { return x && x.id !== item.id; });
     list.unshift(item);
     recentWrite(list.slice(0, RECENT_MAX));
   }
@@ -2193,6 +2195,7 @@
     if (state.busy) { toast('Still reading, one moment'); return; }
     saveRecent();   // the drawing on screen goes into the list before it is replaced
     if (state.frozen) retake();   // the frozen photo belongs to the drawing being replaced
+    if (CAM.stillWait) { clearTimeout(CAM.stillWait.timer); CAM.stillWait = null; }   // a freeze still waiting for its picture is called off
     state.circuit = copy(item.circuit); state.original = copy(item.circuit); state.title = item.title; state.drawId = item.id; state.reopened = true;
     state.sel = null; state.wiring = null; state.readAt = item.at; state.scans = 1; state.layout = null; state.src = {};
     state.chat = []; renderChat(); els.tags.innerHTML = ''; LV.scanned = null; clearDesc();
@@ -3022,7 +3025,7 @@
     els.descInPng.addEventListener('change', function () { try { localStorage.setItem(DESC_PNG_KEY, els.descInPng.checked ? '1' : '0'); } catch (e) {} });
     state.live = true;   // always live: there is no pause switch any more
     document.addEventListener('keydown', function (e) {
-      if (els.latexDialog.open) return;
+      if (els.latexDialog.open || els.recentDialog.open) return;
       var tag = (e.target.tagName || '').toLowerCase();
       if (e.key === ' ' && tag !== 'input' && tag !== 'select' && tag !== 'button' && tag !== 'textarea' && !(sheet && !sheet.hidden) && !SETUP.open) { e.preventDefault(); if (state.frozen) retake(); else freeze(); }
       if (e.altKey && e.code === 'KeyD' && !e.metaKey && !e.ctrlKey && tag !== 'input' && tag !== 'textarea') { e.preventDefault(); toggleDbg(); }

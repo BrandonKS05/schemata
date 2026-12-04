@@ -914,9 +914,9 @@
     var resized = els.overlay.width !== bw || els.overlay.height !== bh;
     var fresh = !(state.frozen && TR.frozenOk && !resized) && ts - TR.computed >= (state.busy ? 150 : 110);
     if (fresh) { traceOnce(bw, bh, dpr); TR.computed = ts; TR.frozenOk = state.frozen; }
-    swTick(ts);
-    if (fresh || state.busy || TR.wasBusy || TR.rings.length || SW.active || TR.swWas) drawOverlay(ts, bw, bh, dpr);
-    TR.wasBusy = state.busy; TR.swWas = SW.active;
+    inkTick(ts); follow();
+    if (fresh || INK.on || INK.fade > 0 || TR.inkWas) drawOverlay(ts, bw, bh, dpr);
+    TR.inkWas = INK.on || INK.fade > 0;
     if (ts - HUD.tick > 200) { HUD.tick = ts; hudTick(ts); renderBadge(); }
   }
   function traceOnce(bw, bh, dpr) {
@@ -947,61 +947,11 @@
     g.shadowBlur = 0; g.globalAlpha = 1; g.drawImage(TR.skel, TR.map.ox, TR.map.oy, dw, dh);
     g.restore();
   }
+  // The overlay shows one thing: the brown line growing along the drawing's ink while a first read runs.
   function drawOverlay(ts, bw, bh, dpr) {
     var ctx = TR.ctx || (TR.ctx = els.overlay.getContext('2d')), m = TR.map; if (!m) return;
     ctx.clearRect(0, 0, bw, bh);
-    var busy = state.busy;
-    ctx.globalAlpha = busy ? 1 : state.frozen ? .3 : .5;
-    var firstPass = SW.active && SW.pass === 0, lineX = m.ox + clamp(SW.x, 0, 1) * m.dw;
-    if (firstPass) { ctx.save(); ctx.beginPath(); ctx.rect(0, 0, lineX, bh); ctx.clip(); ctx.drawImage(TR.glow, 0, 0); ctx.restore(); }   // the ink is found as the line passes it
-    else ctx.drawImage(TR.glow, 0, 0);
-    ctx.globalAlpha = 1;
-    var f = TR.feat;   // the ink's junctions (crosses) and line ends (squares), twinkling
-    if (f && f.n && TR.tracer) {
-      var fa = busy ? .95 : state.frozen ? .3 : .55, fw = TR.tracer.W, fh = TR.tracer.H, s3 = 3 * dpr, s2 = 1.6 * dpr;
-      ctx.lineWidth = dpr;
-      for (var fi = 0; fi < f.n; fi++) {
-        var fx = m.ox + (f.x[fi] + .5) / fw * m.dw, fy = m.oy + (f.y[fi] + .5) / fh * m.dh;
-        if (firstPass && fx > lineX) continue;
-        ctx.globalAlpha = fa * (.55 + .45 * Math.sin(ts / 240 + fi * 1.7));
-        ctx.beginPath();
-        if (f.kind[fi] === 2) { ctx.moveTo(fx - s3, fy); ctx.lineTo(fx + s3, fy); ctx.moveTo(fx, fy - s3); ctx.lineTo(fx, fy + s3); ctx.strokeStyle = '#fff'; }
-        else { ctx.rect(fx - s2, fy - s2, 2 * s2, 2 * s2); ctx.strokeStyle = 'rgb(216,174,130)'; }
-        ctx.stroke();
-      }
-      ctx.globalAlpha = 1;
-    }
-    var src = sourcePicture(), r = src ? cropRect(src.w, src.h) : null, keep = [];
-    TR.rings.forEach(function (rg) {
-      var age = ts - rg.t0; if (age > RING_MS) return;
-      keep.push(rg); if (!r) return;
-      var px = (rg.sx - r.x) / r.w, py = (rg.sy - r.y) / r.h; if (px < 0 || px > 1 || py < 0 || py > 1) return;
-      var x = m.ox + px * m.dw, y = m.oy + py * m.dh, k = age / RING_MS, fade = (1 - k).toFixed(3);
-      ctx.beginPath(); ctx.arc(x, y, (8 + 44 * k) * dpr, 0, Math.PI * 2);   // the pulse
-      ctx.strokeStyle = 'rgba(255,255,255,' + (0.9 * (1 - k)).toFixed(3) + ')'; ctx.lineWidth = 2.2 * dpr; ctx.stroke();
-      ctx.save(); ctx.translate(x, y); ctx.rotate(age / 400);   // the lock-on: a dashed ring and four ticks spinning in onto the part
-      ctx.setLineDash([7 * dpr, 6 * dpr]); ctx.lineWidth = 1.4 * dpr; ctx.strokeStyle = 'rgba(216,174,130,' + fade + ')';
-      ctx.beginPath(); ctx.arc(0, 0, (46 - 30 * k) * dpr, 0, Math.PI * 2); ctx.stroke();
-      ctx.setLineDash([]); ctx.strokeStyle = 'rgba(255,255,255,' + fade + ')';
-      for (var q = 0; q < 4; q++) { var r0 = (30 - 16 * k) * dpr, r1 = r0 + 6 * dpr, an = q * Math.PI / 2; ctx.beginPath(); ctx.moveTo(Math.cos(an) * r0, Math.sin(an) * r0); ctx.lineTo(Math.cos(an) * r1, Math.sin(an) * r1); ctx.stroke(); }
-      ctx.restore();
-      ctx.beginPath(); ctx.arc(x, y, (5 + 6 * k) * dpr, 0, Math.PI * 2);
-      ctx.fillStyle = 'rgba(216,174,130,' + (0.85 * (1 - k)).toFixed(3) + ')'; ctx.fill();
-    });
-    TR.rings = keep;
-    if (SW.active) drawSweep(ctx, m, bh, dpr, lineX);
-  }
-  function drawSweep(ctx, m, bh, dpr, x) {
-    var top = Math.max(0, m.oy), bot = Math.min(bh, m.oy + m.dh), h = bot - top, gw = 110 * dpr;
-    var g = ctx.createLinearGradient(x - gw, 0, x, 0);
-    g.addColorStop(0, 'rgba(216,174,130,0)'); g.addColorStop(1, 'rgba(216,174,130,.26)');
-    ctx.fillStyle = g; ctx.fillRect(x - gw, top, gw, h);
-    ctx.save();
-    ctx.shadowColor = 'rgba(216,174,130,1)'; ctx.shadowBlur = 14 * dpr;
-    ctx.fillStyle = 'rgba(255,244,232,.95)'; ctx.fillRect(x - dpr, top, 2 * dpr, h);
-    ctx.restore();
-    ctx.fillStyle = 'rgba(255,244,232,.9)';   // ticks along the line
-    for (var y = top + 18 * dpr; y < bot; y += 36 * dpr) ctx.fillRect(x - 5 * dpr, y, 10 * dpr, dpr);
+    if (INK.on || INK.fade > 0) drawInk(ctx, m, dpr);
   }
   function ring(c, shot) {
     var px = Number(c.px), py = Number(c.py);
@@ -1010,37 +960,153 @@
   }
 
   // ---------- HUD: the status readout (top left), the event log (top right), fed by the trace loop and the reads
-  // ---------- the sweep: a line crosses the picture left to right while a read runs. A new part the model names is held
-  // until the line reaches its place in the picture, then shows on both sides at once (its reticle, a line carrying it
-  // across, its symbol in the schematic). The model does not read left to right: the sweep sets when parts are shown,
-  // not how fast they are read. When the read is done the line finishes quickly and everything held is let out.
-  var SW = { active: false, x: 0, last: 0, pass: 0, fast: false, fastAt: 0, queue: [], waiters: [] };
-  function swStart() { SW.active = true; SW.x = -0.001; SW.last = performance.now(); SW.pass = 0; SW.fast = false; SW.queue = []; }
-  function swHold(px, run) { if (!SW.active) run(); else SW.queue.push({ px: px, run: run }); }
-  function swFinish() {
-    if (!SW.active) return Promise.resolve();
-    SW.fast = true; SW.fastAt = performance.now();
-    return new Promise(function (res) { SW.waiters.push(res); });
-  }
-  function swStop() {
-    var q = SW.queue, w = SW.waiters;
-    SW.active = false; SW.queue = []; SW.waiters = [];
-    q.forEach(function (it) { it.run(); });
-    w.forEach(function (f) { f(); });
-  }
-  function swTick(ts) {
-    if (!SW.active) return;
-    var dt = Math.min(100, ts - SW.last); SW.last = ts;
-    if (SW.fast && ts - SW.fastAt > 2500) { swStop(); return; }   // never keep a finished read waiting long
-    var x = SW.x + dt / (SW.fast ? 800 : 2400), out = [];
-    var cross = function (lo, hi) { SW.queue = SW.queue.filter(function (q) { if (q.px > lo && q.px <= hi) { out.push(q); return false; } return true; }); };
-    if (x < 1) { cross(SW.x, x); SW.x = x; }
-    else {
-      cross(SW.x, 1);
-      if (SW.fast && !SW.queue.length) { SW.x = 1; out.forEach(function (q) { q.run(); }); swStop(); return; }
-      SW.pass++; SW.x = x - 1; cross(-1, SW.x);
+  // ---------- the ink line: on the first read of a drawing, a brown line starts at the left and grows along the ink
+  // itself (wires and handwriting alike), branching where the ink branches, at a steady, readable pace. Each part the
+  // model names gets its target box when the line reaches it. Arrival times are worked out once, from the tracer's
+  // skeleton of the frame being read: every connected stroke starts when an imaginary front moving left to right
+  // reaches its leftmost point, then the line travels along it (breadth-first, pixel by pixel).
+  var INK = { on: false, W: 0, H: 0, arr: null, order: null, n: 0, next: 0, t: 0, last: 0, speed: 1, maxT: 0, cv: document.createElement('canvas'), ctx: null,
+              img: null, parts: {}, shot: null, fade: 0, head: null, waiters: [], doneAt: 0 };
+  function inkStart(shot) {
+    var tr = TR.tracer; inkStop(true);
+    if (!tr || !tr.count) return;
+    var W = tr.W, H = tr.H, n = W * H, sk = tr.skel, arr = new Float32Array(n).fill(-1), q = new Int32Array(n), comp = [], seen = new Uint8Array(n);
+    // the strokes: connected pieces of the skeleton, each with its leftmost pixel
+    for (var i = 0; i < n; i++) {
+      if (!sk[i] || seen[i]) continue;
+      var h = 0, t = 0, minx = W, start = i; q[t++] = i; seen[i] = 1;
+      var members = [];
+      while (h < t) {
+        var p = q[h++], x = p % W, y = (p / W) | 0; members.push(p);
+        if (x < minx) { minx = x; start = p; }
+        for (var dy = -1; dy <= 1; dy++) for (var dx = -1; dx <= 1; dx++) {
+          var nx = x + dx, ny = y + dy; if ((!dx && !dy) || nx < 0 || ny < 0 || nx >= W || ny >= H) continue;
+          var k = ny * W + nx; if (sk[k] && !seen[k]) { seen[k] = 1; q[t++] = k; }
+        }
+      }
+      if (members.length >= 10) comp.push({ start: start, minx: minx });   // specks are not drawing
     }
-    out.forEach(function (q) { q.run(); });
+    if (!comp.length) return;
+    // along each stroke from its leftmost pixel; the stroke starts when the front reaches that pixel
+    var maxT = 0;
+    comp.forEach(function (c) {
+      var h = 0, t = 0; q[t++] = c.start; arr[c.start] = c.minx;
+      while (h < t) {
+        var p = q[h++], x = p % W, y = (p / W) | 0, a = arr[p];
+        for (var dy = -1; dy <= 1; dy++) for (var dx = -1; dx <= 1; dx++) {
+          var nx = x + dx, ny = y + dy; if ((!dx && !dy) || nx < 0 || ny < 0 || nx >= W || ny >= H) continue;
+          var k = ny * W + nx; if (sk[k] && arr[k] < 0) { arr[k] = a + 1; if (a + 1 > maxT) maxT = a + 1; q[t++] = k; }
+        }
+      }
+    });
+    var order = [], cnt = 0; for (var j = 0; j < n; j++) if (arr[j] >= 0) order.push(j);
+    order.sort(function (u, v) { return arr[u] - arr[v]; });
+    INK.W = W; INK.H = H; INK.arr = arr; INK.order = order; INK.n = order.length; INK.next = 0; INK.t = 0; INK.maxT = maxT;
+    INK.speed = maxT / clamp(maxT / 110, 4, 8);   // pixels a second: a whole page takes 4 to 8 s
+    INK.cv.width = W; INK.cv.height = H; INK.ctx = INK.cv.getContext('2d'); INK.img = INK.ctx.createImageData(W, H);
+    INK.parts = {}; INK.shot = shot; INK.on = true; INK.fade = 1; INK.head = null; INK.last = performance.now(); INK.doneAt = 0;
+  }
+  // When the line reaches a part: the time the line arrives at the ink nearest the part's place in the picture.
+  function inkPart(c) {
+    if (!INK.on || !realPart(c)) return;
+    var px = Number(c.px), py = Number(c.py); if (!(px > 0 || py > 0) || px > 1 || py > 1) return;
+    var W = INK.W, H = INK.H, cx = Math.round(px * W), cy = Math.round(py * H), best = -1, R = Math.round(W * 0.05);
+    for (var y = Math.max(0, cy - R); y <= Math.min(H - 1, cy + R); y++) for (var x = Math.max(0, cx - R); x <= Math.min(W - 1, cx + R); x++) {
+      var a = INK.arr[y * W + x]; if (a >= 0 && (best < 0 || a < best)) best = a;
+    }
+    var prev = INK.parts[c.id];
+    INK.parts[c.id] = { c: c, at: best >= 0 ? best : cx, shown: prev ? prev.shown : false };
+    inkTags();
+  }
+  function inkTags() {
+    var list = []; Object.keys(INK.parts).forEach(function (id) { var p = INK.parts[id]; if (p.shown) list.push(p.c); });
+    setTags(list, INK.shot);
+  }
+  function inkTick(ts) {
+    if (!INK.on) { if (INK.fade > 0) INK.fade = Math.max(0, INK.fade - 0.04); return; }
+    var dt = Math.min(1000, ts - INK.last); INK.last = ts;   // wall time, so a slow frame does not slow the line
+    INK.t += dt / 1000 * INK.speed;
+    var d = INK.img.data, W = INK.W, sx = 0, sy = 0, sn = 0;
+    while (INK.next < INK.n && INK.arr[INK.order[INK.next]] <= INK.t) {
+      var p = INK.order[INK.next++], o = p * 4;
+      d[o] = 196; d[o + 1] = 140; d[o + 2] = 92; d[o + 3] = 255;
+    }
+    // the tip the camera follows: of the line's current ends, the one nearest the last tip (so it does not jump about)
+    var best = null, bd = 1e9, h0 = INK.head;
+    for (var i = INK.next - 1; i >= 0 && INK.arr[INK.order[i]] > INK.t - 6; i--) {
+      var pp = INK.order[i], hx = pp % W, hy = (pp / W) | 0, dd = h0 ? (hx - h0[0]) * (hx - h0[0]) + (hy - h0[1]) * (hy - h0[1]) : -hx;
+      if (dd < bd) { bd = dd; best = [hx, hy]; }
+    }
+    if (best) INK.head = best;
+    INK.ctx.putImageData(INK.img, 0, 0);
+    var newBox = false;
+    Object.keys(INK.parts).forEach(function (id) { var p = INK.parts[id]; if (!p.shown && INK.t >= p.at) { p.shown = true; newBox = true; } });
+    if (newBox) inkTags();
+    if (INK.next >= INK.n && !INK.doneAt) INK.doneAt = ts;
+    inkCheck();
+  }
+  // The read is done when the model has finished and every part it named has its box.
+  function inkFinish() {
+    if (!INK.on) return Promise.resolve();
+    return new Promise(function (res) { INK.waiters.push(res); inkCheck(); });
+  }
+  function inkCheck() {
+    if (!INK.waiters.length) return;
+    var pending = Object.keys(INK.parts).some(function (id) { return !INK.parts[id].shown; });
+    if (pending) return;
+    var w = INK.waiters; INK.waiters = [];
+    setTimeout(function () { w.forEach(function (f) { f(); }); }, 700);   // a moment on the last box
+  }
+  function inkStop(keep) {
+    INK.on = false; INK.head = null; if (!keep) INK.fade = 1;
+    var w = INK.waiters; INK.waiters = []; w.forEach(function (f) { f(); });
+  }
+  function drawInk(ctx, m, dpr) {
+    ctx.save();
+    ctx.globalAlpha = INK.on ? 1 : INK.fade;
+    ctx.imageSmoothingEnabled = true;
+    ctx.shadowColor = 'rgba(196,140,92,.9)'; ctx.shadowBlur = 6 * dpr;
+    ctx.drawImage(INK.cv, m.ox, m.oy, m.dw, m.dh);
+    ctx.shadowBlur = 0; ctx.drawImage(INK.cv, m.ox, m.oy, m.dw, m.dh);
+    if (INK.on && INK.head) {   // the tip
+      var x = m.ox + (INK.head[0] + .5) / INK.W * m.dw, y = m.oy + (INK.head[1] + .5) / INK.H * m.dh;
+      ctx.shadowColor = 'rgba(255,220,180,1)'; ctx.shadowBlur = 12 * dpr;
+      ctx.beginPath(); ctx.arc(x, y, 3.5 * dpr, 0, Math.PI * 2); ctx.fillStyle = '#fff4e6'; ctx.fill();
+    }
+    ctx.restore();
+  }
+  // The camera leans in on the tip of the line while it draws, and eases back out when it is done.
+  var FOL = { s: 1, x: 0, y: 0 };
+  function follow() {
+    var box = els.viewfinder.getBoundingClientRect(), m = TR.map, dpr = Math.min(2, window.devicePixelRatio || 1);
+    var ts = 1, tx = 0, ty = 0;
+    if (INK.on && INK.head && m && box.width) {
+      ts = 1.4;
+      var hx = (m.ox + (INK.head[0] + .5) / INK.W * m.dw) / dpr, hy = (m.oy + (INK.head[1] + .5) / INK.H * m.dh) / dpr;
+      tx = clamp(box.width / 2 - ts * hx, box.width - ts * box.width, 0); ty = clamp(box.height / 2 - ts * hy, box.height - ts * box.height, 0);
+    }
+    var k = 0.045;
+    FOL.s += (ts - FOL.s) * k; FOL.x += (tx - FOL.x) * k; FOL.y += (ty - FOL.y) * k;
+    if (Math.abs(FOL.s - 1) < 0.002 && Math.abs(FOL.x) < 0.3 && Math.abs(FOL.y) < 0.3 && ts === 1) { FOL.s = 1; FOL.x = 0; FOL.y = 0; }
+    var t = FOL.s === 1 ? '' : 'translate(' + FOL.x.toFixed(1) + 'px,' + FOL.y.toFixed(1) + 'px) scale(' + FOL.s.toFixed(4) + ')';
+    [els.frame, els.overlay, els.tags].forEach(function (el) { if (el.style.transform !== t) el.style.transform = t; });
+  }
+
+  // ---------- the hand-off: the camera steps aside and the schematic is drawn from it. First the wires fade in, then
+  // each part's target box is carried across, left to right, and the part appears where it lands.
+  function handOff() {
+    setPhase('locked');
+    var ids = (state.tags || []).slice().sort(function (a, b) { return a.sx - b.sx; }).map(function (t) { return t.id; });
+    var mine = {}; ids.forEach(function (id) { mine[id] = true; });
+    els.paper.classList.add('intro');
+    $$('g.comp, g.lbl', els.paper).forEach(function (g) { if (mine[g.getAttribute('data-id')]) g.classList.add('wait'); });
+    ids.forEach(function (id, i) {
+      setTimeout(function () {
+        fly(id);
+        setTimeout(function () { $$('g.comp, g.lbl', els.paper).forEach(function (g) { if (g.getAttribute('data-id') === id) g.classList.remove('wait'); }); }, 470);
+      }, 1500 + i * 320);
+    });
+    setTimeout(function () { els.paper.classList.remove('intro'); $$('.wait', els.paper).forEach(function (g) { g.classList.remove('wait'); }); }, 1500 + ids.length * 320 + 900);
   }
 
   // ---------- the carry line: from a part's reticle in the camera to its symbol in the schematic
@@ -1089,7 +1155,7 @@
     (function follow() { positionTags(); if (SETUP.open) renderSetup(CAM.status); if (performance.now() - t0 < 800) requestAnimationFrame(follow); })();
   }
   function renderBadge() {
-    var show = PHASE.now === 'scan' && !!state.frames && !HOME.open && !SETUP.open && !state.frozen;
+    var show = false;   // no badge: the line itself says it is reading
     els.phaseBadge.hidden = !show; if (!show) return;
     var n = state.incoming ? state.incoming.components.filter(realPart).length : 0;
     var t = state.busy ? 'Scanning' + (n ? ' · ' + n + ' part' + (n === 1 ? '' : 's') : '') : 'Watching for a drawing';
@@ -1156,7 +1222,6 @@
     LV.last = t;
     if (motion > 5) {
       LV.stillSince = now; setStale(true);
-      if (PHASE.now === 'locked' && state.zoom <= 1.01 && !SETUP.open) { if (!PHASE.movedAt) PHASE.movedAt = now; else if (now - PHASE.movedAt > 1500) setPhase('scan'); }
       return;
     }
     PHASE.movedAt = 0;
@@ -1203,7 +1268,7 @@
     state.incoming = { components: [], wires: [], labels: [], at: {}, known: known, chat: !!opts.chat, shot: opts.chat ? null : shot };
     state.busy = true; TR.busySince = performance.now(); setChip(); showError(null);
     if (!opts.chat) setStale(false);   // this frame is being read, so its reticles can show as they arrive
-    if (!opts.chat && shot.crop) swStart();
+    if (!opts.chat && shot.crop && PHASE.now === 'scan') inkStart(shot);
     state.incoming.held = {};
     els.meta.textContent = opts.chat ? 'Thinking…' : 'Looking at the drawing…';
     hudLog(opts.chat ? '▶ asked <i>' + escapeHtml(opts.chat.slice(0, 40)) + '</i>' : '▶ analyzing frame <i>' + shot.width + '×' + shot.height + '</i>');
@@ -1214,12 +1279,7 @@
       var inc = state.incoming; if (!inc) return;
       if (ev.type === 'text') { if (turn && ev.field === 'reply') { turn.a += ev.delta; renderChat(); } return; }
       if (ev.type === 'component' && ev.component && ev.component.id) {
-        var hc = ev.component, hpx = Number(hc.px), hpy = Number(hc.py);
-        if (inc.held[hc.id]) { inc.held[hc.id] = hc; return; }   // still waiting for the line: keep the latest version
-        if (!opts.chat && SW.active && !inc.known[hc.id] && !inc.at[hc.id] && (hpx > 0 || hpy > 0) && hpx <= 1 && hpy <= 1) {
-          inc.held[hc.id] = hc;
-          swHold(hpx, function () { if (state.incoming !== inc) return; var cc = inc.held[hc.id]; delete inc.held[hc.id]; takeComp(cc, true); });
-        } else takeComp(hc, false);
+        takeComp(ev.component);
       } else if (ev.type === 'wire' && ev.wire && ev.wire.from && ev.wire.to) {
         var key = wireKey(ev.wire);
         if (!inc.at[key]) { inc.at[key] = performance.now(); inc.wires.push(ev.wire); setTimeout(function () { solidify(null, key); }, GHOST_MS); hudLog('⌁ ' + escapeHtml(ev.wire.from) + ' → ' + escapeHtml(ev.wire.to)); renderPaper(); }
@@ -1228,7 +1288,7 @@
         setTimeout(function () { solidify(null, lk); }, GHOST_MS); hudLog('❝ ' + escapeHtml(String(ev.label.text).slice(0, 48))); renderPaper();
       }
     }
-    function takeComp(c, carry) {
+    function takeComp(c) {
       var inc = state.incoming; if (!inc) return;
       {
         var i = inc.components.map(function (x) { return x.id; }).indexOf(c.id);
@@ -1238,8 +1298,8 @@
           inc.at[c.id] = performance.now(); if (!inc.known[c.id]) setTimeout(function () { solidify(c.id, null); }, GHOST_MS);
           hudLog((isNet(c) ? '◦ <b>' : '+ <b>') + escapeHtml(isNet(c) ? (c.value || c.id) : c.id) + '</b> ' + escapeHtml(typeLabel(c.type).toLowerCase()) + (!isNet(c) && c.value ? ' ' + escapeHtml(c.value) : '') + (c.role ? ' <i>' + escapeHtml(c.role) + '</i>' : ''));
         }
-        ring(c, shot);
-        if (shot.crop) {
+        if (INK.on && !opts.chat) inkPart(c);   // its box comes when the line reaches it
+        else if (shot.crop) {
           var ghost = {}; inc.components.forEach(function (x) { if (!inc.known[x.id]) ghost[x.id] = true; });
           setTags(inc.components.concat(comps().filter(function (k) { return !inc.at[k.id]; })), shot, ghost);
         }
@@ -1247,11 +1307,10 @@
         els.meta.textContent = (opts.chat ? 'Changing the schematic' : 'Reading') + ' · ' + n + ' part' + (n === 1 ? '' : 's') + ' so far';
         renderHud();
         renderPaper();
-        if (carry && realPart(c)) fly(c.id);
       }
     }
     return readStream('/api/analyze', body, ctrl.signal, onEvent)
-      .then(function (last) { return (opts.chat ? Promise.resolve() : swFinish()).then(function () { return last; }); })   // let the line finish first
+      .then(function (last) { return (opts.chat ? Promise.resolve() : inkFinish()).then(function () { return last; }); })   // let the line finish first
       .then(function (last) {
         state.model = last.model || state.model; state.readMs = last.ms || 0;
         if (opts.chat) {
@@ -1266,17 +1325,19 @@
         var r = last.result, circuit = r.circuit || {}, list = Array.isArray(circuit.components) ? circuit.components : [];
         if (opts.thumb) LV.scanned = opts.thumb;
         if (!list.length) {
-          if (opts.live) { hudLog('– nothing read in this frame'); if (!comps().length) { els.meta.textContent = 'No circuit in view yet'; keepMeta = true; } return; }
+          if (opts.live) { inkStop(); hudLog('– nothing read in this frame'); if (!comps().length) { els.meta.textContent = 'No circuit in view yet'; keepMeta = true; } return; }
           throw new Error((r.summary && r.kind === 'unclear' ? r.summary + ' ' : '') + 'No circuit could be read from this frame. Lay the paper flat under the camera, zoom in on the drawing and try again.');
         }
         state.incoming = null;
+        var first = PHASE.now === 'scan';
+        inkStop();
         applyResult(r, shot, opts);
-        setPhase('locked');
+        if (first) handOff();
         hudLog('✓ locked · <b>' + comps().filter(function (c) { return !isNet(c); }).length + '</b> parts · <b>' + wires().length + '</b> wires · ' + ((last.ms || 0) / 1000).toFixed(1) + ' s', 'ok');
         if (opts.frozen) toast('Read in ' + Math.round((last.ms || 0) / 1000) + ' s');
       })
       .catch(function (err) {
-        swStop();
+        inkStop();
         var msg = err && err.name === 'AbortError' ? 'The read timed out. Try again.' : (err && err.message) || 'Something went wrong.';
         hudLog('✗ ' + escapeHtml(msg.slice(0, 60)), 'bad');
         if (opts.chat) { if (turn) { turn.a = msg; turn.error = true; turn.pending = false; renderChat(); } }
@@ -1428,7 +1489,7 @@
   // ---------- freeze → edit, back to live
   function freeze() {
     if (state.frozen || !state.frames || SETUP.open || HOME.open || HOME.wait) return;
-    state.frozen = true; setPhase('locked');
+    state.frozen = true; if (PHASE.now === 'scan') { inkStop(); setPhase('locked'); }
     els.zoomBar.hidden = true; hudLog('■ frozen · edit mode');
     els.liveControls.hidden = true; els.frozenControls.hidden = false;
     setEditable(true);
@@ -1914,7 +1975,7 @@
     if (desktop) desktop.getSettings().then(function (st) { state.source = st.capture || 'camera'; CAM.device = st.camera || ''; startSource(); }).catch(function () { startSource(); });
     else startSource();
     // Test hook: feed frames from a canvas or image when there is no Desk View (dev server in a browser).
-    window.__cs = { feed: function (src) { state.running = true; takeFrame(src); }, state: state, cam: CAM, setFit: setFit, SETUP: SETUP, HOME: HOME, HOMEK: HOMEK, openHome: openHome, closeHome: closeHome, renderHome: renderHome, openSetup: openSetup, closeSetup: closeSetup, status: function (s) { CAM.status = s; renderSetup(s); liveHints(s); }, scanNow: function () { return scan({ live: true, thumb: thumbOf() }); }, LV: LV, TR: TR, describe: describe, setWords: setWords, renderPng: function () { var d = Schematic.render(state.circuit); return svgToPng(d.svg, d.width, d.height, 2, state.description && els.descInPng.checked ? notesText() : ''); }, ask: function (t) { els.askInput.value = t; askAI(); } };
+    window.__cs = { feed: function (src) { state.running = true; takeFrame(src); }, state: state, cam: CAM, setFit: setFit, SETUP: SETUP, HOME: HOME, INK: INK, TR: TR, PHASE: PHASE, HOMEK: HOMEK, openHome: openHome, closeHome: closeHome, renderHome: renderHome, openSetup: openSetup, closeSetup: closeSetup, status: function (s) { CAM.status = s; renderSetup(s); liveHints(s); }, scanNow: function () { return scan({ live: true, thumb: thumbOf() }); }, LV: LV, TR: TR, describe: describe, setWords: setWords, renderPng: function () { var d = Schematic.render(state.circuit); return svgToPng(d.svg, d.width, d.height, 2, state.description && els.descInPng.checked ? notesText() : ''); }, ask: function (t) { els.askInput.value = t; askAI(); } };
   }
 
   document.addEventListener('DOMContentLoaded', init);

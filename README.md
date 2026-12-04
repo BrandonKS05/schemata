@@ -31,15 +31,16 @@ with the right values in 10–16 s, medium took about 30 s, and Sonnet misread a
    live, lay the page inside the outline) and a **Start Desk View** button. Nothing is traced or sent to
    be read while this screen shows, since the picture has the room and you in it. The **Desk** button
    beside the zoom brings it back.
-   **Scan layout.** While a drawing is being scanned the camera takes about 70% of the window. A read
-   draws a line sweeping left to right across the picture: the ink glow is revealed behind it, and each
-   part the model names is held until the line reaches its place in the picture, then shows on both sides
-   at once (a reticle with its name and value, an arc carrying it across, its symbol in the schematic).
-   The model does not read left to right; the sweep only sets when parts are shown. Reticles mark real
-   parts only (not wire ends, junctions, net names, ground or supply marks); transistors and op-amps get
-   a larger bracket. When the read is done the schematic takes about 70% and the camera shrinks; paper
-   that keeps moving for 1.5 s at 1× zoom brings the camera back. The ask bar sits under the schematic as
-   soon as there is one; asking while live freezes the view first.
+   **Scan layout.** Until the first drawing is read the camera fills the window and there is no
+   schematic. When a read starts, a brown line starts at the left and grows along the ink itself (wires
+   and handwriting alike), branching where the ink branches, at a steady pace (a page takes 4 to 8 s;
+   arrival times come from the tracer's skeleton: each stroke starts when a front moving left to right
+   reaches its leftmost point, then the line spreads along it pixel by pixel). The camera leans in on the
+   line's tip. Each part the model names gets its target box (with its name and value) when the line
+   reaches it. When the model is done and every part has its box, the camera steps aside, small, and the
+   schematic takes most of the window: the wires fade in first, then each box is carried across, left to
+   right, and the part appears where it lands. Nothing else moves on its own (no status readout, event
+   log, twinkling marks or blinking). The camera only fills the window again after **Start over**.
 1. **Live Desk View.** Put the paper on the desk in front of the Mac. Schemata runs the Mac's
    Desk View camera itself (the same top-down picture Apple's Desk View app shows, at its full 1920×1440),
    finds the sheet of paper in it and shows that sheet flattened, square-on and lightly sharpened, so the

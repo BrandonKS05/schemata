@@ -303,19 +303,32 @@ main { max-width: 1400px; margin: 0 auto; padding: 16px 18px 0; display: grid; g
 .viewfinder.home .vf-msg { z-index: 8; }
 .hud-status { display: none !important; }   /* the status box at the top left of the picture is not shown */
 
-/* ---- scan layout: the camera takes the window while a drawing is being scanned, the schematic once it is read */
-@media (min-width: 900px) {
-  main.phased { max-width: 1760px; transition: grid-template-columns .7s cubic-bezier(.3,.8,.2,1); }
-  main.phase-scan { grid-template-columns: minmax(0, 7fr) minmax(0, 3fr); }
-  main.phase-locked { grid-template-columns: minmax(0, 3fr) minmax(0, 7fr); }
-  main.phase-locked .controls .help, main.phase-locked .hud-log, main.phase-locked .hud { display: none; }
-  main.phase-locked .controls { padding: 10px 12px; justify-content: center; }
-  main.phase-locked .vf-zoom #zoomLabel, main.phase-locked .vf-zoom input { display: none; }
-  main.phase-scan .result .paper-wrap { min-height: 0; }
-}
-.phase-badge { position: absolute; right: 12px; bottom: 12px; z-index: 5; font: 600 11px/1 ui-monospace, Menlo, monospace; letter-spacing: .14em; text-transform: uppercase;
-  color: var(--accent-glow); padding: 6px 9px; border-radius: 6px; background: rgba(0,0,0,.55); border: 1px solid rgba(var(--glow-rgb),.35); pointer-events: none; }
-.phase-badge[hidden] { display: none; }
+/* ---- scan layout. Scanning: the camera fills the window and there is no schematic yet. Read: the schematic takes
+   most of the window and the camera stays beside it, small. It only grows back with Start over. */
+main.phased { max-width: none; transition: grid-template-columns .9s cubic-bezier(.3,.8,.2,1), gap .9s; }
+main.phase-scan { grid-template-columns: minmax(0, 1fr) minmax(0, 0fr); gap: 0; }
+main.phase-scan .result { opacity: 0; pointer-events: none; border-width: 0; }
+main.phase-scan .viewfinder { aspect-ratio: auto; height: calc(100vh - 48px - var(--sat, 0px) - 16px - 86px); min-height: 320px; }
+main.phase-scan .controls .help { display: none; }
+main.phase-scan .controls { justify-content: center; }
+main.phase-locked { grid-template-columns: minmax(0, 26fr) minmax(0, 74fr); gap: 16px; }
+main.phase-locked .result { animation: padIn .9s ease both; }
+@keyframes padIn { from { opacity: 0; transform: translateX(24px); } }
+main.phase-locked .controls .help { display: none; }
+main.phase-locked .controls { padding: 10px 12px; justify-content: center; }
+main.phase-locked .vf-zoom #zoomLabel, main.phase-locked .vf-zoom input { display: none; }
+@media (max-width: 899px) { main.phase-locked { grid-template-columns: minmax(0, 1fr); } main.phase-scan { grid-template-columns: minmax(0, 1fr); } main.phase-scan .result { display: none; } }
+/* nothing moves on its own: no status readout, event log, badge or blinking */
+main.phased .hud, main.phased .hud-log, .phase-badge { display: none !important; }
+.viewfinder #frame, .viewfinder .overlay, .viewfinder .tags { transform-origin: 0 0; will-change: transform; }
+.tag.ghost .ret { animation: lockOn .5s cubic-bezier(.2,.9,.3,1) both; }
+.paper g.comp.ghost, .paper g.lbl.ghost, .paper polyline.wire.ghost { animation: none; opacity: .55; }
+
+/* the hand-off: the wires fade in first, then each part appears where its box lands */
+.paper.intro svg polyline.wire, .paper.intro svg circle, .paper.intro svg g.comp, .paper.intro svg g.lbl, .paper.intro svg g.free { animation: wireIn 1.4s ease both; }
+@keyframes wireIn { from { opacity: 0; } }
+.paper svg g.comp, .paper svg g.lbl { transition: opacity .45s ease; }
+.paper.intro svg g.wait { opacity: 0; animation: none; }
 
 /* reticles only on real parts: complex parts get a larger bracket, every part a short label */
 .tag.big .ret { left: -26px; top: -26px; width: 52px; height: 52px;

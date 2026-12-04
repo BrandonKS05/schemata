@@ -188,10 +188,17 @@
       <div class="card-h"><span>Settings</span><button class="icon-btn" data-close aria-label="Close">✕</button></div>
       <div class="card-b">
         <p class="note first" id="settingsNote" hidden></p>
-        <label class="field">Anthropic API key
-          <input id="setKey" type="password" autocomplete="off" spellcheck="false" placeholder="sk-ant-…">
+        <h3 class="set-h">Anthropic</h3>
+        <label class="field">API key
+          <span class="key-row">
+            <input id="setKey" type="password" autocomplete="off" spellcheck="false" placeholder="sk-ant-…">
+            <button class="btn small" id="setTest" type="button" title="Check the key with Anthropic (no tokens are used)">Test</button>
+          </span>
         </label>
         <div class="sub key-status"><span id="keyStatus"></span> <button class="link" id="setRemove" hidden>Remove key</button></div>
+        <div class="key-test" id="keyTest" hidden></div>
+
+        <h3 class="set-h">Reading</h3>
         <label class="field">Model
           <select id="setModel">
             <option value="claude-opus-5-5">Claude Opus 5.5 — most accurate, recommended</option>
@@ -212,11 +219,37 @@
             <option value="xhigh">Extra high — slowest</option>
           </select>
         </label>
+        <label class="toggle"><input type="checkbox" id="setFast">
+          <span><b>Fast first read</b><small>Fast mode for the first read of a new drawing: about 3 s instead of 14 s, at about 1.2 times the price. Opus only.</small></span></label>
+        <label class="toggle"><input type="checkbox" id="setThinking">
+          <span><b>Show the model's thinking</b><small>A summary of its reasoning types out in the card while it reads.</small></span></label>
+
+        <h3 class="set-h">After the shutter</h3>
+        <label class="toggle"><input type="checkbox" id="setNotes">
+          <span><b>Write notes automatically</b><small>Explain the circuit and work out any question on the page. Turn off to save tokens; the Notes box then has a Write button.</small></span></label>
+        <label class="toggle"><input type="checkbox" id="setWords">
+          <span><b>Copy the page's other writing</b><small>Titles, captions, notes and equations go into the schematic where they sit on the page.</small></span></label>
+
+        <details class="set-keys">
+          <summary>Keyboard shortcuts</summary>
+          <dl>
+            <dt>Space</dt><dd>Freeze / back to live</dd>
+            <dt>S</dt><dd>Simulate on or off</dd>
+            <dt>R</dt><dd>Rotate the selected part</dd>
+            <dt>⌫</dt><dd>Delete the selection</dd>
+            <dt>← ↑ → ↓</dt><dd>Nudge the selection</dd>
+            <dt>Esc</dt><dd>Cancel a wire, clear the selection</dd>
+            <dt>⌘ ,</dt><dd>Settings</dd>
+            <dt>⌥ D</dt><dd>Camera tuning panel</dd>
+          </dl>
+        </details>
+
         <div class="row">
           <button class="btn" data-close>Cancel</button>
           <button class="btn primary" id="setSave">Save</button>
         </div>
         <p class="note">The key is stored only on this computer and is sent only to Anthropic. Get one at platform.claude.com → API keys.</p>
+        <p class="note set-foot"><span id="setVersion"></span> <button class="link" id="setReveal" type="button">Show settings file</button></p>
       </div>
     </div>
   </div>

@@ -4,6 +4,8 @@ const { contextBridge, ipcRenderer } = require('electron');
 contextBridge.exposeInMainWorld('schemata', {
   getSettings: () => ipcRenderer.invoke('settings:get'),
   saveSettings: (patch) => ipcRenderer.invoke('settings:save', patch),
+  testKey: (key, model) => ipcRenderer.invoke('settings:testKey', key, model),
+  revealConfig: () => ipcRenderer.invoke('settings:reveal'),
   info: () => ipcRenderer.invoke('app:info'),
   deskView: {
     check: () => ipcRenderer.invoke('deskview:check'),

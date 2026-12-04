@@ -266,6 +266,25 @@ main { max-width: 1400px; margin: 0 auto; padding: 16px 18px 0; display: grid; g
 .row { display: flex; gap: 8px; justify-content: flex-end; margin-top: 6px; }
 .note { color: var(--muted); font-size: 12px; margin: 12px 0 0; }
 .note.first { margin: 0 0 12px; color: var(--accent-light); }
+.sheet-card { max-height: calc(100vh - 32px); display: flex; flex-direction: column; }
+.sheet-card .card-b { overflow-y: auto; }
+.set-h { margin: 18px 0 10px; font-size: 11px; font-weight: 600; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); }
+.set-h:first-of-type { margin-top: 0; }
+.key-row { display: flex; gap: 8px; margin-top: 6px; }
+.key-row input { margin-top: 0 !important; flex: 1; min-width: 0; }
+.key-test { margin: -4px 0 12px; font-size: 12.5px; padding: 7px 10px; border-radius: 8px; background: var(--bg); border: 1px solid var(--line2); }
+.key-test.ok { color: #6fcf8f; border-color: rgba(111,207,143,.35); }
+.key-test.bad { color: var(--danger); border-color: rgba(239,107,107,.35); }
+.toggle { display: flex; gap: 10px; align-items: flex-start; margin-bottom: 12px; cursor: pointer; }
+.toggle input { margin: 2px 0 0; accent-color: var(--accent); width: 15px; height: 15px; flex: none; }
+.toggle b { display: block; font-size: 13px; font-weight: 500; }
+.toggle small { display: block; color: var(--muted); font-size: 12px; margin-top: 2px; line-height: 1.4; }
+.set-keys { margin: 16px 0 4px; font-size: 12.5px; color: var(--muted); }
+.set-keys summary { cursor: pointer; }
+.set-keys dl { display: grid; grid-template-columns: auto 1fr; gap: 4px 14px; margin: 8px 0 0; }
+.set-keys dt { font-family: ui-monospace, "SF Mono", Menlo, monospace; color: var(--text); }
+.set-keys dd { margin: 0; }
+.set-foot { display: flex; justify-content: space-between; }
 
 /* LaTeX export */
 .latex-dialog { width: min(660px, calc(100% - 32px)); max-height: calc(100% - 32px); padding: 0; overflow: auto; background: var(--panel); color: var(--text); border: 1px solid var(--line2); border-radius: var(--radius); }

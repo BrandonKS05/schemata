@@ -10,7 +10,9 @@
   var $$ = function (sel, root) { return Array.prototype.slice.call((root || document).querySelectorAll(sel)); };
 
   var desktop = window.schemata || null;
-  var LIVE_KEY = 'cs.live', WORDS_KEY = 'cs.words', DESC_PNG_KEY = 'cs.descpng';
+  var LIVE_KEY = 'cs.live', WORDS_KEY = 'cs.words', DESC_PNG_KEY = 'cs.descpng', NOTES_KEY = 'cs.autonotes';
+  // Notes are written on their own after the shutter unless Settings turned that off.
+  function autoNotes() { try { return localStorage.getItem(NOTES_KEY) !== '0'; } catch (e) { return true; } }
   var NO_DESK = 'Open the Desk View app and keep its window open: click the green camera icon in the menu bar, then Desk View…. Schemata shows exactly what that window shows.';
   var NO_PERMISSION = 'Schemata needs Screen Recording to read the Desk View window. Allow Schemata in System Settings → Privacy & Security → Screen & System Audio Recording, then restart the app.';
   var NO_CAMERA = 'Schemata needs the camera to see the page. Allow Schemata in System Settings → Privacy & Security → Camera.';
@@ -1899,7 +1901,7 @@
         if (opts.chat) {
           turn.a = last.reply || turn.a || (last.changed ? 'Done.' : 'No reply.'); turn.changed = !!(last.changed && last.result); turn.pending = false;
           state.incoming = null;
-          if (turn.changed) { applyResult(last.result, shot, opts); hudLog('✓ schematic changed', 'ok'); toast('Schematic changed'); if (state.frozen) describe(true); }   // the notes follow the change
+          if (turn.changed) { applyResult(last.result, shot, opts); hudLog('✓ schematic changed', 'ok'); toast('Schematic changed'); if (state.frozen && (autoNotes() || state.description)) describe(true); }   // the notes follow the change
           else hudLog('✓ replied · ' + ((last.ms || 0) / 1000).toFixed(1) + ' s', 'ok');
           renderChat();
           return;
@@ -2094,8 +2096,8 @@
       var t = thumbOf(), alreadyRead = LV.scanned && diff(t, LV.scanned) <= 4 && comps().length;
       clearDesc(); state.chat = []; renderChat();
       // The description is written once the circuit is complete: right away if this view was just read, else after the read.
-      if (!alreadyRead) scan({ frozen: true, thumb: t }).then(function () { if (state.frozen && comps().length) describe(); });
-      else { renderMeta(); describe(); }
+      if (!alreadyRead) scan({ frozen: true, thumb: t }).then(function () { if (state.frozen && comps().length) autoDescribe(); });
+      else { renderMeta(); autoDescribe(); }
     });
   }
   function retake() {
@@ -2206,7 +2208,7 @@
     setWordsChip();
     if (!on && state.circuit) { state.circuit.labels = []; if (state.original) state.original.labels = []; renderPaper(); }
     LV.scanned = null;   // read the view again, with or without the words
-    if (on && state.frozen && state.capture) scan({ frozen: true, thumb: thumbOf() }).then(function () { if (state.frozen && comps().length) describe(); });
+    if (on && state.frozen && state.capture) scan({ frozen: true, thumb: thumbOf() }).then(function () { if (state.frozen && comps().length) autoDescribe(); });
     toast(on ? 'Reading the words on the page too' : 'Words off');
   }
 
@@ -2214,6 +2216,7 @@
   // and the worked answer to whatever the page asks. They stream in; with `again` (after a change) the old text
   // stays on screen until the new one starts.
   var descCtrl = null, NOTE_FIELDS = { description: 1, question: 1, answer: 1 };
+  function autoDescribe() { if (autoNotes()) describe(); else renderDesc(); }
   function describe(again) {
     if (!state.frozen || !state.capture || !comps().length) return;
     if (descCtrl) descCtrl.abort();
@@ -2242,8 +2245,17 @@
     renderDesc();
   }
   function renderDesc() {
-    var show = state.frozen && (state.describing || state.description || state.descError);
+    var manual = state.frozen && !autoNotes() && comps().length && !state.describing && !state.description && !state.descError;
+    var show = state.frozen && (state.describing || state.description || state.descError || manual);
     els.descBox.hidden = !show; if (!show) return;
+    els.descRefresh.textContent = manual ? 'Write' : 'Refresh';
+    els.descRefresh.title = manual ? 'Have the AI explain this circuit and work out any question on the page' : 'Write the notes again for the current schematic';
+    if (manual) {
+      els.descText.classList.remove('busy');
+      els.descText.textContent = 'Notes are not written automatically (Settings). Press Write to have the AI explain this circuit and work out any question on the page.';
+      els.descQa.hidden = true; els.descRefresh.disabled = false;
+      return;
+    }
     var writing = state.describing && !state.descError;
     els.descText.classList.toggle('busy', writing && !state.description);
     if (state.descError) els.descText.textContent = state.descError;
@@ -2721,15 +2733,26 @@
     $('#setKey').placeholder = st.hasKey ? 'Leave blank to keep the saved key' : 'sk-ant-…';
     $('#keyStatus').textContent = st.hasKey ? 'Saved key ending in ' + st.keyHint.slice(-4) + (st.keyFromConfig ? '' : ' (from the environment)') : 'No key saved yet';
     $('#setRemove').hidden = !st.keyFromConfig;
+    $('#setFast').checked = st.fastFirst !== false;
+    $('#setThinking').checked = st.showThinking !== false;
+    $('#setNotes').checked = autoNotes();
+    $('#setWords').checked = !!state.words;
+    $('#setVersion').textContent = st.version ? 'Schemata ' + st.version : '';
     var n = $('#settingsNote'); n.hidden = !note; n.textContent = note || '';
   }
   function openSettings(note) {
     if (!desktop) return;
-    desktop.getSettings().then(function (st) { renderSettings(st, note); sheet.hidden = false; $('#setKey').focus(); }).catch(function (e) { toast(e.message); });
+    desktop.getSettings().then(function (st) { renderSettings(st, note); showKeyTest(null); sheet.hidden = false; $('#setKey').focus(); }).catch(function (e) { toast(e.message); });
   }
   function closeSettings() { sheet.hidden = true; }
   function saveSettings() {
-    var patch = { model: $('#setModel').value, effort: $('#setEffort').value, liveFast: $('#setLive').value === '1' };
+    var patch = { model: $('#setModel').value, effort: $('#setEffort').value, liveFast: $('#setLive').value === '1', fastFirst: $('#setFast').checked, showThinking: $('#setThinking').checked };
+    // these two live in this window, not in the config file
+    var notesOn = $('#setNotes').checked, wordsOn = $('#setWords').checked;
+    try { localStorage.setItem(NOTES_KEY, notesOn ? '1' : '0'); } catch (e) {}
+    if (wordsOn !== !!state.words) setWords(wordsOn);
+    else if (notesOn && state.frozen && comps().length && !state.description && !state.describing) describe();
+    renderDesc();
     var key = $('#setKey').value.trim();
     if (key) patch.key = key;
     desktop.saveSettings(patch).then(function (st) {
@@ -2742,6 +2765,20 @@
       }
     }).catch(function (e) { toast((e && e.message || 'Could not save').replace(/^Error invoking remote method '[^']+': Error: /, '')); });
   }
+  function showKeyTest(r) {
+    var box = $('#keyTest');
+    box.hidden = !r; if (!r) return;
+    box.className = 'key-test' + (r.busy ? '' : r.ok ? ' ok' : ' bad');
+    box.textContent = r.message;
+  }
+  function testKey() {
+    var btn = $('#setTest');
+    btn.disabled = true; showKeyTest({ busy: true, message: 'Checking with Anthropic…' });
+    desktop.testKey($('#setKey').value.trim(), $('#setModel').value)
+      .then(showKeyTest)
+      .catch(function (e) { showKeyTest({ ok: false, message: e && e.message || 'Could not check the key' }); })
+      .then(function () { btn.disabled = false; });
+  }
   function initDesktop() {
     if (!desktop) return;
     sheet = $('#settingsSheet');
@@ -2749,12 +2786,18 @@
     els.settingsBtn.addEventListener('click', function () { openSettings(null); });
     sheet.addEventListener('click', function (e) { if (e.target === sheet || e.target.closest('[data-close]')) closeSettings(); });
     $('#setSave').addEventListener('click', saveSettings);
+    $('#setTest').addEventListener('click', testKey);
+    $('#setReveal').addEventListener('click', function () { desktop.revealConfig(); });
+    $('#setKey').addEventListener('input', function () { showKeyTest(null); });
     $('#setKey').addEventListener('keydown', function (e) { if (e.key === 'Enter') saveSettings(); });
     els.privacyBtn.addEventListener('click', function () { desktop.openPrivacy(state.source === 'camera' ? 'camera' : 'screen'); });
     $('#setRemove').addEventListener('click', function () {
       desktop.saveSettings({ key: '' }).then(function (st) { renderSettings(st, null); toast('Key removed'); });
     });
-    document.addEventListener('keydown', function (e) { if (e.key === 'Escape' && !sheet.hidden) closeSettings(); });
+    document.addEventListener('keydown', function (e) {
+      if (e.key === 'Escape' && !sheet.hidden) closeSettings();
+      if (e.metaKey && e.key === ',') { e.preventDefault(); if (sheet.hidden) openSettings(null); }
+    });
     desktop.getSettings().then(function (st) { if (!st.hasKey) openSettings('Add your Anthropic API key to read circuits.'); }).catch(function () {});
   }
 
@@ -2775,9 +2818,9 @@
     initSetup();
     els.shutterBtn.addEventListener('click', freeze);
     els.retakeBtn.addEventListener('click', retake);
-    els.errRetry.addEventListener('click', function () { if (state.frozen) scan({ frozen: true, thumb: thumbOf() }).then(function () { if (state.frozen && comps().length) describe(); }); else { LV.failedAt = 0; LV.scanned = null; } showError(null); });
+    els.errRetry.addEventListener('click', function () { if (state.frozen) scan({ frozen: true, thumb: thumbOf() }).then(function () { if (state.frozen && comps().length) autoDescribe(); }); else { LV.failedAt = 0; LV.scanned = null; } showError(null); });
     els.descRefresh.addEventListener('click', function () { describe(true); });
-    try { state.words = false; els.descInPng.checked = localStorage.getItem(DESC_PNG_KEY) !== '0'; } catch (e) {}
+    try { state.words = localStorage.getItem(WORDS_KEY) === '1'; els.descInPng.checked = localStorage.getItem(DESC_PNG_KEY) !== '0'; } catch (e) {}
     setWordsChip();
     els.descInPng.addEventListener('change', function () { try { localStorage.setItem(DESC_PNG_KEY, els.descInPng.checked ? '1' : '0'); } catch (e) {} });
     state.live = true;   // always live: there is no pause switch any more

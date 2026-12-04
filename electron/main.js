@@ -37,10 +37,12 @@ function writeConfig(cfg) {
   fs.writeFileSync(configPath(), JSON.stringify(cfg, null, 2), { mode: 0o600 });
 }
 // Config values win over whatever the environment started with.
+// What the settings sheet sets, besides the key. CAREFUL_SPEED and CAREFUL_DISPLAY are read by api/analyze.js per request.
+const TUNABLES = ['CLAUDE_MODEL', 'CLAUDE_EFFORT', 'LIVE_FAST', 'CAREFUL_SPEED', 'CAREFUL_DISPLAY'];
 function applyConfig(cfg) {
   // A shell that launched the packaged app may export CLAUDE_MODEL / CLAUDE_EFFORT for other tools: only the settings file counts there.
-  if (app.isPackaged) for (const k of ['CLAUDE_MODEL', 'CLAUDE_EFFORT', 'LIVE_FAST']) delete process.env[k];
-  for (const k of ['ANTHROPIC_API_KEY', 'CLAUDE_MODEL', 'CLAUDE_EFFORT', 'LIVE_FAST']) if (cfg[k]) process.env[k] = cfg[k];
+  if (app.isPackaged) for (const k of TUNABLES) delete process.env[k];
+  for (const k of ['ANTHROPIC_API_KEY', ...TUNABLES]) if (cfg[k]) process.env[k] = cfg[k];
 }
 function settingsView() {
   const cfg = readConfig();
@@ -52,6 +54,9 @@ function settingsView() {
     model: process.env.CLAUDE_MODEL || DEFAULTS.CLAUDE_MODEL,
     effort: process.env.CLAUDE_EFFORT || DEFAULTS.CLAUDE_EFFORT,
     liveFast: process.env.LIVE_FAST === '1',
+    fastFirst: (process.env.CAREFUL_SPEED || 'fast') === 'fast',
+    showThinking: (process.env.CAREFUL_DISPLAY || 'summarized') !== 'omitted',
+    version: app.getVersion(),
     capture: captureSource(),
     camera: cfg.CAMERA_DEVICE || '',
     cameras: cameraList(),
@@ -182,6 +187,8 @@ ipcMain.handle('settings:save', (event, patch) => {
   if (MODELS.includes(patch.model)) cfg.CLAUDE_MODEL = patch.model;
   if (EFFORTS.includes(patch.effort)) cfg.CLAUDE_EFFORT = patch.effort;
   if (typeof patch.liveFast === 'boolean') cfg.LIVE_FAST = patch.liveFast ? '1' : '0';
+  if (typeof patch.fastFirst === 'boolean') cfg.CAREFUL_SPEED = patch.fastFirst ? 'fast' : 'standard';
+  if (typeof patch.showThinking === 'boolean') cfg.CAREFUL_DISPLAY = patch.showThinking ? 'summarized' : 'omitted';
   if (CAPTURES.includes(patch.capture)) cfg.CAPTURE_SOURCE = patch.capture;
   if (typeof patch.camera === 'string') { if (patch.camera) cfg.CAMERA_DEVICE = patch.camera.slice(0, 200); else delete cfg.CAMERA_DEVICE; }
   writeConfig(cfg);
@@ -306,6 +313,25 @@ ipcMain.handle('camera:send', (event, obj) => (obj && typeof obj === 'object' &&
 ipcMain.handle('camera:list', () => cameraList());
 ipcMain.handle('camera:permission', () => cameraPermission());
 ipcMain.handle('app:openPrivacy', (event, pane) => shell.openExternal('x-apple.systempreferences:com.apple.preference.security?Privacy_' + (pane === 'screen' ? 'ScreenCapture' : 'Camera')));
+// Checks a key (the one typed, or the saved one) by looking up the chosen model: no tokens are spent.
+ipcMain.handle('settings:testKey', async (event, typed, wantModel) => {
+  const key = typeof typed === 'string' && typed.trim() ? typed.trim() : process.env.ANTHROPIC_API_KEY;
+  if (!key) return { ok: false, message: 'There is no key to test yet.' };
+  const m = MODELS.includes(wantModel) ? wantModel : (process.env.CLAUDE_MODEL || DEFAULTS.CLAUDE_MODEL);
+  const Anthropic = require('@anthropic-ai/sdk');
+  try {
+    const info = await new Anthropic({ apiKey: key, timeout: 10000, maxRetries: 0 }).models.retrieve(m);
+    return { ok: true, message: 'Key works. ' + (info.display_name || m) + ' is available.' };
+  } catch (err) {
+    if (err instanceof Anthropic.AuthenticationError) return { ok: false, message: 'Anthropic rejected this key. Check that it was copied whole and has not been deleted.' };
+    if (err instanceof Anthropic.PermissionDeniedError) return { ok: false, message: 'This key is valid but is not allowed to use ' + m + '.' };
+    if (err instanceof Anthropic.NotFoundError) return { ok: false, message: 'The key works, but ' + m + ' is not available to it. Try the other model.' };
+    if (err instanceof Anthropic.RateLimitError) return { ok: true, message: 'Key works, but it is rate limited right now.' };
+    if (err instanceof Anthropic.APIConnectionError) return { ok: false, message: 'Could not reach Anthropic. Check the internet connection.' };
+    return { ok: false, message: 'Could not check the key: ' + (err && err.message || err) };
+  }
+});
+ipcMain.handle('settings:reveal', () => { if (fs.existsSync(configPath())) shell.showItemInFolder(configPath()); else shell.openPath(path.dirname(configPath())); });
 ipcMain.handle('app:info', () => ({ version: app.getVersion(), platform: process.platform, packaged: app.isPackaged, capture: captureSource(), deskView: deskviewCheck() }));
 ipcMain.handle('deskview:check', () => deskviewCheck());
 ipcMain.handle('deskview:lastError', () => lastDeskError);

@@ -19,7 +19,12 @@ telling the AI what to change, and export it as a PNG or editable LaTeX.
 4. Allow the **Camera** when macOS asks (System Settings → Privacy & Security → Camera). macOS remembers
    it per signing certificate, not per build.
 
-Click the ⚙️ button any time to change the key, the model (Opus 5.5 or Sonnet 5.5) or the effort.
+Click the ⚙️ button (or ⌘,) any time to change the key, the model (Opus 5.5 or Sonnet 5.5) or the effort.
+**Test** checks the key with Anthropic and says whether the chosen model is available to it (no tokens are
+used). Settings also turns off fast mode for the first read (cheaper, slower), hides the model's thinking
+while it reads, stops the notes from being written automatically after the shutter (the Notes box then
+has a **Write** button), and copies the page's other writing (titles, captions, equations) into the
+schematic. It lists the keyboard shortcuts and can show the settings file in Finder.
 Low effort is the default: on a printed transistor stage Opus at low effort drew the whole circuit
 with the right values in 10–16 s, medium took about 30 s, and Sonnet misread a resistor value.
 

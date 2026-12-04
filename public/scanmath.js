@@ -3,6 +3,8 @@
    - labelSpots: where each target box's label goes around its reticle, covering as little as it can.
    - circuitSig: one string that changes whenever the circuit's parts, values or wires change.
    - fitLayout: the scale and offset that lay a drawing's places onto the schematic grid.
+   - valueNote, openPins, openPinNote, recheckNotes: the checks that mark parts to check, and the rule that keeps
+     their notes up to date as the user edits. valueNote is also the server's (lib/values.js requires this file).
    No DOM and no app state: app.js measures the page, calls these and applies what they return. */
 (function (global) {
   'use strict';
@@ -112,5 +114,109 @@
     return edge ? 'one end not connected (input or output lead?)' : 'one end not connected';
   }
 
-  global.ScanMath = { nudgeText: nudgeText, labelSpots: labelSpots, circuitSig: circuitSig, fitLayout: fitLayout, openPins: openPins, openPinNote: openPinNote };
+  // A value that is clearly wrong for its part gets a short note, which the app shows as a part to check. Only what
+  // cannot be right is flagged: a doubled prefix ("47kk"), two decimal points, a unit of another kind of part (farads on
+  // a resistor), or a prefix no such part has (a resistor in µΩ, a capacitor in kF). Everything else passes: bare numbers
+  // ("100" on a capacitor), symbolic values ("R", "2R", "R/2"), words, European commas ("4,7k"), RKM ("4k7", "2u2",
+  // "0R"), European dot grouping ("1.000.000"), a capacitor's printed code with its tolerance letter ("104K", "473J"),
+  // milliohms and millifarads, and the old "MFD" for microfarads. A false "check this" is worse than a miss.
+  var KIND = { resistor: 'resistor', potentiometer: 'resistor', capacitor: 'capacitor', capacitor_polarized: 'capacitor', inductor: 'inductor' };
+  // number, prefix (case-sensitive: m milli, M mega), RKM digits ("4k7"), unit (any case for the words)
+  var VALUE_RE = /^[~≈]?\s*(\d+(?:[.,]\d+)?|[.,]\d+)\s*(meg|[pnuµμmkKMGRr])?(\d+)?\s*(Ω|Ω|[oO]hms?|F|[fF]arads?|H|[hH]enr(?:y|ies))?(?![A-Za-z])/;
+  var UNIT = '(?:Ω|Ω|[oO]hms?|F|[fF]arads?|H|[hH]enr(?:y|ies))';
+  var DOUBLED = new RegExp('^[~≈]?\\s*[\\d.,]+\\s*([pnuµμkKMG])\\1\\s*' + UNIT + '?(?![A-Za-z])');   // "47kk", "10nnF", "4.7kkΩ", "47kkohm"
+  var CAP_CODE = /^\d{3}\s*[BCDFGJKMZ](?![A-Za-z])/;   // a capacitor's 3-digit code and tolerance letter: 104K is 100 nF ±10%
+  var OWN = { resistor: 'ohm', capacitor: 'farad', inductor: 'henry' };
+  var BAD_PREFIX = { resistor: /^[pnuµμ]$/, capacitor: /^[kKG]$/, inductor: /^([kKMG]|meg)$/ };   // a capacitor's M is left alone: old drawings write MFD for µF
+  function unitOf(u) { return !u ? '' : /^(Ω|Ω|ohms?)$/i.test(u) ? 'ohm' : /^(f|farads?)$/i.test(u) ? 'farad' : 'henry'; }
+
+  function valueNote(type, value) {
+    var kind = KIND[type], v = typeof value === 'string' ? value.trim() : '';
+    if (!kind || !v || !/\d/.test(v)) return '';
+    if (kind === 'capacitor' && CAP_CODE.test(v)) return '';
+    // dot grouping ("1.000.000", "2.200.000 Ω") is thousands, not decimals: read without the dots
+    var w = v.replace(/^(\d{1,3})((?:\.\d{3})+)(?![\d.,])/, function (_, a, b) { return a + b.replace(/\./g, ''); });
+    if (/\d\.\d*\.\d/.test(w)) return v + ': two decimal points?';
+    if (DOUBLED.test(w) && !(kind === 'capacitor' && /MM\s*FD?\b/i.test(w))) return v + '? doubled prefix';   // MMFD: the old way to write pF
+    var m = w.match(VALUE_RE);
+    if (!m) return '';
+    var unit = unitOf(m[4]);
+    var a = kind === 'inductor' ? 'an ' : 'a ';
+    if (unit && unit !== OWN[kind]) return unit + 's on ' + a + kind + '?';
+    if (m[2] && BAD_PREFIX[kind].test(m[2])) return v + ' on ' + a + kind + '?';
+    return '';
+  }
+
+  // After a hand edit: which parts' notes change. Only notes our checks wrote are ever changed or cleared; the model's
+  // own notes are left alone. unclearBy names the checks behind a note ('value', 'pins' or both, 'value pins'); the
+  // note is rebuilt from each, so each part of it goes only when its own problem is fixed. A value the user confirmed with "Looks right" (sureValue, the value
+  // it had then) is not flagged again until it changes. A value typed in that cannot be right is flagged; a pin note
+  // follows the wires (it goes once wired, and names only the pins still open), but no new pin note is added by an
+  // edit: a part just added is not yet wired, and that is no mistake.
+  //   parts: [{ id, type, value, x, y, unclear, unclearBy, sureValue }]; open: openPins on the edited circuit
+  //   returns [{ id, note, by }] for each part whose note changes (note '' clears it; by: the checks behind it)
+  function checksOf(c) { return c.unclear ? String(c.unclearBy || '').split(/\s+/).filter(Boolean) : []; }
+  function isOurNote(c) { var t = checksOf(c); return t.length > 0 && t.every(function (k) { return k === 'value' || k === 'pins'; }); }
+  function recheckNotes(parts, open) {
+    var openBy = {}, out = [];
+    open.forEach(function (o) { openBy[o.id] = o; });
+    parts.forEach(function (c) {
+      var had = c.unclear || '', by = had ? String(c.unclearBy || '') : '';
+      if (had && !isOurNote(c)) return;   // the model's note
+      var value = c.value || '', v = c.sureValue === value ? '' : valueNote(c.type, value);
+      var pins = checksOf(c).indexOf('pins') >= 0 && openBy[c.id] ? openPinNote(openBy[c.id], c, parts) : '';   // a pin note only follows a pin note
+      var note = [v, pins].filter(Boolean).join('; '), nby = [v && 'value', pins && 'pins'].filter(Boolean).join(' ');
+      if (note !== had || nby !== by) out.push({ id: c.id, note: note, by: nby });
+    });
+    return out;
+  }
+
+  // A change from the conversation replaces the parts with the model's reply, which knows nothing of which notes our
+  // checks wrote or which values the user confirmed. Matched by id: a note the reply leaves unchanged keeps its tag,
+  // and a value it leaves unchanged keeps its "Looks right" (and loses the server's note on it, which only re-flags
+  // what the user already confirmed). before: { id: part } as it was; after: the reply's parts, changed in place.
+  function carryNotes(before, after) {
+    after.forEach(function (c) {
+      var k = before[c.id]; if (!k) return;
+      if (k.sureValue != null && (c.value || '') === (k.value || '')) {
+        c.sureValue = k.sureValue;
+        if (c.unclearBy === 'value') { c.unclear = ''; delete c.unclearBy; }
+      }
+      if (isOurNote(k) && c.unclear && c.unclear === k.unclear && !c.unclearBy) c.unclearBy = k.unclearBy;
+    });
+    return after;
+  }
+
+  // What Simulate must say before its numbers. blocked: a floating base, an open gate or an open op-amp input leaves the
+  // device's state undefined, so the voltages would mean nothing and are not shown. loose: a transistor's collector,
+  // emitter, drain or source with no wire (often an output lead) still gives meaningful numbers, so it is a warning.
+  // unsure: the parts the simulation uses that are still marked to check, so its numbers rest on them.
+  //   components: [{ id, type, unclear }]; open: openPins on the circuit; used(id): whether the simulator used the part
+  //   returns { blocked: '' or "Can't simulate: …", loose: '' or "… not connected", unsure: '' or 'Uses parts still to check: …' }
+  var NEEDED = { npn: /^b$/, pnp: /^b$/, nmos: /^g$/, pmos: /^g$/, opamp: /^(inn|inp)$/ };
+  var LOOSE = { npn: /^[ce]$/, pnp: /^[ce]$/, nmos: /^[ds]$/, pmos: /^[ds]$/ };
+  var PIN_WORD = { b: 'base', c: 'collector', e: 'emitter', g: 'gate', d: 'drain', s: 'source', inn: '− input', inp: '+ input' };
+  function andList(a) { return a.length < 2 ? a.join('') : a.slice(0, -1).join(', ') + ' and ' + a[a.length - 1]; }
+  function simNotes(components, open, used) {
+    var typeOf = {};
+    components.forEach(function (c) { typeOf[c.id] = c.type; });
+    function pinsNot(table) {   // "Q1’s base and U1’s + input are not connected", or ''
+      var n = 0, list = open.map(function (o) {
+        var re = table[typeOf[o.id]], pins = re ? o.pins.filter(function (p) { return re.test(p); }) : [];
+        n += pins.length;
+        return pins.length ? o.id + '’s ' + andList(pins.map(function (p) { return PIN_WORD[p] || p; })) : '';
+      }).filter(Boolean);
+      return list.length ? andList(list) + (n > 1 ? ' are' : ' is') + ' not connected' : '';
+    }
+    var dead = pinsNot(NEEDED), loose = pinsNot(LOOSE);
+    var unsure = components.filter(function (c) { return c.unclear && (!used || used(c.id)); }).map(function (c) { return c.id; });
+    return {
+      blocked: dead ? 'Can’t simulate: ' + dead + '.' : '',
+      loose: loose ? loose.charAt(0).toUpperCase() + loose.slice(1) : '',
+      unsure: unsure.length ? 'Uses parts still to check: ' + unsure.join(', ') : '',
+    };
+  }
+
+  global.ScanMath = { nudgeText: nudgeText, labelSpots: labelSpots, circuitSig: circuitSig, fitLayout: fitLayout, openPins: openPins, openPinNote: openPinNote, valueNote: valueNote, recheckNotes: recheckNotes, carryNotes: carryNotes, isOurNote: isOurNote, simNotes: simNotes };
+  if (typeof module !== 'undefined' && module.exports) module.exports = global.ScanMath;
 })(typeof window !== 'undefined' ? window : globalThis);

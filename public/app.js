@@ -439,13 +439,17 @@
     HPAGE.hits = 0; HPAGE.misses = 0; HPAGE.state = 'none'; HPAGE.uv = null;
     if (c) c.send({ cmd: 'view', v: 'setup' });
     state.zx = 0.5; state.zy = 0.5; setZoom(1); setFit(false);
-    els.viewfinder.classList.add('home'); els.home.hidden = false; els.shutterBtn.disabled = true;
+    els.viewfinder.classList.add('home'); els.home.hidden = false; els.shutterBtn.disabled = true; homeInert(true);
     renderHome(CAM.status);
+  }
+  function homeInert(on) {   // while the set-up screen covers the window, Tab stays in it: everything around it is inert
+    for (var e = els.home; e && e !== document.body; e = e.parentElement)
+      [].forEach.call(e.parentElement.children, function (x) { if (x !== e && !/^(SCRIPT|DIALOG)$/.test(x.tagName) && x.id !== 'settingsSheet') x.inert = on; });
   }
   function closeHome() {
     if (!HOME.open) return;
     HOME.open = false; HOME.done = true; HOME.wait = 'desk';
-    els.viewfinder.classList.remove('home'); els.home.hidden = true;
+    els.viewfinder.classList.remove('home'); els.home.hidden = true; homeInert(false);
     if (state.bitmap) { state.bitmap.close(); state.bitmap = null; }
     state.frames = 0; els.frame.width = els.frame.width;   // the set-up picture is gone from the screen before the desk arrives
     setFit(SETUP.done ? SETUP.warp : false);

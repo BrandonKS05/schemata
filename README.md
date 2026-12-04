@@ -77,7 +77,9 @@ with the right values in 10–16 s, medium took about 30 s, and Sonnet misread a
    two to four words on what it does) and, at the same moment, appears on the schematic, carried across
    by a short arc; a wire appears there once both of its ends are in. When the line has covered the
    drawing, anything it did not reach (a part out of view) and the junction dots come in, and the camera
-   shrinks a little further. The pill only ever says a few steady words (*Hold still · 2, 1*, *Tracing*).
+   shrinks a little further. Each label takes a free place around its box (a corner, beside, above or below),
+   never over another; with more than six boxes up, only the four reached last keep their few words. The pill
+   only ever says a few steady words (*Hold still · 2, 1*), and steps aside with the zoom bar during the trace.
    Nothing else moves on its own (no status readout, event log, twinkling marks or blinking). The camera
    only fills the window again after **Start over**.
 1. **Live Desk View.** Put the paper on the desk in front of the Mac. Schemata runs the Mac's

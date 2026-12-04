@@ -1,0 +1,43 @@
+name: Desk helper (macOS)
+
+# Builds the Desk View camera helper (native/deskview.swift) and runs its own checks: `deskview selftest` (tracking
+# scenes) and `deskview seentest` on tests/fixtures/desk-page.jpg, which must find the page. These need macOS (Vision,
+# Core Image), so the Linux Tests job skips them. macOS runner minutes cost about 10x Linux ones, so this runs only
+# when the helper, its fixtures or this file change.
+
+on:
+  pull_request:
+    paths:
+      - 'native/**'
+      - 'tests/fixtures/**'
+      - '.github/workflows/deskview-macos.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'native/**'
+      - 'tests/fixtures/**'
+      - '.github/workflows/deskview-macos.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  deskview:
+    runs-on: macos-15
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Swift toolchain
+        run: |
+          sw_vers
+          xcrun swiftc --version
+      - name: Build the helper
+        run: npm run build:deskview
+      - name: npm test (JS tests, deskview selftest, seentest on the fixture)
+        # the JS tests need no packages, so there is no npm ci here; on macOS scripts/test.js runs the helper's checks
+        # and fails if the page is not found in tests/fixtures/desk-page.jpg
+        run: npm test

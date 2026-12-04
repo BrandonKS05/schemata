@@ -9,6 +9,7 @@
    - add: counts one reply into a tally ({ calls, tokens, usd, priced }); a reply it could not price makes the tally a
      floor (priced: false).
    - dayKey: the local calendar day a tally belongs to.
+   - valid: whether a tally read back from storage is a sound one for that day.
    - line: a tally in words, as the settings show it.
    No DOM and no storage: app.js keeps the session's and today's tallies and shows them. */
 (function (global) {
@@ -28,11 +29,17 @@
   function add(t, n, usd) { t.calls++; t.tokens += n; if (usd == null) t.priced = false; else t.usd += usd; return t; }
   function dayKey(d) { return d.getFullYear() + '-' + (d.getMonth() + 1) + '-' + d.getDate(); }
   function empty(day) { return { day: day, calls: 0, tokens: 0, usd: 0, priced: true }; }
+  // A tally read back from storage, if it is one for `day` that the code can count on: anything else (another day,
+  // usd saved as a string, calls missing, a negative count...) is to be started afresh, as if nothing were saved.
+  function valid(t, day) {
+    var n = function (v) { return typeof v === 'number' && isFinite(v) && v >= 0; };
+    return !!t && typeof t === 'object' && t.day === day && n(t.calls) && n(t.tokens) && n(t.usd) && typeof t.priced === 'boolean';
+  }
   function line(t) {
     if (!t.calls) return 'nothing yet';
     var k = t.tokens >= 1e6 ? (t.tokens / 1e6).toFixed(2) + 'M' : t.tokens >= 1e3 ? Math.round(t.tokens / 1e3) + 'k' : String(t.tokens);
     return t.calls + ' call' + (t.calls === 1 ? '' : 's') + ' · ' + k + ' tokens · ' + (t.priced ? '' : 'at least ') + '$' + t.usd.toFixed(2);
   }
 
-  global.Usage = { PRICES: PRICES, cost: cost, tokens: tokens, add: add, dayKey: dayKey, empty: empty, line: line };
+  global.Usage = { PRICES: PRICES, cost: cost, tokens: tokens, add: add, dayKey: dayKey, empty: empty, valid: valid, line: line };
 })(typeof window !== 'undefined' ? window : globalThis);

@@ -268,17 +268,65 @@ main { max-width: 1400px; margin: 0 auto; padding: 16px 18px 0; display: grid; g
 .home { position: absolute; inset: 0; z-index: 6; display: flex; align-items: center; justify-content: center; background: radial-gradient(ellipse at 50% 42%, rgba(0,0,0,.5), rgba(0,0,0,.28) 60%, rgba(0,0,0,.18)); color: #fff; }
 .home[hidden] { display: none; }
 .home-outline { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
-.home-outline polygon { fill: rgba(255,255,255,.2); stroke: #fff; stroke-width: 5; stroke-linejoin: round; filter: drop-shadow(0 1px 6px rgba(0,0,0,.45)); }
-.home-outline.warn polygon { fill: rgba(255,255,255,.06); stroke: rgba(255,255,255,.55); stroke-dasharray: 10 9; }
-.home-card { position: relative; width: min(88%, 430px); margin-top: -9vh; display: flex; flex-direction: column; gap: 20px; text-shadow: 0 1px 10px rgba(0,0,0,.55); }
+.home-outline polygon { fill: rgba(var(--glow-rgb),.14); stroke: var(--accent-glow); stroke-width: 4; stroke-linejoin: round; stroke-dasharray: 12 10; filter: drop-shadow(0 1px 6px rgba(0,0,0,.45)); transition: fill .25s, stroke .25s; }
+.home-outline.ok polygon { stroke-dasharray: none; fill: rgba(var(--glow-rgb),.24); filter: drop-shadow(0 0 10px rgba(var(--glow-rgb),.7)); }
+.home-outline.warn polygon { fill: rgba(var(--glow-rgb),.05); stroke: rgba(var(--glow-rgb),.5); }
+.home-card { position: relative; width: min(90%, 470px); margin-top: -9vh; display: flex; flex-direction: column; gap: 20px; text-shadow: 0 1px 10px rgba(0,0,0,.55); }
 .home-card h2 { margin: 0 0 6px; font-size: 30px; font-weight: 700; letter-spacing: -.01em; text-align: center; }
-.home-row { display: flex; align-items: flex-start; gap: 16px; }
-.home-row svg { flex: none; margin-top: 3px; opacity: .78; }
+.home-row { display: flex; align-items: flex-start; gap: 14px; }
+.home-row > div { flex: 1; min-width: 0; }
+.home-tick { flex: none; margin-top: 2px; }
+.home-tick svg { display: block; }
+.home-tick circle { fill: rgba(0,0,0,.25); stroke: rgba(255,255,255,.6); stroke-width: 1.8; transition: fill .2s, stroke .2s; }
+.home-tick path { fill: none; stroke: #fff; stroke-width: 2.4; stroke-linecap: round; stroke-linejoin: round; opacity: 0; transition: opacity .2s; }
+.home-row.ok .home-tick circle { fill: #2fbf62; stroke: #2fbf62; }
+.home-row.ok .home-tick path { opacity: 1; }
 .home-row b { display: block; font-size: 16.5px; font-weight: 650; }
-.home-row span { display: block; font-size: 15.5px; line-height: 1.35; opacity: .95; }
-.home-row.warn span { color: #ffd591; opacity: 1; font-weight: 550; }
-.home-row.ok span { color: #b9f5c8; opacity: 1; }
-.home-start { align-self: center; margin-top: 8px; padding: 12px 22px; border: 0; border-radius: 10px; background: #fff; color: #111; font-size: 16.5px; font-weight: 650; cursor: pointer; box-shadow: 0 6px 24px rgba(0,0,0,.35); text-shadow: none; }
-.home-start:hover { background: #f1efec; } .home-start:active { transform: scale(.98); }
+.home-row span { display: block; font-size: 15px; line-height: 1.35; opacity: .95; }
+.home-row.warn div span { color: #ffd591; opacity: 1; font-weight: 550; }
+.home-row.ok div span { color: #b9f5c8; opacity: 1; }
+.home-badge { position: absolute; z-index: 1; transform: translate(-50%, -100%); display: flex; align-items: center; gap: 6px; padding: 4px 12px 4px 6px; border-radius: 999px; background: rgba(26,19,13,.72); border: 1px solid rgba(var(--glow-rgb),.45); backdrop-filter: blur(6px); color: #ffd591; font: 650 15px ui-monospace, "SF Mono", Menlo, monospace; pointer-events: none; }
+.home-badge[hidden] { display: none; }
+.home-badge.ok { color: #7be79b; }
+.home-dial { flex: none; overflow: visible; }
+.home-dial .zone { fill: rgba(47,191,98,.4); }
+.home-dial .base { stroke: rgba(255,255,255,.75); stroke-width: 3; stroke-linecap: round; fill: none; }
+.home-dial .lid { stroke: #ffd591; stroke-width: 3; stroke-linecap: round; fill: none; transform-origin: 28px 38px; transition: transform .2s ease-out, stroke .2s; }
+.home-badge.ok .home-dial .lid { stroke: #7be79b; }
+.home-dial circle { fill: #fff; }
+.home-start { align-self: center; margin-top: 8px; padding: 12px 24px; border: 0; border-radius: 10px; background: var(--accent); color: #f4e6d6; font-size: 16.5px; font-weight: 650; cursor: pointer; box-shadow: 0 6px 24px rgba(0,0,0,.35); text-shadow: none; transition: background .2s, opacity .2s; }
+.home-start:hover:not(:disabled) { background: var(--accent-hover); } .home-start:active:not(:disabled) { transform: scale(.98); }
+.home-start:disabled { opacity: .5; cursor: default; }
+.home-anyway { align-self: center; margin-top: -10px; padding: 2px 6px; border: 0; background: none; color: rgba(255,255,255,.75); font-size: 12.5px; text-decoration: underline; cursor: pointer; }
+.home-anyway[hidden] { display: none; }
 @media (max-height: 560px) { .home-card { gap: 12px; margin-top: 0; } .home-card h2 { font-size: 23px; } .home-row span { font-size: 13.5px; } }
 .viewfinder.home .vf-msg { z-index: 8; }
+.hud-status { display: none !important; }   /* the status box at the top left of the picture is not shown */
+
+/* ---- scan layout: the camera takes the window while a drawing is being scanned, the schematic once it is read */
+@media (min-width: 900px) {
+  main.phased { max-width: 1760px; transition: grid-template-columns .7s cubic-bezier(.3,.8,.2,1); }
+  main.phase-scan { grid-template-columns: minmax(0, 7fr) minmax(0, 3fr); }
+  main.phase-locked { grid-template-columns: minmax(0, 3fr) minmax(0, 7fr); }
+  main.phase-locked .controls .help, main.phase-locked .hud-log, main.phase-locked .hud { display: none; }
+  main.phase-locked .controls { padding: 10px 12px; justify-content: center; }
+  main.phase-locked .vf-zoom #zoomLabel, main.phase-locked .vf-zoom input { display: none; }
+  main.phase-scan .result .paper-wrap { min-height: 0; }
+}
+.phase-badge { position: absolute; right: 12px; bottom: 12px; z-index: 5; font: 600 11px/1 ui-monospace, Menlo, monospace; letter-spacing: .14em; text-transform: uppercase;
+  color: var(--accent-glow); padding: 6px 9px; border-radius: 6px; background: rgba(0,0,0,.55); border: 1px solid rgba(var(--glow-rgb),.35); pointer-events: none; }
+.phase-badge[hidden] { display: none; }
+
+/* reticles only on real parts: complex parts get a larger bracket, every part a short label */
+.tag.big .ret { left: -26px; top: -26px; width: 52px; height: 52px;
+  background-size: 13px 2px, 2px 13px, 13px 2px, 2px 13px, 13px 2px, 2px 13px, 13px 2px, 2px 13px; }
+.tag .lab { position: absolute; left: 20px; top: 12px; white-space: nowrap; font: 600 11px/1.2 ui-monospace, Menlo, monospace; color: #fff;
+  padding: 3px 6px; border-radius: 4px; background: rgba(15,12,9,.72); border-left: 2px solid var(--hud); opacity: 0; transform: translateX(-4px);
+  transition: opacity .3s .25s, transform .3s .25s; }
+.tag.big .lab { left: 30px; top: 20px; }
+.tag .lab i { font-style: normal; color: var(--accent-glow); margin-left: 6px; font-weight: 500; }
+.tag.on .lab { opacity: 1; transform: none; }
+main.phase-locked .tag .lab { display: none; }
+
+/* the line that carries a part from the camera to the schematic */
+.fly { position: fixed; inset: 0; z-index: 30; pointer-events: none; width: 100vw; height: 100vh; }

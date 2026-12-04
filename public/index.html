@@ -13,8 +13,6 @@
   <header class="topbar">
     <div class="brand"><svg viewBox="0 0 28 28" width="20" height="20" aria-hidden="true"><g fill="none" stroke="currentColor" stroke-linecap="round"><rect x="1" y="1" width="26" height="26" rx="3.5" stroke-width="2"/><path d="M14 21L8.5 14M14 21L19.5 14M8.5 14L5.5 7M8.5 14L11.5 7M19.5 14L16.5 7M19.5 14L22.5 7" stroke-width="1.5"/></g><g fill="currentColor"><circle cx="5.5" cy="7" r="1.9"/><circle cx="8.5" cy="14" r="1.9"/><circle cx="11.5" cy="7" r="1.9"/><circle cx="14" cy="21" r="1.9"/><circle cx="16.5" cy="7" r="1.9"/><circle cx="19.5" cy="14" r="1.9"/><circle cx="22.5" cy="7" r="1.9"/></g></svg>Schemata</div>
     <div class="top-right">
-      <button class="chip" id="liveChip" title="Pause or resume live scanning"><span class="dot"></span><span id="liveChipText">Live</span></button>
-      <button class="chip" id="wordsChip" title="Also copy the words on the page (titles, notes, equations) into the schematic"><span class="dot"></span><span>Words</span></button>
       <button class="icon-btn" id="settingsBtn" aria-label="Settings" title="Settings" hidden><svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><circle cx="12" cy="12" r="3" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/></svg></button>
     </div>
   </header>
@@ -37,23 +35,34 @@
         </div>
         <div class="home" id="home" hidden>
           <svg class="home-outline" id="homeOutline" aria-hidden="true"><polygon id="homePoly" points=""/></svg>
+          <div class="home-badge" id="homeBadge" hidden>
+            <svg class="home-dial" viewBox="0 0 56 44" width="42" height="33" aria-hidden="true">
+              <path class="zone" d="M28 38 L22.4 6.5 A32 32 0 0 1 33.6 6.5 Z"/>
+              <path class="base" d="M28 38 H52"/>
+              <path class="lid" id="homeNeedle" d="M28 38 V8"/>
+              <circle cx="28" cy="38" r="2.6"/>
+            </svg>
+            <span id="homeDeg">–</span>
+          </div>
           <div class="home-card">
             <h2>Set up Desk View</h2>
-            <div class="home-row">
-              <svg viewBox="0 0 40 28" width="40" height="28" aria-hidden="true"><rect x="7" y="3" width="26" height="17" rx="2.5" fill="none" stroke="currentColor" stroke-width="2"/><path d="M2 24h36" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/></svg>
-              <div><b>Move your Mac</b><span>Move your Mac back to leave room on the desk for the page.</span></div>
+            <div class="home-row" id="homeLightRow">
+              <span class="home-tick" aria-hidden="true"><svg viewBox="0 0 24 24" width="26" height="26"><circle cx="12" cy="12" r="10.5"/><path d="M7 12.4l3.4 3.4L17 9"/></svg></span>
+              <div><b>Camera</b><span id="homeLight">Waiting for the camera…</span></div>
             </div>
             <div class="home-row" id="homeAngleRow">
-              <svg viewBox="0 0 40 28" width="40" height="28" aria-hidden="true"><rect x="4" y="5" width="22" height="18" rx="4" fill="currentColor"/><path d="M28 12l8-5v14l-8-5z" fill="currentColor"/></svg>
+              <span class="home-tick" aria-hidden="true"><svg viewBox="0 0 24 24" width="26" height="26"><circle cx="12" cy="12" r="10.5"/><path d="M7 12.4l3.4 3.4L17 9"/></svg></span>
               <div><b>Adjust the screen angle</b><span id="homeAngle">Tilt the screen upright so the camera can see your desk.</span></div>
             </div>
-            <div class="home-row">
-              <svg viewBox="0 0 40 28" width="40" height="28" aria-hidden="true"><path d="M12 6h16l8 18H4z" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linejoin="round"/><rect x="15" y="12" width="10" height="8" rx="1" fill="currentColor"/></svg>
-              <div><b>Place the page</b><span>Lay the sheet inside the white outline. Schemata finds it and flattens it.</span></div>
+            <div class="home-row" id="homePaperRow">
+              <span class="home-tick" aria-hidden="true"><svg viewBox="0 0 24 24" width="26" height="26"><circle cx="12" cy="12" r="10.5"/><path d="M7 12.4l3.4 3.4L17 9"/></svg></span>
+              <div><b>Place the page</b><span id="homePaper">Lay a white sheet inside the dashed outline.</span></div>
             </div>
-            <button class="home-start" id="homeStart">Start Desk View</button>
+            <button class="home-start" id="homeStart" disabled>Start scanning</button>
+            <button class="home-anyway" id="homeAnyway">Start anyway</button>
           </div>
         </div>
+        <div class="phase-badge" id="phaseBadge" hidden>Scanning</div>
         <div class="live-hint" id="liveHint" hidden><span id="liveHintText"></span><button class="btn small" id="liveHintBtn">Set up page</button></div>
         <div class="vf-msg" id="cameraMsg"><span id="cameraMsgText">Starting Desk View…</span><button class="btn" id="openDeskBtn" hidden>Open Desk View</button><button class="btn" id="restartBtn" hidden>Restart Schemata</button><button class="btn" id="privacyBtn" hidden>Open System Settings</button></div>
         <div class="vf-zoom" id="zoomBar">
@@ -151,6 +160,7 @@
     </section>
   </main>
 
+  <canvas class="fly" id="fly" aria-hidden="true"></canvas>
   <div class="toast" id="toast" hidden></div>
 
   <div class="sheet" id="settingsSheet" hidden>
@@ -181,15 +191,6 @@
             <option value="high">High — slower</option>
             <option value="xhigh">Extra high — slowest</option>
           </select>
-        </label>
-        <label class="field">Picture
-          <select id="setCapture">
-            <option value="camera">Desk View camera (Schemata starts Desk View itself)</option>
-            <option value="window">Desk View app window (you start Desk View yourself)</option>
-          </select>
-        </label>
-        <label class="field" id="setCameraField">Camera
-          <select id="setCamera"><option value="">Automatic (the Mac's Desk View camera)</option></select>
         </label>
         <div class="row">
           <button class="btn" data-close>Cancel</button>

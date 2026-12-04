@@ -481,7 +481,7 @@ final class Engine: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate {
   func captureOutput(_ output: AVCaptureOutput, didOutput sb: CMSampleBuffer, from connection: AVCaptureConnection) {
     guard let pb = CMSampleBufferGetImageBuffer(sb) else { return }
     let arrived = Date()
-    if arrived.timeIntervalSince(lastFrameAt) < 0.9 / fps { return }
+    if arrived.timeIntervalSince(lastFrameAt) < 0.9 / (setupView ? 30.0 : fps) { return }   // the start screen is a live mirror: every frame the camera has (30 a second)
     lastFrameAt = arrived
     if deskCam {
       let kind = deskFrame(sb, arrived)

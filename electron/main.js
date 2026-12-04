@@ -209,7 +209,7 @@ let cam = null;        // { proc, buf, stopping, frames } while the helper runs
 let camSmoke = null;   // the last ready/error/exit status, for the launch check
 let camLast = null;    // the last running status (timings, lock state), for the launch check
 let camStills = 0;     // stacked stills received, for the launch check
-const captureSource = () => { const c = readConfig().CAPTURE_SOURCE; return CAPTURES.includes(c) ? c : 'camera'; };
+const captureSource = () => 'camera';   // always Schemata's own Desk View camera; a saved choice of the old window capture is ignored
 const cameraPermission = () => (process.platform === 'darwin' ? systemPreferences.getMediaAccessStatus('camera') : 'granted');
 function cameraList() {
   if (process.platform !== 'darwin' || !fs.existsSync(DESKVIEW)) return [];
@@ -247,8 +247,7 @@ async function cameraStart(opts) {
   if (perm === 'not-determined') perm = (await systemPreferences.askForMediaAccess('camera')) ? 'granted' : 'denied';
   if (perm !== 'granted') return { ok: false, code: 'permission', status: perm };
   const args = ['capture'];
-  const device = readConfig().CAMERA_DEVICE;
-  if (device) args.push('--device', device);
+  // always the Mac's Desk View camera: there is no camera choice any more
   if (opts.setup) args.push('--setup');   // open on the camera's set-up picture: the start screen
   const proc = spawn(DESKVIEW, args, { stdio: ['pipe', 'pipe', 'pipe'] });
   const c = { proc, buf: Buffer.alloc(0), stopping: false, frames: 0 };

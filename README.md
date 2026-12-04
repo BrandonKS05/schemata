@@ -17,8 +17,7 @@ telling the AI what to change, and save it as a PNG.
    (platform.claude.com → API keys). It is stored only on this computer, in
    `~/Library/Application Support/Schemata/config.json`, and is sent only to Anthropic.
 4. Allow the **Camera** when macOS asks (System Settings → Privacy & Security → Camera). macOS remembers
-   it per signing certificate, not per build. The old way of getting the picture, capturing the Desk View
-   app's window, is still there under Settings → Picture and needs **Screen Recording** instead.
+   it per signing certificate, not per build.
 
 Click the ⚙️ button any time to change the key, the model (Opus 5.5 or Sonnet 5.5) or the effort.
 Low effort is the default: on a printed transistor stage Opus at low effort drew the whole circuit
@@ -32,6 +31,15 @@ with the right values in 10–16 s, medium took about 30 s, and Sonnet misread a
    live, lay the page inside the outline) and a **Start Desk View** button. Nothing is traced or sent to
    be read while this screen shows, since the picture has the room and you in it. The **Desk** button
    beside the zoom brings it back.
+   **Scan layout.** While a drawing is being scanned the camera takes about 70% of the window. A read
+   draws a line sweeping left to right across the picture: the ink glow is revealed behind it, and each
+   part the model names is held until the line reaches its place in the picture, then shows on both sides
+   at once (a reticle with its name and value, an arc carrying it across, its symbol in the schematic).
+   The model does not read left to right; the sweep only sets when parts are shown. Reticles mark real
+   parts only (not wire ends, junctions, net names, ground or supply marks); transistors and op-amps get
+   a larger bracket. When the read is done the schematic takes about 70% and the camera shrinks; paper
+   that keeps moving for 1.5 s at 1× zoom brings the camera back. The ask bar sits under the schematic as
+   soon as there is one; asking while live freezes the view first.
 1. **Live Desk View.** Put the paper on the desk in front of the Mac. Schemata runs the Mac's
    Desk View camera itself (the same top-down picture Apple's Desk View app shows, at its full 1920×1440),
    finds the sheet of paper in it and shows that sheet flattened, square-on and lightly sharpened, so the
@@ -44,10 +52,8 @@ with the right values in 10–16 s, medium took about 30 s, and Sonnet misread a
    desk; Schemata makes that switch when it starts and again within a frame whenever the camera lands back
    on the set-up picture (opening Apple's app does that), and a set-up frame is never shown or read. The
    zoom on Apple's set-up screen only magnifies the picture inside Apple's own window: Schemata always
-   gets the whole desk area, the same as that zoom all the way out. Settings → Picture switches to the
-   old way, capturing the **Desk View app's** window: there nothing is automatic, you open Apple's app
-   and press Start Desk View yourself. Settings → Camera picks another Desk View
-   camera (an iPhone's) if there is one. The page's corners are
+   gets the whole desk area, the same as that zoom all the way out. The picture is always this camera:
+   Settings has no picture or camera choice. The page's corners are
    tracked between looks: small jitter is ignored, a hand over a corner or an edge does not move the
    page, a sheet that slides is followed smoothly, a sheet of another size has to stay put for a moment
    before it counts, and a page that disappears is held for a few seconds before the view goes back to
@@ -76,8 +82,7 @@ with the right values in 10–16 s, medium took about 30 s, and Sonnet misread a
    connection is corrected when the new view shows it more clearly. So you can zoom in (scroll, pinch,
    the slider, double-click; drag to pan) on the part that was misread, or move the paper to show the
    rest of a big circuit. Every part the model found is marked with a reticle in the camera view;
-   the reticles hide while the paper moves. The **Live** chip at the top pauses and resumes
-   reading; **Start over** forgets everything for a new drawing.
+   the reticles hide while the paper moves. Reading is always live; **Start over** forgets everything for a new drawing.
    While a read runs you can watch it happen: the lines the app sees glow in the camera view, and a ring flashes on each part the moment the model names it. On the right
    the schematic is built as the answer is written: the first read shows a faint skeleton of the drawing,
    then every new part and wire appears as a flashing brown outline and turns into ink about a second later.
@@ -90,7 +95,7 @@ with the right values in 10–16 s, medium took about 30 s, and Sonnet misread a
    ("+ 10 VDC", "W/L = 10", "v_in"), a supply rail is drawn the way the paper draws it (a slash across the
    end of the line, a bar, an open circle or an arrow), a terminal circle appears only where one is drawn,
    and a named point on a wire gets no dot unless wires meet there.
-   The **Words** chip at the top makes the reader copy everything else written on the page as well
+   The reader can also copy (`state.words`, off; its switch was removed from the header) everything else written on the page as well
    (title, captions, notes, equations) into the schematic, each line where it sits on the page, with
    headings larger. Switch it off and the words are dropped again. Words count as part of the drawing:
    they stream in with the parts, can be dragged, edited or deleted after freezing (**Add → Text** adds
@@ -309,7 +314,7 @@ corners move with it; another shape that persists for `jumpConfirm` looks: switc
 starts over; `deskview selftest` covers both manual scenes. While live, `liveHints()` runs the same rules
 on every status and shows a verdict only after three identical ones (0.6 s), so it does not flicker.
 
-**Desk View window (the fallback, Settings → Picture).** `deskview find` only *finds* the Desk View
+**Desk View window (no longer reachable: the picture is always the Desk View camera, and Settings has no Picture or Camera choice).** `deskview find` only *finds* the Desk View
 app's window (bundle `com.apple.DeskCam`, via `CGWindowListCopyWindowInfo`, no permission needed).
 The capture then runs inside the app: the page calls `getDisplayMedia`, and
 `setDisplayMediaRequestHandler` in `electron/main.js` hands it that one window from `desktopCapturer`.

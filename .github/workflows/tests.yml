@@ -1,0 +1,34 @@
+name: Tests
+
+# npm test on Linux: the JavaScript tests (node --test tests/*.test.js). The camera helper's selftest and seentest
+# need macOS (Vision, Core Image) and are skipped here with a message; run npm test on a Mac for those.
+# The LaTeX exporter has its own job (latex-export.yml).
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tests-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  npm-test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - name: Install dependencies
+        env:
+          ELECTRON_SKIP_BINARY_DOWNLOAD: '1'   # the tests never start Electron; skip its ~100 MB download
+        run: npm ci
+      - name: npm test
+        run: npm test

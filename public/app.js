@@ -1056,37 +1056,45 @@
     var S = inkSkel(snap), mask = S && inkMask(S, circuit);
     var W = S ? S.W : 448, H = S ? S.H : 336, n = W * H, arr = new Float32Array(n).fill(-1), order = [], maxT = 0;
     if (mask) {
-      var q = new Int32Array(n), seen = new Uint8Array(n), comp = [];
-      for (var i = 0; i < n; i++) {   // the connected pieces of the confirmed ink, each with its leftmost pixel
+      // The line comes in from the outside: it starts at once at every end of the confirmed ink and at the ink nearest
+      // each corner of every connected piece, and the fronts run inward along the wires until they meet.
+      var q = new Int32Array(n), seen = new Uint8Array(n), t = 0;
+      var nbrs = function (p) {
+        var x = p % W, y = (p / W) | 0, out = [];
+        for (var dy = -1; dy <= 1; dy++) for (var dx = -1; dx <= 1; dx++) {
+          var nx = x + dx, ny = y + dy; if ((!dx && !dy) || nx < 0 || ny < 0 || nx >= W || ny >= H) continue;
+          var k = ny * W + nx; if (mask[k]) out.push(k);
+        }
+        return out;
+      };
+      var seed = function (p) { if (arr[p] < 0) { arr[p] = 0; q[t++] = p; } };
+      var pq = new Int32Array(n);
+      for (var i = 0; i < n; i++) {   // each connected piece: its line ends and the ink nearest its four corners
         if (!mask[i] || seen[i]) continue;
-        var h = 0, t = 0, minx = W, start = i; q[t++] = i; seen[i] = 1;
-        while (h < t) {
-          var p = q[h++], x = p % W, y = (p / W) | 0;
-          if (x < minx) { minx = x; start = p; }
-          for (var dy = -1; dy <= 1; dy++) for (var dx = -1; dx <= 1; dx++) {
-            var nx = x + dx, ny = y + dy; if ((!dx && !dy) || nx < 0 || ny < 0 || nx >= W || ny >= H) continue;
-            var k = ny * W + nx; if (mask[k] && !seen[k]) { seen[k] = 1; q[t++] = k; }
-          }
+        var ph = 0, pt = 0, x0 = W, y0 = H, x1 = -1, y1 = -1; pq[pt++] = i; seen[i] = 1;
+        while (ph < pt) {
+          var p = pq[ph++], x = p % W, y = (p / W) | 0, nb = nbrs(p);
+          if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y;
+          if (nb.length === 1) seed(p);
+          nb.forEach(function (k) { if (!seen[k]) { seen[k] = 1; pq[pt++] = k; } });
         }
-        comp.push({ start: start, minx: minx });
+        [[x0, y0], [x1, y0], [x0, y1], [x1, y1]].forEach(function (cn) {
+          var best = -1, bd = Infinity;
+          for (var j = 0; j < pt; j++) { var pp = pq[j], ddx = pp % W - cn[0], ddy = ((pp / W) | 0) - cn[1], dd = ddx * ddx + ddy * ddy; if (dd < bd) { bd = dd; best = pp; } }
+          if (best >= 0) seed(best);
+        });
       }
-      comp.forEach(function (c) {   // along each piece from its leftmost pixel
-        var h = 0, t = 0; q[t++] = c.start; arr[c.start] = c.minx;
-        while (h < t) {
-          var p = q[h++], x = p % W, y = (p / W) | 0, a = arr[p];
-          for (var dy = -1; dy <= 1; dy++) for (var dx = -1; dx <= 1; dx++) {
-            var nx = x + dx, ny = y + dy; if ((!dx && !dy) || nx < 0 || ny < 0 || nx >= W || ny >= H) continue;
-            var k = ny * W + nx; if (mask[k] && arr[k] < 0) { arr[k] = a + 1; if (a + 1 > maxT) maxT = a + 1; q[t++] = k; }
-          }
-        }
-      });
+      for (var h = 0; h < t; h++) {   // all fronts at once
+        var p2 = q[h], a = arr[p2];
+        nbrs(p2).forEach(function (k) { if (arr[k] < 0) { arr[k] = a + 1; if (a + 1 > maxT) maxT = a + 1; q[t++] = k; } });
+      }
       for (var j = 0; j < n; j++) if (arr[j] >= 0) order.push(j);
       order.sort(function (u, v) { return arr[u] - arr[v]; });
     }
     var parts = (circuit.components || []).filter(function (c) { return realPart(c) && placed(c); });
     INK.W = W; INK.H = H; INK.arr = arr; INK.order = order; INK.n = order.length; INK.next = 0; INK.t = 0; INK.maxT = maxT; INK.total = parts.length;
-    // slowly enough to watch: a whole page takes 6 to 11 s; without ink, about half a second a part
-    INK.speed = mask ? maxT / clamp(maxT / 60, 6, 11) : W / clamp(parts.length * 0.55, 2, 7);
+    // slowly enough to watch, the fronts running together: a whole page takes 4 to 7 s; without ink, about half a second a part
+    INK.speed = mask ? maxT / clamp(maxT / 40, 4, 7) : W / clamp(parts.length * 0.55, 2, 7);
     INK.cv.width = W; INK.cv.height = H; INK.ctx = INK.cv.getContext('2d'); INK.img = INK.ctx.createImageData(W, H);
     INK.parts = {}; INK.shot = shot; INK.on = true; INK.fade = 1; INK.head = null; INK.last = performance.now(); INK.doneAt = 0;
     parts.forEach(inkPart);

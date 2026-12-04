@@ -938,22 +938,11 @@
     $$('.phase-badge:not([hidden]), .vf-zoom', els.viewfinder).forEach(function (n) {
       var r = n.getBoundingClientRect(); if (r.width) keep.push({ x0: r.left - vb.left - 4, y0: r.top - vb.top - 4, x1: r.right - vb.left + 4, y1: r.bottom - vb.top + 4 });
     });
-    var pts = nodes.map(function (el) { return { el: el, x: parseFloat(el.style.left) || 0, y: parseFloat(el.style.top) || 0, big: el.classList.contains('big') }; });
-    pts.forEach(function (p) { var h = p.big ? 26 : 16; keep.push({ x0: p.x - h, y0: p.y - h, x1: p.x + h, y1: p.y + h, own: p }); });
-    var over = function (a, b) { return Math.max(0, Math.min(a.x1, b.x1) - Math.max(a.x0, b.x0)) * Math.max(0, Math.min(a.y1, b.y1) - Math.max(a.y0, b.y0)); };
-    pts.slice().sort(function (a, b) { return a.x - b.x || a.y - b.y; }).forEach(function (p) {
-      var lab = p.el.lastChild, w = lab.offsetWidth, h = lab.offsetHeight, dx = p.big ? 30 : 20, dy = p.big ? 20 : 12, best = null;
-      var spots = [[dx, dy], [-dx - w, dy], [dx, -dy - h], [-dx - w, -dy - h],   // the four corners
-                   [dx + 4, -h / 2], [-dx - 4 - w, -h / 2], [-w / 2, -dy - 8 - h], [-w / 2, dy + 8]];   // beside, above, below
-      spots.forEach(function (o, k) {
-        var r = { x0: p.x + o[0], y0: p.y + o[1], x1: p.x + o[0] + w, y1: p.y + o[1] + h };
-        var cost = 20 * ((Math.max(0, -r.x0) + Math.max(0, r.x1 - box.width)) * h + (Math.max(0, -r.y0) + Math.max(0, r.y1 - box.height)) * w);   // cut off is worst
-        keep.forEach(function (q) { if (q.own !== p) cost += over(r, q); });
-        if (!best || cost < best.cost - 1) best = { cost: cost, o: o, r: r };
-      });
-      lab.style.left = best.o[0].toFixed(1) + 'px'; lab.style.top = best.o[1].toFixed(1) + 'px'; lab.style.right = 'auto'; lab.style.bottom = 'auto';
-      p.el.classList.toggle('flip', best.r.x1 <= p.x);   // its edge mark on the side facing the reticle
-      keep.push(best.r);
+    var pts = nodes.map(function (el) { return { x: parseFloat(el.style.left) || 0, y: parseFloat(el.style.top) || 0, w: el.lastChild.offsetWidth, h: el.lastChild.offsetHeight, big: el.classList.contains('big') }; });
+    ScanMath.labelSpots(pts, keep, box).forEach(function (s, i) {   // public/scanmath.js
+      var lab = nodes[i].lastChild;
+      lab.style.left = s.o[0].toFixed(1) + 'px'; lab.style.top = s.o[1].toFixed(1) + 'px'; lab.style.right = 'auto'; lab.style.bottom = 'auto';
+      nodes[i].classList.toggle('flip', s.flip);
     });
   }
   function setStale(stale) { els.tags.classList.toggle('stale', !!stale); if (HUD.stale !== !!stale) { HUD.stale = !!stale; renderHud(); } }
@@ -976,28 +965,7 @@
     return true;
   }
   function layoutPoints(items) { return items.map(function (o) { var p = state.src[srcKey(o)]; return p ? { x: p.x, y: p.y, big: bigPart(o) } : null; }).filter(Boolean); }
-  function fitLayout(pts) {   // the scale and offset that lay these source-pixel places onto the grid
-    if (!pts.length) return null;
-    var minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity, tight = Infinity, near = [];
-    pts.forEach(function (p) { minX = Math.min(minX, p.x); maxX = Math.max(maxX, p.x); minY = Math.min(minY, p.y); maxY = Math.max(maxY, p.y); });
-    // Each part's nearest neighbour, as the distance over the room the two need. The scale comes from the typical
-    // spacing (the lower quarter of these), not from the single closest pair: one part drawn right beside another
-    // would otherwise spread the whole schematic thin. The closest pair still keeps at least half its room, and
-    // separate() pushes apart whatever ends up too close.
-    for (var i = 0; i < pts.length; i++) {
-      var best = Infinity;
-      for (var j = 0; j < pts.length; j++) {
-        if (i === j) continue;
-        var d = Math.hypot(pts[i].x - pts[j].x, pts[i].y - pts[j].y), need = pts[i].big && pts[j].big ? LAY.near : LAY.small;
-        if (d > 1) best = Math.min(best, d / need);
-      }
-      if (isFinite(best)) { near.push(best); tight = Math.min(tight, best); }
-    }
-    if (near.length) { near.sort(function (a, b) { return a - b; }); tight = Math.min(near[Math.floor((near.length - 1) / 4)], tight * 2); }
-    var span = Math.max(maxX - minX, maxY - minY, 1);
-    var sc = clamp(isFinite(tight) ? 1 / tight : 100 / span, LAY.min / span, LAY.max / span);
-    return { s: sc, ox: 10 - minX * sc, oy: 10 - minY * sc };
-  }
+  function fitLayout(pts) { return ScanMath.fitLayout(pts, LAY); }   // the scale and offset that lay these source-pixel places onto the grid (public/scanmath.js)
   function layoutOk(L, pts) {   // the current fit still works for these parts: nothing crowded, nothing sprawling
     if (!L) return false;
     if (pts.length < 2) return true;
@@ -2146,14 +2114,7 @@
     if (!m || !cw || !ch || !m.dw || !m.dh) return { x0: 0, y0: 0, x1: 1, y1: 1 };
     return { x0: Math.max(0, -m.ox / m.dw), y0: Math.max(0, -m.oy / m.dh), x1: Math.min(1, (cw - m.ox) / m.dw), y1: Math.min(1, (ch - m.oy) / m.dh) };
   }
-  function nudgeWhy(cut) {
-    var dx = (cut.l ? 1 : 0) - (cut.r ? 1 : 0), dy = (cut.t ? 1 : 0) - (cut.b ? 1 : 0), words = [];
-    NUDGE.cut = cut;
-    if ((cut.l && cut.r) || (cut.t && cut.b)) return (NUDGE.msg = 'Cut off · zoom out or move back');
-    if (dy) words.push(dy > 0 ? 'down' : 'up');
-    if (dx) words.push(dx > 0 ? 'right' : 'left');
-    return (NUDGE.msg = 'Move the page ' + words.join(' and ') + ' ' + (dy && dx ? (dy > 0 ? (dx > 0 ? '↘' : '↙') : (dx > 0 ? '↗' : '↖')) : dy ? (dy > 0 ? '↓' : '↑') : (dx > 0 ? '→' : '←')));
-  }
+  function nudgeWhy(cut) { NUDGE.cut = cut; return (NUDGE.msg = ScanMath.nudgeText(cut)); }   // public/scanmath.js
   function drawNudge(ctx, m, dpr) {
     var scan = PHASE.now === 'scan' && !state.hold && !state.busy && !HOME.open && !SETUP.open && !GATE.ok && !!GATE.box;
     var kind = !scan ? '' : NUDGE.cut && GATE.msg === NUDGE.msg ? 'cut' : /^Move closer/.test(GATE.msg || '') ? 'small' : '';
@@ -2767,11 +2728,7 @@
     });
   });
   // What the notes depend on: the parts, their values and the wires (not where things sit on the page).
-  function circuitSig() {
-    var cs = comps().map(function (c) { return [c.id, c.type, c.value || ''].join('|'); }).sort();
-    var ws = wires().map(function (w) { var a = String(w.from), b = String(w.to); return a < b ? a + '>' + b : b + '>' + a; }).sort();
-    return cs.join(';') + '#' + ws.join(';');
-  }
+  function circuitSig() { return ScanMath.circuitSig(comps(), wires()); }   // public/scanmath.js
   // After a hand edit that changes the circuit, the notes and the worked answer say they are out of date.
   function descIsStale() { return !!(state.frozen && state.descSig && !state.describing && (state.description || state.answer) && circuitSig() !== state.descSig); }
   function descCheck() { if (descIsStale() !== !!state.descStale) renderDesc(); }
@@ -3355,6 +3312,7 @@
     var items = function () { return [].slice.call(list.querySelectorAll('.menu-item')).filter(function (b) { return !b.hidden && !b.disabled; }); };
     function open(focusFirst) {
       list.hidden = false; btn.setAttribute('aria-expanded', 'true');
+      if (list.scrollIntoView) list.scrollIntoView({ block: 'nearest' });   // a short window: bring all of it into view
       if (focusFirst) { var it = items(); if (it[0]) it[0].focus(); }
     }
     function close(refocus) {
@@ -3376,6 +3334,35 @@
       else if (e.key === 'Tab') close(false);
     });
     document.addEventListener('pointerdown', function (e) { if (!list.hidden && !e.target.closest('#exportMenu')) close(false); });
+    // Copy LaTeX / SPICE straight to the clipboard; the button says whether it worked (never a ✓ that didn't happen).
+    var label = btn.querySelector('.menu-label'), flashTimer = 0;
+    function flash(msg, ok) {   // the button keeps its size (a short word on it); the toast, announced, says it in full
+      clearTimeout(flashTimer); if (!flashTimer) btn.style.width = btn.offsetWidth + 'px';
+      label.textContent = ok ? '✓ Copied' : '✕ Failed'; btn.classList.toggle('flash-ok', ok); btn.classList.toggle('flash-bad', !ok); toast(msg);
+      flashTimer = setTimeout(function () { flashTimer = 0; label.textContent = 'Export'; btn.style.width = ''; btn.classList.remove('flash-ok', 'flash-bad'); }, 2000);
+    }
+    function copyText(text) {   // the Clipboard API (browser, and Electron with clipboard-sanitized-write), else execCommand
+      var fallback = function () {
+        var ta = document.createElement('textarea'), ok = false; ta.value = text; ta.setAttribute('readonly', ''); ta.style.cssText = 'position:fixed;opacity:0';
+        document.body.appendChild(ta); ta.select(); try { ok = document.execCommand('copy'); } catch (e) {} ta.remove(); return ok;
+      };
+      return navigator.clipboard && navigator.clipboard.writeText ? navigator.clipboard.writeText(text).then(function () { return true; }, fallback) : Promise.resolve(fallback());
+    }
+    function copyOut(what, make) {
+      return function () {
+        btn.focus();
+        if (!state.circuit || !comps().length) { toast('Nothing to export yet'); return; }
+        var text; try { text = make(); } catch (e) { text = ''; }
+        if (!text) { flash('Couldn\'t copy', false); return; }
+        copyText(text).then(function (ok) { flash(ok ? what + ' copied' : 'Couldn\'t copy', ok); });
+      };
+    }
+    document.getElementById('copyLatexBtn').addEventListener('click', copyOut('LaTeX', function () {
+      var r = LatexExport.generate(Schematic.exportGeometry(state.circuit), els.latexAnnotations.checked); return r.error ? '' : r.code;
+    }));
+    document.getElementById('copySpiceBtn').addEventListener('click', copyOut('Netlist', function () {
+      return Simulate.toSpice(Schematic.render(state.circuit), state.title || 'Schemata circuit', { switches: state.simOpen, wipers: state.simWiper });
+    }));
   }
   function savePng() {
     if (!state.circuit || !comps().length) { toast('Nothing to save yet'); return; }

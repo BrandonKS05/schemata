@@ -134,12 +134,15 @@
           <button class="btn small" id="simBtn" aria-pressed="false" title="Solve the circuit: voltages on every wire, current flowing along it (S)">Simulate</button>
           <!-- the other ways to save it, in one menu so the toolbar fits a narrow window -->
           <div class="menu" id="exportMenu">
-            <button class="btn small" id="exportBtn" aria-haspopup="menu" aria-expanded="false" aria-controls="exportList">Export<svg class="menu-caret" viewBox="0 0 10 6" width="10" height="6" aria-hidden="true"><path d="M1 1l4 4 4-4"/></svg></button>
+            <button class="btn small" id="exportBtn" aria-haspopup="menu" aria-expanded="false" aria-controls="exportList"><span class="menu-label">Export</span><svg class="menu-caret" viewBox="0 0 10 6" width="10" height="6" aria-hidden="true"><path d="M1 1l4 4 4-4"/></svg></button>
             <div class="menu-list" id="exportList" role="menu" aria-label="Export" hidden>
               <button class="menu-item" role="menuitem" id="svgBtn" title="Save the schematic as a vector drawing (.svg): sharp at any size; opens in Illustrator, Inkscape, Figma, Word and browsers"><b>SVG</b><small>Vector drawing, sharp at any size</small></button>
               <button class="menu-item" role="menuitem" id="pdfBtn" title="Save the schematic as a PDF, titled, on a Letter page" hidden><b>PDF</b><small>Titled, on a Letter page</small></button>
               <button class="menu-item" role="menuitem" id="latexBtn" title="Export editable CircuiTikZ code"><b>LaTeX</b><small>Editable CircuiTikZ code</small></button>
               <button class="menu-item" role="menuitem" id="spiceBtn" title="Save a SPICE netlist (.cir) for LTspice or ngspice"><b>SPICE</b><small>Netlist for LTspice or ngspice</small></button>
+              <div class="menu-sep" role="separator"></div>
+              <button class="menu-item" role="menuitem" id="copyLatexBtn" title="Copy the CircuiTikZ code to the clipboard, to paste into a LaTeX document"><b>Copy LaTeX</b><small>CircuiTikZ code, to paste</small></button>
+              <button class="menu-item" role="menuitem" id="copySpiceBtn" title="Copy the SPICE netlist to the clipboard, to paste into LTspice or ngspice"><b>Copy SPICE netlist</b><small>To paste into LTspice or ngspice</small></button>
             </div>
           </div>
           <button class="btn small primary" id="pngBtn">Save PNG</button>
@@ -203,7 +206,7 @@
   </main>
 
   <canvas class="fly" id="fly" aria-hidden="true"></canvas>
-  <div class="toast" id="toast" hidden></div>
+  <div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
 
   <div class="sheet" id="settingsSheet" hidden>
     <div class="sheet-card">
@@ -274,7 +277,7 @@
             <dt>Esc</dt><dd>Cancel a wire, clear the selection</dd>
             <dt>⌘ S / ⌘ ⇧ S</dt><dd>Save the PNG / the SVG</dd>
             <dt>⌘ P</dt><dd>Save a PDF (desktop app)</dd>
-            <dt>↓ on Export</dt><dd>Open the Export menu (SVG, PDF, LaTeX, SPICE); ↑ ↓ to pick, Esc to close</dd>
+            <dt>↓ on Export</dt><dd>Open the Export menu (SVG, PDF, LaTeX, SPICE, or copy the LaTeX or netlist); ↑ ↓ to pick, Esc to close</dd>
             <dt>⌘ O</dt><dd>Recent drawings</dd>
             <dt>⌘ ,</dt><dd>Settings</dd>
             <dt>Return</dt><dd>Start scanning, on the Desk View set-up screen once all three checks are green</dd>
@@ -317,6 +320,7 @@
   <script src="/trace.js"></script>
   <script src="/schematic.js"></script>
   <script src="/simulate.js"></script>
+  <script src="/scanmath.js"></script>
   <script src="/latex-export.js"></script>
   <script src="/lid-angle-view.js"></script>
   <script src="/vendor/katex/katex.min.js"></script>

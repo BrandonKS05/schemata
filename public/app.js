@@ -2654,7 +2654,10 @@
     var html = types.map(function (t) { return '<option value="' + t + '">' + typeLabel(t) + '</option>'; }).join('');
     if (sel.innerHTML !== html) sel.innerHTML = html;
   }
-  function changed() { renderPaper(); renderMeta(); descCheck(); }
+  function changed() {
+    renderPaper(); renderMeta(); descCheck();
+    $$('.tag', els.tags).forEach(function (t) { var c = findComp(t.getAttribute('data-id')); t.classList.toggle('unsure', !!(c && c.unclear)); });   // a checked part's reticle is no longer amber
+  }
   // What the notes depend on: the parts, their values and the wires (not where things sit on the page).
   function circuitSig() {
     var cs = comps().map(function (c) { return [c.id, c.type, c.value || ''].join('|'); }).sort();

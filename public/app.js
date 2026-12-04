@@ -345,6 +345,11 @@
       if (s.manual && SETUP.manual && SETUP.drag == null) SETUP.manual = null;   // the helper now holds the dragged corners
       renderSetup(s); liveHints(s);
     }
+    else if (s.type === 'lid') {   // the hinge, the moment it moves (the start screen only)
+      if (CAM.status) CAM.status.lid = s.lid;
+      if (HOME.open) renderHome(CAM.status);
+    }
+    else if (s.type === 'person') { if (HOME.open && LID.view) LID.view.setPerson(s.pts || null); }   // body points, for the figure
     else if (s.type === 'error') camFail(s.code, s.message);
     else if (s.type === 'exit' && !s.stopped) camFail('exit', 'The camera stopped (' + s.code + ').');
   }
@@ -406,8 +411,9 @@
   // hint at the top of the live picture when the page drifts.
   // ----- the start screen: the Desk View camera's own set-up picture (everything it sees, mirrored), which is what
   // Apple's Desk View app opens on, with the desk's outline from the camera's own numbers and the screen's angle read
-  // live. Nothing is traced or read while it shows: that picture has the room and the person in it. "Start Desk View"
-  // switches the camera to the desk.
+  // live. That picture has the room and the person in it, and it is not shown: no page is traced in it and nothing of
+  // it is kept. The helper reads the person's pose from it on the Mac (a dozen body points, for the figure in the 3D
+  // view) and the brightness checks below read it; nothing else does. "Start Desk View" switches the camera to the desk.
   var HOME = { open: false, done: false, wait: '' };   // wait: 'setup' | 'desk' until the camera reports that picture
   function openHome(force) {
     var c = camera(); if (HOME.open || (!force && (!c || state.source !== 'camera' || state.frozen))) return;
@@ -473,19 +479,22 @@
     return 'rgb(' + LID_STOPS[LID_STOPS.length - 1][1].join(',') + ')';
   }
   function initHomeLid() {
-    if (window.createLidAngleView) LID.view = window.createLidAngleView(els.homeLidView, { onStatus: lidStatus });
+    if (window.createLidAngleView) LID.view = window.createLidAngleView(els.homeLidView, { onStatus: lidStatus, onFrame: lidFrame });
   }
   function lidStatus(st) {   // the view's verdict: green within 90 ±5°, otherwise which way to tilt
     var gate = LID.lid != null && LID.lid <= 100, q = lidQuality(st.angle);   // gate: what the checklist and Start go by
-    els.homeDeg.textContent = st.angle + '°';
     els.homeLidReadout.classList.toggle('ok', st.ok); els.homeLidReadout.classList.toggle('bad', !st.ok && !gate);   // red text only where scanning will not work
     els.homeLidHint.textContent = st.ok ? 'Good angle: the camera can see the page'
       : st.direction === 'toward' ? (gate ? 'Usable. Tilt toward you a little for the best view' : 'Tilt the screen toward you')
       : (gate ? 'Usable. Tilt back a little for the best view' : 'Tilt the screen back a little');
-    els.homeMeterFill.style.width = Math.max(4, q * 100).toFixed(1) + '%';
-    els.homeMeterFill.style.background = lidColor(q);
     els.homeMeter.setAttribute('aria-valuenow', String(st.angle));
     els.homeMeter.setAttribute('aria-valuetext', st.angle + '°, ' + (st.ok ? 'best' : q >= 0.6 ? 'close' : q >= 0.35 ? 'off' : 'far off'));
+  }
+  function lidFrame(a) {   // every frame the lid moves on screen: the degrees and the bar go with it
+    var q = lidQuality(a);
+    els.homeDeg.textContent = Math.round(a) + '°';
+    els.homeMeterFill.style.width = Math.max(4, q * 100).toFixed(1) + '%';
+    els.homeMeterFill.style.background = lidColor(q);
   }
   function homeTick() {   // eases the page's share of the desk toward what the camera sees (the zoom after Start uses it)
     HOMEK.raf = 0;

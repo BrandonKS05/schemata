@@ -80,11 +80,29 @@ test('entry: notes on screen are saved; with none, the ones saved before stay', 
   assert.equal(entry('a', '', 5, {}, null, null).title, 'Schematic');
 });
 
-// Found while writing these tests; reported before any fix (see the PR).
-test('write: removing the last drawing in the list saves the empty list', { todo: 'bug: write([]) saves nothing, so the last drawing comes back' }, () => {
+// Issue #33: removing the last drawing in the list must stick.
+test('write: removing the last drawing in the list saves the empty list', () => {
   const s = store();
   write(s, [d('only')]);
   write(s, []);   // what the ✕ on the only row does
+  assert.deepEqual(read(s), []);
+});
+
+test('write: an empty list is stored as empty (or the key removed), never the old list', () => {
+  const s = store();
+  write(s, [d('a'), d('b')]);
+  write(s, []);
+  assert.deepEqual(read(s), []);
+  assert.ok(s.raw(KEY) === undefined || s.raw(KEY) === '[]');
+});
+
+test('write: removing drawings one by one, down to none, stays removed on reopening', () => {
+  const s = store();
+  let list = [d('a'), d('b')];
+  write(s, list);
+  list = read(s).filter((x) => x.id !== 'a'); write(s, list);
+  assert.deepEqual(ids(read(s)), ['b']);
+  list = read(s).filter((x) => x.id !== 'b'); write(s, list);   // the ✕ on the last row
   assert.deepEqual(read(s), []);
 });
 

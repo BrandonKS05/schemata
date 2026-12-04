@@ -1,6 +1,7 @@
 'use strict';
-// The master app, "Schemata (master)": main with every agent's branch merged in, built into its own app next to
-// the agents' own ("Schemata (<branch>)") and the real Schemata. It never touches main, the agents' branches or
+// The master build is the real app, Schemata.app: main with every agent's branch merged in. The agents keep their
+// own apps ("Schemata (<branch>)"). Run by hand it installs at once; the commit hook passes --when-closed, so an app
+// that is open is updated once it is quit, never restarted under you. It never touches main, the agents' branches or
 // their checkouts: the merging happens in a checkout of its own, .claude/worktrees/_master, on a detached HEAD
 // (no branch is created or moved), started over from main every time.
 //   - Branches: every local `worktree-*` branch, or SCHEMATA_MASTER_BRANCHES="a b c".
@@ -15,6 +16,10 @@ const crypto = require('crypto');
 const fs = require('fs');
 const path = require('path');
 
+// Run from a git hook, the environment carries GIT_DIR, GIT_INDEX_FILE and the like for the checkout that committed.
+// Left in, every git command below would act on that checkout instead of the merge checkout: it would detach its
+// HEAD and merge into it. Each command finds its repository from its own folder instead.
+Object.keys(process.env).forEach((k) => { if (/^GIT_/.test(k)) delete process.env[k]; });
 const HERE = process.env.SCHEMATA_FROM || path.join(__dirname, '..');   // any checkout of the repository
 const git = (cwd, a, opts) => String(execFileSync('git', a, Object.assign({ cwd, env: Object.assign({}, process.env, { SCHEMATA_MASTER_RUN: '1' }) }, opts || {})) || '').trim();
 const COMMON = path.resolve(HERE, git(HERE, ['rev-parse', '--git-common-dir']));
@@ -81,7 +86,7 @@ function once() {
   log(`main ${report.main} + ${report.merged.length} branch(es): ${report.merged.join(', ') || 'none'}`);
   report.skipped.forEach((s) => log(`LEFT OUT ${s.branch}: conflicts in ${s.conflicts.join(', ') || '(unknown files)'}`));
   deps();
-  const env = Object.assign({}, process.env, { SCHEMATA_ROOT: MASTER, SCHEMATA_VARIANT: 'master' });
+  const env = Object.assign({}, process.env, { SCHEMATA_ROOT: MASTER, SCHEMATA_REAL: '1' });
   execFileSync('node', [path.join(__dirname, 'app-quick.js')].concat(process.argv.slice(2)), { stdio: 'inherit', env });
 }
 

@@ -6,19 +6,24 @@
 //  - full (about a minute): no app yet, or something the build owns changed (dependencies, the Desk View helper,
 //    the build hooks), so electron-builder packs an unpacked app (no dmg or zip) and it is copied to Applications.
 // The variant is SCHEMATA_VARIANT, else the git branch without "worktree-"; the checkout is SCHEMATA_ROOT, else
-// this one (scripts/app-master.js points it at the merged checkout).
-//   npm run app            [--full] [--no-open]
+// this one (scripts/app-master.js points it at the merged checkout). SCHEMATA_REAL=1 builds the real app instead,
+// "Schemata" itself (its settings, its camera permission): scripts/app-master.js does that with the merged build.
+// --when-closed: if the app is open, wait (in the background) until it is quit and install then, so a build never
+// restarts an app that is in use.
+//   npm run app            [--full] [--no-open] [--when-closed]
 const { execFileSync, spawnSync } = require('child_process');
 const crypto = require('crypto');
 const fs = require('fs');
 const path = require('path');
 
+Object.keys(process.env).forEach((k) => { if (/^GIT_/.test(k)) delete process.env[k]; });   // from a hook: git finds the repository from ROOT, not from the committing checkout
 const ROOT = path.resolve(process.env.SCHEMATA_ROOT || path.join(__dirname, '..'));
 const args = process.argv.slice(2);
 const t0 = Date.now();
 const log = (m) => console.log(`app: ${m}`);
 
-let variant = process.env.SCHEMATA_VARIANT;
+const REAL = !!process.env.SCHEMATA_REAL;
+let variant = REAL ? 'master' : process.env.SCHEMATA_VARIANT;
 if (!variant) {
   try { variant = execFileSync('git', ['rev-parse', '--abbrev-ref', 'HEAD'], { cwd: ROOT }).toString().trim(); } catch (e) { variant = ''; }
   variant = variant.replace(/^worktree-/, '');
@@ -28,8 +33,8 @@ if (!variant || variant === 'main' || variant === 'HEAD') {
   console.error('app: no branch name to tell this build apart (on main, use npm run install:mac); set SCHEMATA_VARIANT=<name>');
   process.exit(1);
 }
-const NAME = `Schemata (${variant})`;
-const ID = 'com.brandonlee.circuitscanner.' + variant.toLowerCase().replace(/[^a-z0-9]+/g, '-');
+const NAME = REAL ? 'Schemata' : `Schemata (${variant})`;
+const ID = 'com.brandonlee.circuitscanner' + (REAL ? '' : '.' + variant.toLowerCase().replace(/[^a-z0-9]+/g, '-'));
 const DEST = path.join('/Applications', `${NAME}.app`);
 const RES = path.join(DEST, 'Contents', 'Resources', 'app');
 const STAMP = path.join(RES, '.build-stamp');
@@ -90,6 +95,10 @@ async function quick() {
 }
 
 (async () => {
+  if (args.includes('--when-closed') && running()) {
+    log(`${NAME} is open: the update waits until it is quit`);
+    while (running()) spawnSync('sleep', ['5']);
+  }
   const canQuick = !args.includes('--full') && fs.existsSync(STAMP) && fs.readFileSync(STAMP, 'utf8') === buildStamp();
   const was = canQuick ? await quick() : await full();
   log(`installed ${DEST} in ${((Date.now() - t0) / 1000).toFixed(1)} s${canQuick ? ' (quick)' : ''}`);

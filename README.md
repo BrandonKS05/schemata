@@ -40,34 +40,46 @@ with the right values in 10–16 s, medium took about 30 s, and Sonnet misread a
    where the circuit was *and* ink has turned up where there was none (about 3.5% of the frame or more),
    on three looks within two seconds. A nudge of a few millimetres, a hand's shadow, a change of light or a
    blurred frame does not count; a shadow that hides part of the drawing only makes the picture wait until
-   the drawing is back (after 1.5 s of that, or of the box changing shape because something was added, the
-   2 s start over on the circuit as it is then). Only drawn lines are ink for this step: a line has lighter
+   the drawing is back (after 4 s of that, or 1.5 s of the box changing shape because something was added,
+   the 2 s start over on the circuit as it is then; after two such fresh starts in a row the next 2 s run
+   through whatever the picture does, so a busy desk still gets read). Only drawn lines are ink for this step: a line has lighter
    paper on both of its sides, so the edge of a shadow, a hand or the page (dark on one side only) never
    stretches the box, and neither do specks or lines that run along the frame's border. The picture is
    taken on a look where nothing moved and all of the circuit is to be seen. Then the
    box flashes once, softly, and the picture is held: frames stop, and the read, the line and the camera's
    zoom all stay on that picture and inside that box. After the trace the held picture becomes the
    frozen one (editing and the notes on it); **Start over** goes back to the live camera. The first read
-   is careful: the model thinks it through first (`careful` in the
-   request: effort `CAREFUL_EFFORT`, default medium, with adaptive thinking), and nothing is drawn on the
-   camera until its whole answer is in; a small pill only says *Reading…*, then *Tracing* (no ticking
-   timers or counts). Then a brown line traces (a page takes 4 to 7 s), only the
-   wires the model confirmed: for each wire it names, the cheapest path along the ink between the two
-   parts it joins (a step off the ink costs six times as much, so small gaps in a hand-drawn line are
-   bridged; a path that is mostly not ink is dropped), plus the ink of each joined part's own symbol.
-   Handwriting and stray marks are never traced. The line comes in from the outside: it starts at once at
-   every free end of the confirmed ink near the circuit's edge and at the ink nearest each corner of every
-   connected piece (never at a part's own symbol, whose stubs are line ends too), and the fronts run inward
-   along the wires, pixel by pixel, until they meet. If no wire can be followed on the ink (a dark
-   picture), the boxes still come one by one, left to right. The camera leans in gently on the line's tip.
-   As soon as the answer is in, the camera steps aside and the white schematic opens large beside it,
-   empty. When the line reaches a part (the ink nearest the part's centre), the part gets its target box
-   (its name, value and two to four words on what it does) and, at the same moment, appears on the
-   schematic, carried across by a short arc; a wire appears there once both of its ends are in. When the
-   line has covered every confirmed wire, anything it did not reach (a part out of view) and the junction
-   dots come in, and the camera shrinks a little further. Nothing else moves on its own (no status
-   readout, event log, twinkling marks or blinking). The camera only fills the window again after
-   **Start over**.
+   is quick and shown live. It runs in fast mode with a lean answer (see *The first read* below): on
+   three test drawings it took about 3 s instead of 14 s, at about 1.2 times the price, with the same
+   answers. From the moment the picture is held, everything the read does is drawn as it happens. The
+   picture dims, more outside the box, and a card opens on the side the circuit leaves free:
+   - **Skeleton**: the app's own trace of the circuit's lines (its long strokes inside the box, never
+     the writing) grows in from the left in about a second, as a faint wireframe.
+   - **Reading**: the model's summary of its own thinking types out in the card as it streams. An
+     easy drawing it may read without thinking, and then there is none to show.
+   - **Parts**: as the model names each part, its target box locks on, its symbol lights up, and it
+     joins the card's list (name, value, type and its role in the circuit) and a small schematic that
+     builds itself (each new part a ghost for half a second, then ink).
+   - **Wires**: as the model names each wire, a brown line runs along the ink between the two parts it
+     joins (the cheapest path along the ink; a step off the ink costs six times as much, so small gaps in a
+     hand-drawn line are bridged, and a path that is mostly not ink is dropped). Handwriting and stray
+     marks are never traced.
+   Parts and wires often arrive in a burst, so they are shown one after another at a steady pace (faster
+   when many are waiting). Pointing at a part, in the picture, the list or the small schematic, marks it
+   in all three. When the answer is in and the last line has run, the card shows the circuit's title
+   and the read time and slides away, and the **trace** starts: the camera steps aside and the white
+   schematic opens large beside it, empty, while a brown line (a page takes 4 to 7 s) comes in from the
+   circuit's four corners (the ink nearest each, never a part's own symbol) and runs along every line of
+   the circuit: every connected stroke inside the box that touches a wire the model named or a part, or
+   is long enough to be a line rather than a letter, so the writing stays out. A step across blank paper
+   costs four times a step along the ink, so the line jumps the small gaps of a hand-drawn line. When it
+   reaches a part (the ink nearest the part's centre), the part gets its target box (its name, value and
+   two to four words on what it does) and, at the same moment, appears on the schematic, carried across
+   by a short arc; a wire appears there once both of its ends are in. When the line has covered the
+   drawing, anything it did not reach (a part out of view) and the junction dots come in, and the camera
+   shrinks a little further. The pill only ever says a few steady words (*Hold still · 2, 1*, *Tracing*).
+   Nothing else moves on its own (no status readout, event log, twinkling marks or blinking). The camera
+   only fills the window again after **Start over**.
 1. **Live Desk View.** Put the paper on the desk in front of the Mac. Schemata runs the Mac's
    Desk View camera itself (the same top-down picture Apple's Desk View app shows, at its full 1920×1440),
    finds the sheet of paper in it and shows that sheet flattened, square-on and lightly sharpened, so the
@@ -194,11 +206,33 @@ Live reads use the main model unless "Live scans → Sonnet" is chosen in Settin
 printed CMOS amplifier page Opus at low effort read the whole circuit in 11 s and Sonnet took 19 s, so
 Opus is the default for both.
 
+**The first read.** `careful: true` (the first read of a held picture) runs with these settings, each an
+environment variable: `CAREFUL_EFFORT` (default `medium`, adaptive thinking), `CAREFUL_DISPLAY`
+(`summarized`: the thinking streams as a readable summary; `omitted` streams none), `CAREFUL_SPEED`
+(`fast`: fast mode on Opus 5.5, Fable 5.2 and Mythos 5.2, the same model with output up to 2.5 times
+faster at twice the price per token; `standard` turns it off) and `CAREFUL_LEAN` (on: the answer is
+`FIRST_READ_SCHEMA`, only what the app uses, about 40% fewer tokens; `0` turns it off). Measured on three
+generated hand-drawn pages (an LED loop, a common-source amplifier, an inverting op-amp), three runs
+each, every run read every part, value and connection right:
+
+| Page | Before (medium, full answer) | Now (fast, lean) |
+|---|---|---|
+| LED loop, 3 parts | 8.9 s, $0.027 | 3.1 s, $0.040 |
+| Common-source amplifier, 11 parts | 22.5 s, $0.062 | 4.1 s, $0.069 |
+| Op-amp, 6 parts | 10.9 s, $0.035 | 2.1 s, $0.040 |
+
+Averaged, a first read now takes about 3.1 s instead of 14.1 s (78% less) and costs about 1.2 times as
+much. The first fast read after a few idle minutes writes its own prompt cache and costs more (one
+recorded read of the amplifier came to $0.14).
+
 Every request carries `stream: true`, and the reply is newline-delimited JSON rather than one body:
 `{"type":"status"}` (thinking, then writing), then a `component` or `wire` event for each part the
 moment the model has finished writing it, then `done` with the whole normalised result (or `error`).
 `JsonArrayTap` in `api/analyze.js` pulls the finished objects out of the `components` and `wires` arrays
-of the partial JSON as the text streams in. On the printed page the first part arrives about 2 s in and
+of the partial JSON as the text streams in. The first read also streams `{"type":"thinking","delta":…}` with the
+model's summarised thinking, and a `status` event that names the model and its speed; if a fast-mode
+request is busy or fails on its way, it is read again at standard speed and a `status` with `restart`
+tells the app to drop what had streamed. On the printed page the first part arrives about 2 s in and
 the rest follow every 0.3–0.4 s, which is what the ghost-then-ink animation shows. Without `stream`
 the endpoint still answers with a single JSON body.
 

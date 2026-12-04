@@ -374,3 +374,61 @@ main.phase-locked .tag .lab { display: none; }
 
 /* the line that carries a part from the camera to the schematic */
 .fly { position: fixed; inset: 0; z-index: 30; pointer-events: none; width: 100vw; height: 100vh; }
+
+/* ---- the live read: a card beside the held picture with what the read is doing, the parts it has found and the
+   schematic they make; the marks themselves are drawn on the picture (app.js, drawLive) */
+.readcard { position: absolute; top: 16px; right: 16px; z-index: 4; width: min(330px, 42%); max-height: calc(100% - 92px); display: flex; flex-direction: column; gap: 10px; padding: 12px 12px 11px 14px;
+  border-radius: 14px; background: rgba(21,19,16,.86); border: 1px solid rgba(196,140,92,.38); box-shadow: 0 10px 40px rgba(0,0,0,.45); color: #f3e6d6; font-size: 12.5px;
+  backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px); opacity: 0; transform: translateX(10px); transition: opacity .35s ease, transform .35s ease; }
+.readcard.left { right: auto; left: 16px; transform: translateX(-10px); }
+.readcard.in { opacity: 1; transform: none; }
+.readcard.out { opacity: 0; }
+.readcard[hidden] { display: none; }
+.viewfinder.home .readcard { display: none !important; }
+.rc-head { display: flex; align-items: center; gap: 8px; font-weight: 650; font-size: 13.5px; }
+.rc-dot { width: 7px; height: 7px; border-radius: 50%; flex: none; background: rgb(196,140,92); box-shadow: 0 0 8px rgba(196,140,92,.9); }
+.readcard.done .rc-dot { background: #7be79b; box-shadow: 0 0 8px rgba(123,231,155,.8); }
+.readcard.failed .rc-dot { background: #ef6b6b; box-shadow: 0 0 8px rgba(239,107,107,.8); }
+.rc-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rc-time { font: 500 11.5px ui-monospace, "SF Mono", Menlo, monospace; color: var(--accent-glow); font-variant-numeric: tabular-nums; }
+.rc-steps { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; }
+.rc-steps span { position: relative; padding-bottom: 6px; font-size: 11px; color: rgba(243,230,214,.4); white-space: nowrap; transition: color .3s; }
+.rc-steps span::after { content: ''; position: absolute; left: 0; right: 0; bottom: 0; height: 2px; border-radius: 2px; background: rgba(196,140,92,.18); transition: background .3s, box-shadow .3s; }
+.rc-steps span.now { color: #f3e6d6; } .rc-steps span.now::after { background: var(--accent-glow); box-shadow: 0 0 6px rgba(216,174,130,.7); }
+.rc-steps span.done { color: rgba(243,230,214,.78); } .rc-steps span.done::after { background: rgba(196,140,92,.65); }
+.rc-steps b { margin-left: 4px; font-weight: 650; color: var(--accent-glow); font-variant-numeric: tabular-nums; }
+.rc-think { max-height: 7.4em; overflow: hidden; display: flex; flex-direction: column; justify-content: flex-end; font-size: 12px; line-height: 1.45; color: rgba(243,230,214,.74);
+  -webkit-mask-image: linear-gradient(to bottom, transparent 0, #000 1.5em); mask-image: linear-gradient(to bottom, transparent 0, #000 1.5em); flex: none; }
+.rc-think[hidden] { display: none; }
+.readcard.failed .rc-think { -webkit-mask-image: none; mask-image: none; max-height: none; }
+.rc-think b { color: #f3e6d6; font-weight: 600; }
+.rc-think .caret { display: inline-block; width: 6px; height: 1em; margin-left: 2px; vertical-align: -2px; background: var(--accent-glow); opacity: .8; }
+.rc-list { list-style: none; margin: 0; padding: 0; overflow-y: auto; min-height: 0; flex: 0 1 auto; display: flex; flex-direction: column; gap: 1px; scrollbar-width: none; }
+.rc-list:empty { display: none; }
+.rc-row { display: grid; grid-template-columns: 52px minmax(0, 1fr) auto; column-gap: 8px; padding: 4px 8px; border-radius: 8px; animation: rowIn .32s ease-out both; cursor: default; }
+.rc-row:hover, .rc-row.hl { background: rgba(196,140,92,.17); }
+.rc-id { font: 650 11.5px/1.5 ui-monospace, "SF Mono", Menlo, monospace; color: var(--accent-glow); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rc-val { color: #fff; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rc-type { color: rgba(243,230,214,.5); font-size: 11px; line-height: 1.6; }
+.rc-role { grid-column: 2 / 4; color: rgba(243,230,214,.6); font-size: 11.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+@keyframes rowIn { from { opacity: 0; transform: translateY(5px); } }
+.rc-mini.paper { flex: none; height: 150px; min-height: 0; max-height: none; padding: 6px; border-radius: 9px; overflow: hidden; place-items: center; }
+.rc-mini.paper:empty { display: none; }
+.rc-mini.paper svg { width: 100%; height: 100%; max-height: none; }
+.rc-foot { font-size: 11px; color: rgba(243,230,214,.5); }
+.rc-foot:empty { display: none; }
+/* the target boxes answer to the pointer while the card is up */
+.tags.live .tag .ret { pointer-events: auto; cursor: default; }
+.tag.hl { --hud: #fff4e6; }
+.tag.hl .ret { filter: drop-shadow(0 0 7px rgba(255,228,196,1)); }
+.tag.hl .lab { background: rgba(133,103,76,.95); }
+
+/* the AI's notes and replies: short paragraphs, equations typeset (KaTeX) on their own centred lines */
+.msg.ai:not(.busy):not(.bad), .desc-text:not(.busy), .desc-q, .desc-a:not(.busy) { white-space: normal; }
+.msg.ai p, .desc-text p, .desc-q p, .desc-a p { margin: 0 0 .7em; }
+.msg.ai p:last-child, .desc-text p:last-child, .desc-q p:last-child, .desc-a p:last-child { margin-bottom: 0; }
+.msg.ai .eq, .desc-text .eq, .desc-q .eq, .desc-a .eq { margin: .35em 0 .85em; padding: 8px 12px; border-radius: 8px; background: rgba(var(--accent-rgb),.12);
+  border-left: 2px solid rgba(var(--accent-rgb),.7); overflow-x: auto; overflow-y: hidden; }
+.msg.ai .eq .katex-display, .desc-text .eq .katex-display, .desc-q .eq .katex-display, .desc-a .eq .katex-display { margin: 0; }
+.msg .katex, .desc .katex { font-size: 1.08em; }
+.desc-a .eq:last-child { background: rgba(var(--accent-rgb),.2); }

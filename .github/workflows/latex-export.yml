@@ -36,14 +36,17 @@ jobs:
           ocaml-compiler: '5.4.0'
           opam-pin: false
       # setup-ocaml caches the compiler, not what is installed after it: dune, melange and ocamlformat took ~5 min
-      # to build on every run. The opam root with them installed is cached here, keyed on the pinned versions in
+      # to build on every run. The switch with them installed (and the opam root) is cached here, keyed on the pinned versions in
       # ocaml/*.opam, so a warm run only checks that they are there. A change to the opam file builds them afresh.
       - name: Restore OCaml dependencies
         id: opam-deps
         uses: actions/cache@v4
         with:
-          path: ~/.opam
-          key: opam-deps-${{ runner.os }}-ocaml-5.4.0-${{ hashFiles('ocaml/*.opam') }}
+          # setup-ocaml makes a local switch in the checkout (_opam): the packages go there, the opam root holds its index
+          path: |
+            ~/.opam
+            ${{ github.workspace }}/_opam
+          key: opam-deps-v2-${{ runner.os }}-ocaml-5.4.0-${{ hashFiles('ocaml/*.opam') }}
       - name: Install OCaml dependencies
         working-directory: ocaml
         run: opam install . --deps-only --yes

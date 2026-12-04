@@ -213,13 +213,19 @@
       <div class="card-h"><span>Settings</span><button class="icon-btn" data-close aria-label="Close">✕</button></div>
       <div class="card-b">
         <p class="note first" id="settingsNote" hidden></p>
+        <ol class="key-steps" id="keySteps" hidden>
+          <li><b>Get a key</b> from the <a href="https://console.anthropic.com/settings/keys" target="_blank" rel="noopener noreferrer">Anthropic console</a> (opens in your browser)</li>
+          <li><b>Paste it</b> in the box below</li>
+          <li><b>Test</b> it, then <b>Save</b></li>
+        </ol>
         <h3 class="set-h">Anthropic</h3>
         <label class="field">API key
           <span class="key-row">
-            <input id="setKey" type="password" autocomplete="off" spellcheck="false" placeholder="sk-ant-…">
+            <input id="setKey" type="password" autocomplete="off" spellcheck="false" placeholder="sk-ant-…" aria-describedby="keyHint">
             <button class="btn small" id="setTest" type="button" title="Check the key with Anthropic (no tokens are used)">Test</button>
           </span>
         </label>
+        <div class="key-hint" id="keyHint" role="status" hidden>Anthropic keys start with “sk-ant-”. Check you copied all of it: Save works once it looks like one.</div>
         <div class="sub key-status"><span id="keyStatus"></span> <button class="link" id="setRemove" hidden>Remove key</button></div>
         <div class="key-test" id="keyTest" hidden></div>
 
@@ -321,9 +327,11 @@
   <script src="/schematic.js"></script>
   <script src="/simulate.js"></script>
   <script src="/scanmath.js"></script>
+  <script src="/usage.js"></script>
   <script src="/latex-export.js"></script>
   <script src="/lid-angle-view.js"></script>
   <script src="/vendor/katex/katex.min.js"></script>
+  <script src="/keyshape.js"></script>
   <script src="/app.js"></script>
 </body>
 </html>

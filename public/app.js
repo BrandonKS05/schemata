@@ -2354,39 +2354,25 @@
   }
   // POSTs a request and reads the newline-delimited reply: onEvent gets each event as it arrives, and the promise
   // resolves with the final `done` event (or rejects with the error the server or the connection gave).
-  // ---------- what the API calls cost: tokens from each reply's usage, priced by model (USD per million tokens).
+  // ---------- what the API calls cost: tokens from each reply's usage, priced by model (public/usage.js).
   // Kept for this session and for today on this computer. A read cancelled midway still costs but reports nothing,
   // so the tally is a floor.
   var USAGE_KEY = 'cs.usage';
-  var PRICES = { opus: { in: 4, out: 20, fastIn: 8, fastOut: 40 }, sonnet: { in: 2, out: 10 } };   // Claude Opus 5.5, Sonnet 5.5
-  var USAGE = { session: { calls: 0, tokens: 0, usd: 0, priced: true } };
-  function usageCost(u, model) {
-    var p = /opus-5-5/.test(model || '') ? PRICES.opus : /sonnet-5-5/.test(model || '') ? PRICES.sonnet : null;
-    if (!p) return null;
-    var fast = u.speed === 'fast' && p.fastIn, pin = fast ? p.fastIn : p.in, pout = fast ? p.fastOut : p.out;
-    // cache reads 0.05x and 5-minute cache writes 1.25x the input price on these models
-    return ((u.input || 0) * pin + (u.cache_read || 0) * pin * 0.05 + (u.cache_write || 0) * pin * 1.25 + (u.output || 0) * pout) / 1e6;
-  }
-  function today() { var d = new Date(); return d.getFullYear() + '-' + (d.getMonth() + 1) + '-' + d.getDate(); }
+  var USAGE = { session: Usage.empty() };
   function usageDay() {
-    var d = null; try { d = JSON.parse(localStorage.getItem(USAGE_KEY) || 'null'); } catch (e) {}
-    return d && d.day === today() ? d : { day: today(), calls: 0, tokens: 0, usd: 0, priced: true };
+    var d = null, day = Usage.dayKey(new Date()); try { d = JSON.parse(localStorage.getItem(USAGE_KEY) || 'null'); } catch (e) {}
+    return d && d.day === day ? d : Usage.empty(day);
   }
   function addUsage(u, model) {
     if (!u || model === 'mock') return;
-    var tokens = (u.input || 0) + (u.output || 0) + (u.cache_read || 0) + (u.cache_write || 0), usd = usageCost(u, model), day = usageDay();
-    [USAGE.session, day].forEach(function (t) { t.calls++; t.tokens += tokens; if (usd == null) t.priced = false; else t.usd += usd; });
+    var tokens = Usage.tokens(u), usd = Usage.cost(u, model), day = usageDay();
+    [USAGE.session, day].forEach(function (t) { Usage.add(t, tokens, usd); });
     try { localStorage.setItem(USAGE_KEY, JSON.stringify(day)); } catch (e) {}
     hudLog('tokens <b>' + tokens.toLocaleString() + '</b>' + (usd != null ? ' · $' + usd.toFixed(3) : ''));
   }
-  function usageLine(t) {
-    if (!t.calls) return 'nothing yet';
-    var k = t.tokens >= 1e6 ? (t.tokens / 1e6).toFixed(2) + 'M' : t.tokens >= 1e3 ? Math.round(t.tokens / 1e3) + 'k' : String(t.tokens);
-    return t.calls + ' call' + (t.calls === 1 ? '' : 's') + ' · ' + k + ' tokens · ' + (t.priced ? '' : 'at least ') + '$' + t.usd.toFixed(2);
-  }
   function renderUsage() {
     var el = $('#setUsage'); if (!el) return;
-    el.textContent = 'This session: ' + usageLine(USAGE.session) + '. Today: ' + usageLine(usageDay()) + '.';
+    el.textContent = 'This session: ' + Usage.line(USAGE.session) + '. Today: ' + Usage.line(usageDay()) + '.';
   }
   function readStream(url, body, signal, onEvent) {
     return fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), signal: signal })
@@ -2497,6 +2483,7 @@
         wiresIn.forEach(function (w) { w.via = []; });   // the model's corner points belong to its own layout; the renderer routes
         separate(list, null);
       }
+      markOpenPins(list, wiresIn);
     }
     state.title = r.title || state.title || 'Schematic';
     state.original = { components: list, wires: wiresIn, labels: labelsIn };
@@ -2741,6 +2728,15 @@
   // After a hand edit that changes the circuit, the notes and the worked answer say they are out of date.
   function descIsStale() { return !!(state.frozen && state.descSig && !state.describing && (state.description || state.answer) && circuitSig() !== state.descSig); }
   function descCheck() { if (descIsStale() !== !!state.descStale) renderDesc(); }
+  // A part a read left with a pin that no wire reaches (usually a wire the model missed) is one to check, saying
+  // which pin, unless the model already said what to check about it (public/scanmath.js decides what counts).
+  function markOpenPins(list, wiresIn) {
+    var d; try { d = Schematic.render({ components: list, wires: wiresIn, labels: [] }); } catch (e) { return; }
+    ScanMath.openPins(d.parts || [], d.connections || [], Schematic.PINS).forEach(function (o) {
+      var c = list.filter(function (k) { return k.id === o.id; })[0];
+      if (c && !c.unclear) c.unclear = ScanMath.openPinNote(o, c, list);
+    });
+  }
   // The parts of the schematic a text can name: their ids, longest first so "R10" is not read as "R1".
   function refIds() {
     var ids = comps().filter(function (c) { return realPart(c) && /^[A-Za-z][\w]{1,7}$/.test(c.id) && !/^(br|p|b|i)$/i.test(c.id); }).map(function (c) { return c.id; });
@@ -2931,6 +2927,7 @@
       });
     }
     else if (state.busy && TR.tracer && TR.tracer.count) { els.paper.innerHTML = ''; els.paper.appendChild(TR.paperGhost); TR.pctx.putImageData(TR.tracer.image([120, 88, 62], 1, null), 0, 0); }   // the ink skeleton while the first read is in flight
+    else if (state.noKey && !state.circuit && !state.busy) els.paper.innerHTML = emptyState('Add your Anthropic API key to start reading circuits.', 'settings');
     else els.paper.innerHTML = state.busy ? emptyState('Reading the drawing…') : state.circuit ? emptyState('Nothing to draw yet.', 'add') : state.live ? emptyState('Waiting for the first read. Hold a drawn circuit in view.') : emptyState('Live reading is paused until the API key works.', 'settings');   // only a refused key pauses it
     if (d && inc) {
       var cls = function (t) { var age = now - t; return age < GHOST_MS ? 'ghost' : age < GHOST_MS + 700 ? 'settle' : ''; };
@@ -3482,6 +3479,8 @@
     $('#setKey').placeholder = st.hasKey ? 'Leave blank to keep the saved key' : 'sk-ant-…';
     $('#keyStatus').textContent = st.hasKey ? 'Saved key ending in ' + st.keyHint.slice(-4) + (st.keyFromConfig ? '' : ' (from the environment)') : 'No key saved yet';
     $('#setRemove').hidden = !st.keyFromConfig;
+    $('#keySteps').hidden = !!st.hasKey; $('#keyHint').hidden = true; $('#setSave').disabled = false;
+    if (state.noKey !== !st.hasKey) { state.noKey = !st.hasKey; renderPaper(); }
     $('#setFast').checked = st.fastFirst !== false;
     $('#setThinking').checked = st.showThinking !== false;
     $('#setNotes').checked = autoNotes();
@@ -3508,7 +3507,8 @@
     if (wordsOn !== !!state.words) setWords(wordsOn);
     else if (notesOn && state.frozen && comps().length && !state.description && !state.describing) describe();
     renderDesc();
-    var key = $('#setKey').value.trim();
+    var key = KeyShape.clean($('#setKey').value);
+    if (key && !KeyShape.ok(key)) { $('#keyHint').hidden = false; $('#setKey').focus(); return; }   // Enter while the key can't be saved
     if (key) patch.key = key;
     desktop.saveSettings(patch).then(function (st) {
       renderSettings(st, null); closeSettings(); showError(null);
@@ -3529,7 +3529,7 @@
   function testKey() {
     var btn = $('#setTest');
     btn.disabled = true; showKeyTest({ busy: true, message: 'Checking with Anthropic…' });
-    desktop.testKey($('#setKey').value.trim(), $('#setModel').value)
+    desktop.testKey(KeyShape.clean($('#setKey').value), $('#setModel').value)
       .then(showKeyTest)
       .catch(function (e) { showKeyTest({ ok: false, message: e && e.message || 'Could not check the key' }); })
       .then(function () { btn.disabled = false; });
@@ -3543,7 +3543,7 @@
     $('#setSave').addEventListener('click', saveSettings);
     $('#setTest').addEventListener('click', testKey);
     $('#setReveal').addEventListener('click', function () { desktop.revealConfig(); });
-    $('#setKey').addEventListener('input', function () { showKeyTest(null); });
+    $('#setKey').addEventListener('input', function () { showKeyTest(null); var v = KeyShape.clean(this.value), bad = !!v && !KeyShape.ok(v); $('#keyHint').hidden = !bad; $('#setSave').disabled = bad; });   // the main process saves only this shape
     $('#setKey').addEventListener('keydown', function (e) { if (e.key === 'Enter') saveSettings(); });
     els.privacyBtn.addEventListener('click', function () { desktop.openPrivacy(state.source === 'camera' ? 'camera' : 'screen'); });
     $('#setRemove').addEventListener('click', function () {
@@ -3553,7 +3553,7 @@
       if (e.key === 'Escape' && !sheet.hidden) closeSettings();
       if (e.metaKey && e.key === ',') { e.preventDefault(); if (sheet.hidden) openSettings(null); }
     });
-    desktop.getSettings().then(function (st) { if (!st.hasKey) openSettings('Add your Anthropic API key to read circuits.'); }).catch(function () {});
+    desktop.getSettings().then(function (st) { if (!st.hasKey) { state.noKey = true; renderPaper(); openSettings('Add your Anthropic API key to read circuits.'); } }).catch(function () {});
   }
 
   // ---------- wiring

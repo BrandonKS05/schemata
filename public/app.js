@@ -822,11 +822,19 @@
     }
     placeLabels(box);
   }
-  // Each label goes on the first corner of its reticle (below right, below left, above right, above left) where it
-  // covers no other label, no other reticle and none of the camera's own controls, and stays inside the camera;
-  // if no corner is free, the one that covers least. Left to right, so the labels settle the same way every time.
+  // Each label goes on the first place around its reticle (below right, below left, above right, above left, then beside
+  // and straight above or below) where it covers no other label, no other reticle and none of the camera's own
+  // controls, and stays inside the camera; if no place is free, the one that covers least. Left to right, so the labels
+  // settle the same way every time. When the picture is crowded (more than six boxes), only the four parts reached
+  // last keep their few words; the others show just their name and value.
+  var TAGSEQ = 0;
   function placeLabels(box) {
-    var nodes = Array.prototype.slice.call(els.tags.children).filter(function (el) { return el.style.display !== 'none' && el.lastChild && el.lastChild.offsetWidth; });
+    var nodes = Array.prototype.slice.call(els.tags.children).filter(function (el) { return el.style.display !== 'none' && el.lastChild; });
+    if (!nodes.length) return;
+    nodes.forEach(function (el) { if (!el.__seq) el.__seq = ++TAGSEQ; });
+    var crowded = nodes.length > 6, recent = nodes.slice().sort(function (a, b) { return b.__seq - a.__seq; }).slice(0, 4);
+    nodes.forEach(function (el) { el.classList.toggle('brief', crowded && recent.indexOf(el) < 0); });
+    nodes = nodes.filter(function (el) { return el.lastChild.offsetWidth; });
     if (!nodes.length) return;
     var vb = els.viewfinder.getBoundingClientRect(), keep = [];
     $$('.phase-badge:not([hidden]), .vf-zoom', els.viewfinder).forEach(function (n) {
@@ -837,13 +845,16 @@
     var over = function (a, b) { return Math.max(0, Math.min(a.x1, b.x1) - Math.max(a.x0, b.x0)) * Math.max(0, Math.min(a.y1, b.y1) - Math.max(a.y0, b.y0)); };
     pts.slice().sort(function (a, b) { return a.x - b.x || a.y - b.y; }).forEach(function (p) {
       var lab = p.el.lastChild, w = lab.offsetWidth, h = lab.offsetHeight, dx = p.big ? 30 : 20, dy = p.big ? 20 : 12, best = null;
-      [[0, 0], [1, 0], [0, 1], [1, 1]].forEach(function (c) {
-        var x0 = c[0] ? p.x - dx - w : p.x + dx, y0 = c[1] ? p.y - dy - h : p.y + dy, r = { x0: x0, y0: y0, x1: x0 + w, y1: y0 + h };
+      var spots = [[dx, dy], [-dx - w, dy], [dx, -dy - h], [-dx - w, -dy - h],   // the four corners
+                   [dx + 4, -h / 2], [-dx - 4 - w, -h / 2], [-w / 2, -dy - 8 - h], [-w / 2, dy + 8]];   // beside, above, below
+      spots.forEach(function (o, k) {
+        var r = { x0: p.x + o[0], y0: p.y + o[1], x1: p.x + o[0] + w, y1: p.y + o[1] + h };
         var cost = 20 * ((Math.max(0, -r.x0) + Math.max(0, r.x1 - box.width)) * h + (Math.max(0, -r.y0) + Math.max(0, r.y1 - box.height)) * w);   // cut off is worst
-        keep.forEach(function (k) { if (k.own !== p) cost += over(r, k); });
-        if (!best || cost < best.cost - 1) best = { cost: cost, c: c, r: r };
+        keep.forEach(function (q) { if (q.own !== p) cost += over(r, q); });
+        if (!best || cost < best.cost - 1) best = { cost: cost, o: o, r: r };
       });
-      p.el.classList.toggle('flip', !!best.c[0]); p.el.classList.toggle('up', !!best.c[1]);
+      lab.style.left = best.o[0].toFixed(1) + 'px'; lab.style.top = best.o[1].toFixed(1) + 'px'; lab.style.right = 'auto'; lab.style.bottom = 'auto';
+      p.el.classList.toggle('flip', best.r.x1 <= p.x);   // its edge mark on the side facing the reticle
       keep.push(best.r);
     });
   }

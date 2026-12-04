@@ -2512,10 +2512,13 @@
     checksFollow();
   }
   function showError(msg) {
-    var kind = !msg ? '' : /API key|ANTHROPIC_API_KEY|\b401\b|authenticat|x-api-key/i.test(msg) ? 'key' : /network|fetch|ENOTFOUND|ECONN|EAI_AGAIN|offline|timed out|socket/i.test(msg) ? 'net' : '';
-    els.errorBox.hidden = !msg; $('.err-text', els.errorBox).textContent = msg || '';
-    $('.err-h', els.errorBox).textContent = kind === 'key' ? 'Check your API key' : kind === 'net' ? 'Can’t reach Anthropic' : 'The read didn’t work';
-    $('#errSettings').hidden = !kind || !desktop;   // key or network trouble: settings is where it's fixed
+    var box = els.errorBox, v = States.errorView(msg), text = $('.err-text', box);
+    if (!v) { box.hidden = true; text.textContent = ''; return; }
+    if (!box.hidden && text.textContent === msg) return;   // the same error again: no second announcement
+    box.hidden = true;   // role=alert: write heading and message while hidden, then show once, so it's announced once and whole
+    $('.err-h', box).textContent = v.heading; text.textContent = msg;
+    $('#errSettings').hidden = !v.settings || !desktop;   // key or network trouble: settings is where it's fixed
+    box.hidden = false;
   }
   // The empty drawing area: a small drawing (style.css), one line saying why, and the one action that helps.
   function emptyState(msg, act) {
@@ -2927,8 +2930,7 @@
       });
     }
     else if (state.busy && TR.tracer && TR.tracer.count) { els.paper.innerHTML = ''; els.paper.appendChild(TR.paperGhost); TR.pctx.putImageData(TR.tracer.image([120, 88, 62], 1, null), 0, 0); }   // the ink skeleton while the first read is in flight
-    else if (state.noKey && !state.circuit && !state.busy) els.paper.innerHTML = emptyState('Add your Anthropic API key to start reading circuits.', 'settings');
-    else els.paper.innerHTML = state.busy ? emptyState('Reading the drawing…') : state.circuit ? emptyState('Nothing to draw yet.', 'add') : state.live ? emptyState('Waiting for the first read. Hold a drawn circuit in view.') : emptyState('Live reading is paused until the API key works.', 'settings');   // only a refused key pauses it
+    else { var es = States.emptyFor({ busy: state.busy, circuit: !!state.circuit, live: state.live, noKey: state.noKey, canEdit: state.frozen || !!state.frames }); els.paper.innerHTML = emptyState(es.msg, es.act); }
     if (d && inc) {
       var cls = function (t) { var age = now - t; return age < GHOST_MS ? 'ghost' : age < GHOST_MS + 700 ? 'settle' : ''; };
       shown.components.forEach(function (c) {
@@ -3574,7 +3576,7 @@
     els.shutterBtn.addEventListener('click', freeze);
     els.retakeBtn.addEventListener('click', retake);
     $('#errSettings').addEventListener('click', function () { openSettings(null); });
-    els.paper.addEventListener('click', function (e) { var b = e.target.closest('[data-empty-act]'), a = b && b.getAttribute('data-empty-act'); if (a === 'add') els.addType.focus(); else if (a === 'settings') openSettings(null); });
+    els.paper.addEventListener('click', function (e) { var b = e.target.closest('[data-empty-act]'), a = b && b.getAttribute('data-empty-act'); if (a === 'add') { if (!state.frozen) freeze(); if (state.frozen) els.addType.focus(); } else if (a === 'settings') openSettings(null); });
     els.errRetry.addEventListener('click', function () { if (state.frozen) scan({ frozen: true, thumb: thumbOf() }).then(function () { if (state.frozen && comps().length) autoDescribe(); }); else { LV.failedAt = 0; LV.scanned = null; } showError(null); });
     els.descRefresh.addEventListener('click', function () { describe(true); });
     try { state.words = localStorage.getItem(WORDS_KEY) === '1'; els.descInPng.checked = localStorage.getItem(DESC_PNG_KEY) !== '0'; } catch (e) {}

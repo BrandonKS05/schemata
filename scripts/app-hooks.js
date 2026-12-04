@@ -29,7 +29,8 @@ if [ -z "$SCHEMATA_MASTER_RUN" ]; then
         # git gives hooks GIT_DIR, GIT_INDEX_FILE...: the builds must find their own repositories, never this checkout's
         for v in $(env | sed -n 's/^\\(GIT_[A-Z_]*\\)=.*/\\1/p'); do unset "$v"; done
         echo "== $(date '+%H:%M:%S') commit on $branch"
-        if [ "$branch" != main ] && [ "$branch" != HEAD ]; then SCHEMATA_ROOT="$root" node "$tools/app-quick.js" --no-open; fi
+        # never restarts an open app (that would bring it in front of the user): an open one is updated once it is quit
+        if [ "$branch" != main ] && [ "$branch" != HEAD ]; then SCHEMATA_ROOT="$root" node "$tools/app-quick.js" --no-open --when-closed & fi
         SCHEMATA_FROM="$root" node "$tools/app-master.js" --no-open --when-closed ) >> "$common/schemata-apps.log" 2>&1 &
     fi ;;
   esac

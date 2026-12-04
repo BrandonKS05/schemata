@@ -3498,11 +3498,10 @@
     if (wordsOn !== !!state.words) setWords(wordsOn);
     else if (notesOn && state.frozen && comps().length && !state.description && !state.describing) describe();
     renderDesc();
-    var key = KeyShape.clean($('#setKey').value);
-    var keyOdd = !!key && !KeyShape.ok(key);   // the other settings still save; the key waits until it looks like one
-    if (key && !keyOdd) patch.key = key;
+    var k = KeyShape.forSave($('#setKey').value), keyOdd = k.odd;   // the other settings still save; the key waits until it looks like one
+    if (k.key) patch.key = k.key;
     desktop.saveSettings(patch).then(function (st) {
-      if (keyOdd) { $('#keyHint').hidden = false; $('#setKey').focus(); toast('Other settings saved. The key wasn’t: it doesn’t look like an Anthropic key'); }
+      if (keyOdd) { $('#keyHint').hidden = false; $('#setKey').focus(); toast('Other settings saved. The key wasn’t: it doesn’t look like an Anthropic key' + (st.hasKey ? '. Your saved key is still in use.' : '.')); }
       else { renderSettings(st, null); closeSettings(); showError(null); toast(st.hasKey ? 'Settings saved' : 'Saved, but no API key yet'); }
       if (st.hasKey && !state.live) setLive(true);
       if (st.capture !== state.source || (st.camera || '') !== CAM.device) {   // a new picture source: switch over now

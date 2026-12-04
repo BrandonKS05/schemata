@@ -323,6 +323,33 @@
       } else pulseStart = 0;
       ctx.beginPath(); ctx.arc(c[0], c[1], 5, 0, Math.PI * 2); ctx.fillStyle = accent; ctx.fill();
       ctx.beginPath(); ctx.arc(c[0], c[1], 2, 0, Math.PI * 2); ctx.fillStyle = o.colors.lens; ctx.fill();
+      drawReach(t);
+    }
+
+    // How far the person's face is from the screen, to scale: a thin dashed line from the face to the middle of the
+    // lid, with the distance in cm. (1 unit ~ 20.5 cm: the lid is about 21.5 cm tall.)
+    var CM = 20.5;
+    function drawReach(t) {
+      if (!fig || figAlpha < 0.5) return;
+      var q = LWs(lidQuad(t)), mid4 = mul(add(add(q[0], q[1]), add(q[2], q[3])), 0.25);
+      var d = sub(mid4, fig.head), len = Math.sqrt(dot(d, d));
+      if (len < HEADR * 1.5) return;
+      var u = mul(d, 1 / len), a = add(fig.head, mul(u, HEADR * 1.15)), b = mid4;
+      var cm = Math.round(len * CM / 5) * 5;   // in 5 cm steps: the estimate isn't finer than that
+      var A = toScreen(a), B = toScreen(b), M = [(A[0] + B[0]) / 2, (A[1] + B[1]) / 2];
+      ctx.save();
+      ctx.globalAlpha = Math.min(1, (figAlpha - 0.5) * 2);
+      ctx.setLineDash([3, 4]); ctx.lineWidth = 1.2; ctx.strokeStyle = 'rgba(237,229,217,0.55)';
+      ctx.beginPath(); ctx.moveTo(A[0], A[1]); ctx.lineTo(B[0], B[1]); ctx.stroke();
+      ctx.setLineDash([]);
+      [A, B].forEach(function (P) { ctx.beginPath(); ctx.arc(P[0], P[1], 2.2, 0, Math.PI * 2); ctx.fillStyle = 'rgba(237,229,217,0.8)'; ctx.fill(); });
+      var size = clamp(scale * 0.095, 11, 15), text = '\u2248 ' + cm + ' cm';
+      ctx.font = '600 ' + size.toFixed(1) + 'px ui-monospace, "SF Mono", Menlo, monospace';
+      ctx.textAlign = 'center'; ctx.textBaseline = 'bottom';
+      var y = M[1] - 6;
+      ctx.lineWidth = 4; ctx.strokeStyle = 'rgba(30,25,20,0.9)'; ctx.strokeText(text, M[0], y);
+      ctx.fillStyle = 'rgba(237,229,217,0.92)'; ctx.fillText(text, M[0], y);
+      ctx.restore();
     }
 
     function frame(now) {

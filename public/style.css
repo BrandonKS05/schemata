@@ -56,34 +56,19 @@ main { max-width: 1400px; margin: 0 auto; padding: 16px 18px 0; display: grid; g
 .viewfinder canvas#frame.contain { object-fit: contain; }   /* the flattened page has its own shape: show all of it */
 .viewfinder canvas#frame.zoomed { cursor: grab; } .viewfinder canvas#frame.dragging { cursor: grabbing; }
 .tags { position: absolute; inset: 0; pointer-events: none; overflow: hidden; }
-/* HUD callouts: a bracket reticle on the part, a leader line, and a readout card with the part's name,
-   value and its role in the circuit. New parts lock on (the reticle spins in from large) and blink while
-   they are still arriving; the card flips to the other side near the right edge or the top. */
+/* HUD reticles: new parts lock on (the reticle spins in from large) and blink while
+   they are still arriving. */
 .tag { position: absolute; width: 0; height: 0; transition: left .25s, top .25s, opacity .25s; --hud: var(--accent-glow); }
 .tag .ret { position: absolute; left: -16px; top: -16px; width: 32px; height: 32px; opacity: .95; filter: drop-shadow(0 0 3px rgba(var(--glow-rgb),.55)); background-repeat: no-repeat;
   background-image: linear-gradient(var(--hud), var(--hud)), linear-gradient(var(--hud), var(--hud)), linear-gradient(var(--hud), var(--hud)), linear-gradient(var(--hud), var(--hud)), linear-gradient(var(--hud), var(--hud)), linear-gradient(var(--hud), var(--hud)), linear-gradient(var(--hud), var(--hud)), linear-gradient(var(--hud), var(--hud));
   background-position: left top, left top, right top, right top, left bottom, left bottom, right bottom, right bottom;
   background-size: 9px 1.5px, 1.5px 9px, 9px 1.5px, 1.5px 9px, 9px 1.5px, 1.5px 9px, 9px 1.5px, 1.5px 9px; }
 .tag .ret::after { content: ""; position: absolute; left: 50%; top: 50%; width: 4px; height: 4px; margin: -2px 0 0 -2px; border-radius: 999px; background: #fff; box-shadow: 0 0 6px var(--hud); }
-.tag .lead { position: absolute; left: 16px; top: -16px; width: 17px; height: 1px; background: linear-gradient(90deg, var(--hud), rgba(var(--glow-rgb),.45)); transform-origin: left center; transform: rotate(-45deg); }
-.tag .card { position: absolute; left: 28px; bottom: 28px; max-width: 230px; padding: 4px 8px 4px 7px; background: rgba(26,19,13,.76); border: 1px solid rgba(var(--glow-rgb),.4); border-left: 2px solid var(--hud); clip-path: polygon(0 0, calc(100% - 7px) 0, 100% 7px, 100% 100%, 0 100%); backdrop-filter: blur(5px); -webkit-backdrop-filter: blur(5px); font: 600 11px/1.25 ui-monospace, "SF Mono", Menlo, monospace; letter-spacing: .02em; color: #fff; white-space: nowrap; }
-.tag .card .l1 b { color: var(--hud); font-weight: 700; }
-.tag .card .v { margin-left: 7px; font-weight: 500; }
-.tag .card .l2 { margin-top: 2px; max-width: 210px; white-space: normal; font-size: 9.5px; font-weight: 500; line-height: 1.2; letter-spacing: .04em; text-transform: uppercase; color: rgba(240,213,184,.78); }
-.tag.flip .card { left: auto; right: 28px; }
-.tag.flip .lead { left: auto; right: 16px; transform-origin: right center; transform: rotate(45deg); }
-.tag.down .card { bottom: auto; top: 28px; }
-.tag.down .lead { top: 16px; transform: rotate(45deg); }
-.tag.flip.down .lead { transform: rotate(-45deg); }
 .tags.stale .tag { opacity: 0; }
 .tag.new .ret { animation: lockOn .5s cubic-bezier(.2,.9,.3,1) both; }
-.tag.new .card, .tag.new .lead { animation: hudIn .3s ease-out .25s both; }
 .tag.ghost .ret { animation: lockOn .5s cubic-bezier(.2,.9,.3,1) both, retBlink .5s ease-in-out .5s infinite alternate; }
-.tag.ghost .card { border-style: dashed; border-left-style: solid; }
-.tag.ghost .card .l1 b::after { content: " ·"; animation: ghostFlash .55s ease-in-out infinite alternate; }
 @keyframes lockOn { from { transform: scale(2.6) rotate(90deg); opacity: 0; } 55% { opacity: 1; } to { transform: scale(1) rotate(0); } }
 @keyframes retBlink { from { opacity: .35; } to { opacity: 1; } }
-@keyframes hudIn { from { opacity: 0; transform: translateX(-6px); } }
 /* HUD frame furniture: corner marks, the status readout (top left) and the event log (top right) */
 .hud-corners { position: absolute; inset: 9px; pointer-events: none; }
 .hud-corners i { position: absolute; width: 16px; height: 16px; border: 1.5px solid rgba(var(--glow-rgb),.5); }

@@ -691,7 +691,7 @@
   // ---------- part tags over the camera picture
   // The model says where each part sits in the frame it read (px, py). Those are kept in source pixels, so
   // the tags stay on the parts through zooming, and are hidden while the paper moves (until the next read).
-  function setTags(components, shot, ghost) {   // ghost: { id: true } for parts still arriving, drawn as blinking callouts
+  function setTags(components, shot, ghost) {   // ghost: { id: true } for parts still arriving, drawn as blinking reticles
     var list = [], seen = {};
     var entry = function (c, sx, sy) { return { id: c.id, label: isNet(c) ? (c.value || c.id) : c.id, value: isNet(c) ? '' : (c.value || ''), role: c.role || '', sx: sx, sy: sy }; };
     components.forEach(function (c) {
@@ -704,23 +704,18 @@
     var ids = {}; components.forEach(function (c) { ids[c.id] = c; });
     (state.tags || []).forEach(function (t) { var c = ids[t.id]; if (!seen[t.id] && c) list.push(entry(c, t.sx, t.sy)); });
     state.tags = list;
-    // The callouts already on screen are reused, so a part locks on once, when it first appears.
+    // The reticles already on screen are reused, so a part locks on once, when it first appears.
     var byId = {}, keep = {};
     $$('.tag', els.tags).forEach(function (el) { byId[el.getAttribute('data-id')] = el; });
     list.forEach(function (t) { keep[t.id] = true; });
     Object.keys(byId).forEach(function (id) { if (!keep[id]) { byId[id].remove(); delete byId[id]; } });
     list.forEach(function (t, i) {
-      var el = byId[t.id], html = tagHtml(t);
-      if (!el) { el = document.createElement('div'); el.className = 'tag new'; el.setAttribute('data-id', t.id); }
-      if (el.__html !== html) { el.innerHTML = html; el.__html = html; }
+      var el = byId[t.id];
+      if (!el) { el = document.createElement('div'); el.className = 'tag new'; el.setAttribute('data-id', t.id); el.innerHTML = '<div class="ret"></div>'; }
       el.classList.toggle('ghost', !!(ghost && ghost[t.id]));
       var cur = els.tags.children[i]; if (cur !== el) els.tags.insertBefore(el, cur || null);
     });
     positionTags();
-  }
-  // A callout: bracket reticle, leader line, and the readout card (name, value, what the part does).
-  function tagHtml(t) {
-    return '<div class="ret"></div><div class="lead"></div><div class="card"><div class="l1"><b>' + escapeHtml(t.label) + '</b>' + (t.value ? '<span class="v">' + escapeHtml(t.value) + '</span>' : '') + '</div>' + (t.role ? '<div class="l2">' + escapeHtml(t.role) + '</div>' : '') + '</div>';
   }
   function escapeHtml(s) { return String(s).replace(/[&<>"]/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]; }); }
   function positionTags() {
@@ -732,7 +727,7 @@
       var px = (tags[i].sx - r.x) / r.w, py = (tags[i].sy - r.y) / r.h, el = nodes[i];
       var inside = px >= 0 && px <= 1 && py >= 0 && py <= 1;
       el.style.display = inside ? '' : 'none';
-      if (inside) { el.style.left = (ox + px * dw).toFixed(1) + 'px'; el.style.top = (oy + py * dh).toFixed(1) + 'px'; el.classList.toggle('flip', px > 0.66); el.classList.toggle('down', py < 0.28); }
+      if (inside) { el.style.left = (ox + px * dw).toFixed(1) + 'px'; el.style.top = (oy + py * dh).toFixed(1) + 'px'; }
     }
   }
   function setStale(stale) { els.tags.classList.toggle('stale', !!stale); if (HUD.stale !== !!stale) { HUD.stale = !!stale; renderHud(); } }
@@ -819,10 +814,10 @@
   }
 
 
-  // ---------- live trace: the ink the reader sees glows over the camera; while a read is in flight a sweep
-  // moves across the picture and a ring marks each part the moment the model names it.
-  var GLOW = [216, 174, 130], SWEEP_MS = 2400, RING_MS = 1100, GHOST_MS = 1200;
-  var TR = { tracer: null, procW: 448, work: document.createElement('canvas'), skel: document.createElement('canvas'), white: document.createElement('canvas'),
+  // ---------- live trace: the ink the reader sees glows over the camera; a ring marks each part
+  // the moment the model names it.
+  var GLOW = [216, 174, 130], RING_MS = 1100, GHOST_MS = 1200;
+  var TR = { tracer: null, procW: 448, work: document.createElement('canvas'), skel: document.createElement('canvas'),
              glow: document.createElement('canvas'), paperGhost: document.createElement('canvas'), ctx: null, gctx: null, map: null,
              computed: -1e9, frozenOk: false, wasBusy: false, busySince: 0, rings: [] };
   TR.paperGhost.className = 'paper-ghost';
@@ -844,8 +839,8 @@
     var W = TR.procW, H = Math.max(8, Math.round(W * fh / fw));
     if (!TR.tracer || TR.tracer.W !== W || TR.tracer.H !== H) {
       TR.tracer = new Trace.Tracer(W, H);
-      [TR.work, TR.skel, TR.white, TR.paperGhost].forEach(function (c) { c.width = W; c.height = H; });
-      TR.wctx = TR.work.getContext('2d', { willReadFrequently: true }); TR.sctx = TR.skel.getContext('2d'); TR.whctx = TR.white.getContext('2d'); TR.pctx = TR.paperGhost.getContext('2d');
+      [TR.work, TR.skel, TR.paperGhost].forEach(function (c) { c.width = W; c.height = H; });
+      TR.wctx = TR.work.getContext('2d', { willReadFrequently: true }); TR.sctx = TR.skel.getContext('2d'); TR.pctx = TR.paperGhost.getContext('2d');
     }
     var t0 = performance.now();
     TR.wctx.drawImage(els.frame, 0, 0, W, H);
@@ -853,7 +848,6 @@
     TR.feat = TR.tracer.features(170);
     if (performance.now() - t0 > 45 && TR.procW > 320) TR.procW = 320;   // keep the page smooth on a slow pass
     TR.sctx.putImageData(TR.tracer.image(GLOW, 1, null), 0, 0);
-    TR.whctx.putImageData(TR.tracer.image([255, 255, 255], 1, null), 0, 0);
     if (TR.paperGhost.isConnected) TR.pctx.putImageData(TR.tracer.image([120, 88, 62], 1, null), 0, 0);
     // the glow layer at screen size, placed exactly where the frame is drawn (object-fit: cover or contain)
     if (els.overlay.width !== bw || els.overlay.height !== bh) { els.overlay.width = bw; els.overlay.height = bh; TR.ctx = null; }
@@ -888,16 +882,6 @@
         ctx.stroke();
       }
       ctx.globalAlpha = 1;
-    }
-    if (busy) {   // the reading sweep: a soft band moving across the picture, lighting the ink it passes
-      var p = ((ts - TR.busySince) % SWEEP_MS) / SWEEP_MS, cx = m.ox + p * m.dw, hw = m.dw * .07;
-      var grad = ctx.createLinearGradient(cx - hw, 0, cx + hw, 0);
-      grad.addColorStop(0, 'rgba(216,174,130,0)'); grad.addColorStop(.5, 'rgba(216,174,130,.14)'); grad.addColorStop(1, 'rgba(216,174,130,0)');
-      ctx.fillStyle = grad; ctx.fillRect(cx - hw, m.oy, hw * 2, m.dh);
-      ctx.save(); ctx.beginPath(); ctx.rect(cx - hw, m.oy, hw * 2, m.dh); ctx.clip();
-      ctx.shadowColor = 'rgba(255,255,255,.9)'; ctx.shadowBlur = 4 * dpr; ctx.drawImage(TR.white, m.ox, m.oy, m.dw, m.dh);
-      ctx.restore();
-      ctx.fillStyle = 'rgba(255,255,255,.5)'; ctx.fillRect(cx - dpr, m.oy, 2 * dpr, m.dh);
     }
     var src = sourcePicture(), r = src ? cropRect(src.w, src.h) : null, keep = [];
     TR.rings.forEach(function (rg) {
@@ -1030,7 +1014,7 @@
     var known = {}; comps().forEach(function (c) { known[c.id] = true; });
     state.incoming = { components: [], wires: [], labels: [], at: {}, known: known, chat: !!opts.chat, shot: opts.chat ? null : shot };
     state.busy = true; TR.busySince = performance.now(); setChip(); showError(null);
-    if (!opts.chat) setStale(false);   // this frame is being read, so its callouts can show as they arrive
+    if (!opts.chat) setStale(false);   // this frame is being read, so its reticles can show as they arrive
     els.meta.textContent = opts.chat ? 'Thinking…' : 'Looking at the drawing…';
     hudLog(opts.chat ? '▶ asked <i>' + escapeHtml(opts.chat.slice(0, 40)) + '</i>' : '▶ analyzing frame <i>' + shot.width + '×' + shot.height + '</i>');
     renderPaper();

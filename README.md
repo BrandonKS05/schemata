@@ -75,11 +75,10 @@ with the right values in 10–16 s, medium took about 30 s, and Sonnet misread a
    into what is already known: parts and wires seen earlier stay, new ones are added, and a value or
    connection is corrected when the new view shows it more clearly. So you can zoom in (scroll, pinch,
    the slider, double-click; drag to pan) on the part that was misread, or move the paper to show the
-   rest of a big circuit. Every part the model found is labelled in the camera view with its name and
-   value; the labels hide while the paper moves. The **Live** chip at the top pauses and resumes
+   rest of a big circuit. Every part the model found is marked with a reticle in the camera view;
+   the reticles hide while the paper moves. The **Live** chip at the top pauses and resumes
    reading; **Start over** forgets everything for a new drawing.
-   While a read runs you can watch it happen: the lines the app sees glow in the camera view, a light
-   sweeps across the picture, and a ring flashes on each part the moment the model names it. On the right
+   While a read runs you can watch it happen: the lines the app sees glow in the camera view, and a ring flashes on each part the moment the model names it. On the right
    the schematic is built as the answer is written: the first read shows a faint skeleton of the drawing,
    then every new part and wire appears as a flashing brown outline and turns into ink about a second later.
    Parts that were already known stay put and just take a corrected value.
@@ -120,10 +119,9 @@ with the right values in 10–16 s, medium took about 30 s, and Sonnet misread a
    glows, with its junctions and line ends marked; the readout in the corner shows the state
    (Standby, Tracking while the page moves, Analyzing with a progress bar, Locked with the model,
    time and confidence, Frozen) and the ink statistics; the console strip under the picture logs
-   each part, wire and word as it arrives. Every part the reader picks up gets a lock-on reticle and
-   a callout with its name, value and a few words on what it does in the circuit ("feedback
-   resistor, biases the gates"). The same words show in the inspector when a part is selected and
-   as a tooltip over the part in the schematic.
+   each part, wire and word as it arrives. Every part the reader picks up gets a lock-on reticle. A few
+   words on what it does in the circuit ("feedback resistor, biases the gates") show in the
+   inspector when a part is selected and as a tooltip over the part in the schematic.
 
 ## Development
 
@@ -145,14 +143,13 @@ page sees a still picture), `window.__cs.scanNow()` forces a read, `window.__cs.
 and `window.__cs.TR` the tracer.
 
 **HUD.** Each part comes back with a `role` (three to seven words on what it does, asked for in
-`lib/prompt.js` and part of `CIRCUIT_SCHEMA`), which the callouts over the camera, the inspector and
-the schematic tooltips show. `Trace.Tracer.features()` in `public/trace.js` finds the skeleton's line
+`lib/prompt.js` and part of `CIRCUIT_SCHEMA`), which the inspector and the schematic tooltips show. `Trace.Tracer.features()` in `public/trace.js` finds the skeleton's line
 ends and junctions (by crossing number) for the twinkling marks and the "nodes / ends" counts;
 `renderHud`, `hudTick` and `hudLog` in `public/app.js` drive the status block and the console strip,
-and `setTags` keeps one callout per part so the lock-on animation runs once, when it first appears.
+and `setTags` keeps one reticle per part so the lock-on animation runs once, when it first appears.
 
 **Requests.** The page always asks for `want: 'circuit'` (drawing only, the small `CIRCUIT_SCHEMA` in
-`lib/schema.js`, which includes each part's `px`/`py` position in the photo for the camera labels). A
+`lib/schema.js`, which includes each part's `px`/`py` position in the photo for the camera reticles). A
 live read sends `live: true` and `prior` (the circuit so far) and `api/analyze.js` adds `MERGE_NOTE`;
 the shutter sends `prior` without `live`; the fix box sends `circuit` plus `instruction` (`FIX_NOTE`).
 Live reads use the main model unless "Live scans → Sonnet" is chosen in Settings (`LIVE_FAST=1`). On a
@@ -201,7 +198,7 @@ puts a dot on a node only where three or more wire ends meet.
 
 **Trace.** `public/trace.js` finds the drawn lines in each camera frame (adaptive threshold, Zhang-Suen
 thinning, speck removal) a few times a second and the page draws that skeleton as a glow over the camera,
-brighter with a moving sweep while a read is in flight; it is also the skeleton shown in the paper before
+brighter while a read is in flight; it is also the skeleton shown in the paper before
 the first part of the first read arrives. It is only a picture of what the camera sees; the reading is
 done by the model.
 

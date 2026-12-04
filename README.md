@@ -458,3 +458,10 @@ in a throwaway config directory, so it reports no key even when the real app has
 - `public/` – UI: `app.js` (camera frames or the Desk View window, zoom, live reading and merging, layout from the photo, streamed parts shown as ghosts, camera labels, HUD, freeze, editor, notes, conversation, PNG), `trace.js` (ink tracer for the camera glow), `schematic.js` (SVG renderer and export geometry), `latex-export.js` (generated OCaml CircuiTikZ exporter), styles, demo sample
 - `ocaml/` – CircuiTikZ exporter source, tests and build instructions in [ocaml/README.md](ocaml/README.md)
 - `build/` – icon and the signing hook; `scripts/` – dev server and the signing-certificate setup
+
+### The person on the start screen
+
+The start screen shows the camera's set-up picture, which has whoever sits at the desk in it. They are not shown:
+the helper finds them with Vision (person segmentation, about 20 ms a frame), paints them out with the room around
+them, and sends their body joints in the status; the app draws them as a small glowing stick skeleton
+(`POSE_SCALE`, 0.6 of their size). `deskview persontest IN.jpg OUT.jpg` runs the same on a photo.

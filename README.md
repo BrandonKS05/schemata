@@ -32,12 +32,19 @@ with the right values in 10–16 s, medium took about 30 s, and Sonnet misread a
    be read while this screen shows, since the picture has the room and you in it. The **Desk** button
    beside the zoom brings it back.
    **Scan layout.** Until the first drawing is read the camera fills the window and there is no
-   schematic. When a read starts, a brown line starts at the left and grows along the ink itself (wires
-   and handwriting alike), branching where the ink branches, at a steady pace (a page takes 4 to 8 s;
-   arrival times come from the tracer's skeleton: each stroke starts when a front moving left to right
-   reaches its leftmost point, then the line spreads along it pixel by pixel). The camera leans in on the
-   line's tip. Each part the model names gets its target box (with its name and value) when the line
-   reaches it. When the model is done and every part has its box, the camera steps aside, small, and the
+   schematic. The first read of a drawing is careful: the model thinks it through first (`careful` in the
+   request: effort `CAREFUL_EFFORT`, default medium, with adaptive thinking), and nothing is drawn on the
+   camera until its whole answer is in; a small pill only says *Analyzing the circuit · 12 s*, then how
+   many parts and wires it has found. Then a brown line traces, slowly (a page takes 6 to 11 s), only the
+   wires the model confirmed: for each wire it names, the cheapest path along the ink between the two
+   parts it joins (a step off the ink costs six times as much, so small gaps in a hand-drawn line are
+   bridged; a path that is mostly not ink is dropped), plus the ink of each joined part's own symbol.
+   Handwriting and stray marks are never traced. The line starts at the left and branches where the
+   circuit branches (each connected piece starts when a front moving left to right reaches its leftmost
+   point, then the line spreads along it pixel by pixel). If no wire can be followed on the ink (a dark
+   picture), the boxes still come one by one, left to right. The camera leans in on the line's tip.
+   Each part gets its target box (with its name and value) when the line reaches it. When the line has
+   covered every confirmed wire and every part has its box, the camera steps aside, small, and the
    schematic takes most of the window: the wires fade in first, then each box is carried across, left to
    right, and the part appears where it lands. Nothing else moves on its own (no status readout, event
    log, twinkling marks or blinking). The camera only fills the window again after **Start over**.

@@ -960,51 +960,140 @@
   }
 
   // ---------- HUD: the status readout (top left), the event log (top right), fed by the trace loop and the reads
-  // ---------- the ink line: on the first read of a drawing, a brown line starts at the left and grows along the ink
-  // itself (wires and handwriting alike), branching where the ink branches, at a steady, readable pace. Each part the
-  // model names gets its target box when the line reaches it. Arrival times are worked out once, from the tracer's
-  // skeleton of the frame being read: every connected stroke starts when an imaginary front moving left to right
-  // reaches its leftmost point, then the line travels along it (breadth-first, pixel by pixel).
+  // ---------- the ink line: the first read of a drawing is finished before anything is drawn on the camera. Then a
+  // brown line traces, slowly, only the wires the model confirmed: for each wire it names, the path along the ink
+  // between the two parts it joins. The line starts at the left and branches where the circuit branches; each part
+  // gets its target box when the line reaches it. Arrival times are worked out once, on the confirmed paths: every
+  // connected piece starts when an imaginary front moving left to right reaches its leftmost point, then the line
+  // travels along it (breadth-first, pixel by pixel).
   var INK = { on: false, W: 0, H: 0, arr: null, order: null, n: 0, next: 0, t: 0, last: 0, speed: 1, maxT: 0, cv: document.createElement('canvas'), ctx: null,
-              img: null, parts: {}, shot: null, fade: 0, head: null, waiters: [], doneAt: 0 };
-  function inkStart(shot) {
-    var tr = TR.tracer; inkStop(true);
-    if (!tr || !tr.count) return;
-    var W = tr.W, H = tr.H, n = W * H, sk = tr.skel, arr = new Float32Array(n).fill(-1), q = new Int32Array(n), comp = [], seen = new Uint8Array(n);
-    // the strokes: connected pieces of the skeleton, each with its leftmost pixel
-    for (var i = 0; i < n; i++) {
-      if (!sk[i] || seen[i]) continue;
-      var h = 0, t = 0, minx = W, start = i; q[t++] = i; seen[i] = 1;
-      var members = [];
-      while (h < t) {
-        var p = q[h++], x = p % W, y = (p / W) | 0; members.push(p);
-        if (x < minx) { minx = x; start = p; }
+              img: null, parts: {}, shot: null, fade: 0, head: null, waiters: [], doneAt: 0, total: 0 };
+  // A copy of the tracer's skeleton of the frame being read, kept until the model's answer is in.
+  function inkSnap() {
+    var tr = TR.tracer; if (!tr || !tr.count) return null;
+    return { W: tr.W, H: tr.H, sk: new Uint8Array(tr.skel) };
+  }
+  // The skeleton to trace on: the live one if the page has not moved since the frame was read (it lines up with what
+  // is on screen now), else the copy of the frame that was read.
+  function inkSkel(snap) {
+    var tr = TR.tracer; if (!snap) return null;
+    if (!tr || !tr.count || tr.W !== snap.W || tr.H !== snap.H) return snap;
+    var W = snap.W, H = snap.H, a = snap.sk, b = tr.skel, tot = 0, hit = 0;
+    for (var y = 2; y < H - 2; y++) for (var x = 2; x < W - 2; x++) {
+      var i = y * W + x; if (!a[i]) continue; tot++;
+      search: for (var dy = -2; dy <= 2; dy++) for (var dx = -2; dx <= 2; dx++) if (b[i + dy * W + dx]) { hit++; break search; }
+    }
+    return tot && hit / tot > 0.6 ? { W: W, H: H, sk: new Uint8Array(b) } : snap;
+  }
+  var INKBUF = { n: 0, d: null, p: null, s: null, gen: 0 };
+  // The cheapest path along the ink from any pixel in `from` to any in `to` (pixel indices). A step on the ink costs 1,
+  // a step off it 6, so the small gaps of a hand-drawn line are bridged but a path never wanders across blank paper.
+  function inkPath(S, from, to, box) {
+    var W = S.W, H = S.H, n = W * H, sk = S.sk;
+    if (INKBUF.n !== n) { INKBUF.n = n; INKBUF.d = new Int32Array(n); INKBUF.p = new Int32Array(n); INKBUF.s = new Int32Array(n); INKBUF.gen = 0; }
+    var D = INKBUF.d, P = INKBUF.p, st = INKBUF.s, gen = ++INKBUF.gen, goal = {}, buckets = [[]];
+    to.forEach(function (i) { goal[i] = true; });
+    from.forEach(function (i) { st[i] = gen; D[i] = 0; P[i] = -1; buckets[0].push(i); });
+    var end = -1;
+    for (var d = 0; d < buckets.length && end < 0; d++) {
+      var bk = buckets[d]; if (!bk) continue;
+      for (var k = 0; k < bk.length; k++) {
+        var p = bk[k]; if (D[p] !== d) continue;
+        if (goal[p]) { end = p; break; }
+        var x = p % W, y = (p / W) | 0;
         for (var dy = -1; dy <= 1; dy++) for (var dx = -1; dx <= 1; dx++) {
-          var nx = x + dx, ny = y + dy; if ((!dx && !dy) || nx < 0 || ny < 0 || nx >= W || ny >= H) continue;
-          var k = ny * W + nx; if (sk[k] && !seen[k]) { seen[k] = 1; q[t++] = k; }
+          var nx = x + dx, ny = y + dy; if ((!dx && !dy) || nx < box[0] || ny < box[1] || nx > box[2] || ny > box[3]) continue;
+          var q = ny * W + nx, nd = d + (sk[q] ? 1 : 6);
+          if (st[q] !== gen || nd < D[q]) { st[q] = gen; D[q] = nd; P[q] = p; (buckets[nd] || (buckets[nd] = [])).push(q); }
         }
       }
-      if (members.length >= 10) comp.push({ start: start, minx: minx });   // specks are not drawing
     }
-    if (!comp.length) return;
-    // along each stroke from its leftmost pixel; the stroke starts when the front reaches that pixel
-    var maxT = 0;
-    comp.forEach(function (c) {
-      var h = 0, t = 0; q[t++] = c.start; arr[c.start] = c.minx;
-      while (h < t) {
-        var p = q[h++], x = p % W, y = (p / W) | 0, a = arr[p];
+    if (end < 0) return null;
+    var path = [], off = 0; for (var c = end; c >= 0; c = P[c]) { path.push(c); if (!sk[c]) off++; }
+    return off <= Math.max(10, W * 0.05) && off < path.length * 0.35 ? path : null;   // mostly ink, or it is not this wire
+  }
+  // Ink pixels within r of a part's place in the picture.
+  function inkNear(S, c, r) {
+    var W = S.W, H = S.H, cx = Math.round(Number(c.px) * W), cy = Math.round(Number(c.py) * H), out = [];
+    for (var y = Math.max(0, cy - r); y <= Math.min(H - 1, cy + r); y++) for (var x = Math.max(0, cx - r); x <= Math.min(W - 1, cx + r); x++)
+      if (S.sk[y * W + x] && (x - cx) * (x - cx) + (y - cy) * (y - cy) <= r * r) out.push(y * W + x);
+    return out;
+  }
+  function placed(c) { var px = Number(c && c.px), py = Number(c && c.py); return (px > 0 || py > 0) && px <= 1 && py <= 1; }
+  // The confirmed ink: the union of the paths of the model's wires, plus the ink of each part's own symbol that
+  // touches them. Returns a mask, or null if nothing could be followed.
+  function inkMask(S, circuit) {
+    var W = S.W, H = S.H, mask = new Uint8Array(W * H), byId = {}, R = Math.round(W * 0.05), M = Math.round(W * 0.15), found = 0, used = {};
+    (circuit.components || []).forEach(function (c) { if (c && c.id && placed(c)) byId[c.id] = c; });
+    var near = {}; function ends(id) { if (!near[id]) { var c = byId[id]; near[id] = !c ? [] : inkNear(S, c, R).length ? inkNear(S, c, R) : inkNear(S, c, Math.round(R * 1.6)); } return near[id]; }
+    var seen = {};
+    (circuit.wires || []).forEach(function (w) {
+      var a = String(w.from || '').split('.')[0], b = String(w.to || '').split('.')[0];
+      if (!a || !b || a === b || !byId[a] || !byId[b]) return;
+      var key = a < b ? a + '|' + b : b + '|' + a; if (seen[key]) return; seen[key] = true;
+      var A = ends(a), B = ends(b); if (!A.length || !B.length) return;
+      var ca = byId[a], cb = byId[b], ax = ca.px * W, ay = ca.py * H, bx = cb.px * W, by = cb.py * H;
+      var box = [Math.max(0, Math.round(Math.min(ax, bx) - M)), Math.max(0, Math.round(Math.min(ay, by) - M)), Math.min(W - 1, Math.round(Math.max(ax, bx) + M)), Math.min(H - 1, Math.round(Math.max(ay, by) + M))];
+      var path = inkPath(S, A, B, box); if (!path) return;
+      path.forEach(function (i) { mask[i] = 1; }); found++; used[a] = used[b] = true;
+    });
+    if (!found) return null;
+    // each joined part's own symbol: the ink near it that is connected to a confirmed path (not a label beside it)
+    Object.keys(used).forEach(function (id) {
+      var c = byId[id], r = Math.round(R * 0.8), cx = c.px * W, cy = c.py * H, q = [];
+      inkNear(S, c, r).forEach(function (i) { if (mask[i]) q.push(i); });
+      for (var h = 0; h < q.length; h++) {
+        var p = q[h], x = p % W, y = (p / W) | 0;
         for (var dy = -1; dy <= 1; dy++) for (var dx = -1; dx <= 1; dx++) {
-          var nx = x + dx, ny = y + dy; if ((!dx && !dy) || nx < 0 || ny < 0 || nx >= W || ny >= H) continue;
-          var k = ny * W + nx; if (sk[k] && arr[k] < 0) { arr[k] = a + 1; if (a + 1 > maxT) maxT = a + 1; q[t++] = k; }
+          var nx = x + dx, ny = y + dy, k = ny * W + nx; if ((!dx && !dy) || nx < 0 || ny < 0 || nx >= W || ny >= H) continue;
+          if (S.sk[k] && !mask[k] && (nx - cx) * (nx - cx) + (ny - cy) * (ny - cy) <= r * r) { mask[k] = 1; q.push(k); }
         }
       }
     });
-    var order = [], cnt = 0; for (var j = 0; j < n; j++) if (arr[j] >= 0) order.push(j);
-    order.sort(function (u, v) { return arr[u] - arr[v]; });
-    INK.W = W; INK.H = H; INK.arr = arr; INK.order = order; INK.n = order.length; INK.next = 0; INK.t = 0; INK.maxT = maxT;
-    INK.speed = maxT / clamp(maxT / 110, 4, 8);   // pixels a second: a whole page takes 4 to 8 s
+    return mask;
+  }
+  // Start the line on the read circuit. Without any ink to follow (a dark picture), the boxes still come one by one,
+  // left to right, at the same steady pace.
+  function inkStart(shot, circuit, snap) {
+    inkStop(true);
+    var S = inkSkel(snap), mask = S && inkMask(S, circuit);
+    var W = S ? S.W : 448, H = S ? S.H : 336, n = W * H, arr = new Float32Array(n).fill(-1), order = [], maxT = 0;
+    if (mask) {
+      var q = new Int32Array(n), seen = new Uint8Array(n), comp = [];
+      for (var i = 0; i < n; i++) {   // the connected pieces of the confirmed ink, each with its leftmost pixel
+        if (!mask[i] || seen[i]) continue;
+        var h = 0, t = 0, minx = W, start = i; q[t++] = i; seen[i] = 1;
+        while (h < t) {
+          var p = q[h++], x = p % W, y = (p / W) | 0;
+          if (x < minx) { minx = x; start = p; }
+          for (var dy = -1; dy <= 1; dy++) for (var dx = -1; dx <= 1; dx++) {
+            var nx = x + dx, ny = y + dy; if ((!dx && !dy) || nx < 0 || ny < 0 || nx >= W || ny >= H) continue;
+            var k = ny * W + nx; if (mask[k] && !seen[k]) { seen[k] = 1; q[t++] = k; }
+          }
+        }
+        comp.push({ start: start, minx: minx });
+      }
+      comp.forEach(function (c) {   // along each piece from its leftmost pixel
+        var h = 0, t = 0; q[t++] = c.start; arr[c.start] = c.minx;
+        while (h < t) {
+          var p = q[h++], x = p % W, y = (p / W) | 0, a = arr[p];
+          for (var dy = -1; dy <= 1; dy++) for (var dx = -1; dx <= 1; dx++) {
+            var nx = x + dx, ny = y + dy; if ((!dx && !dy) || nx < 0 || ny < 0 || nx >= W || ny >= H) continue;
+            var k = ny * W + nx; if (mask[k] && arr[k] < 0) { arr[k] = a + 1; if (a + 1 > maxT) maxT = a + 1; q[t++] = k; }
+          }
+        }
+      });
+      for (var j = 0; j < n; j++) if (arr[j] >= 0) order.push(j);
+      order.sort(function (u, v) { return arr[u] - arr[v]; });
+    }
+    var parts = (circuit.components || []).filter(function (c) { return realPart(c) && placed(c); });
+    INK.W = W; INK.H = H; INK.arr = arr; INK.order = order; INK.n = order.length; INK.next = 0; INK.t = 0; INK.maxT = maxT; INK.total = parts.length;
+    // slowly enough to watch: a whole page takes 6 to 11 s; without ink, about half a second a part
+    INK.speed = mask ? maxT / clamp(maxT / 60, 6, 11) : W / clamp(parts.length * 0.55, 2, 7);
     INK.cv.width = W; INK.cv.height = H; INK.ctx = INK.cv.getContext('2d'); INK.img = INK.ctx.createImageData(W, H);
     INK.parts = {}; INK.shot = shot; INK.on = true; INK.fade = 1; INK.head = null; INK.last = performance.now(); INK.doneAt = 0;
+    parts.forEach(inkPart);
+    setTags([], shot);
   }
   // When the line reaches a part: the time the line arrives at the ink nearest the part's place in the picture.
   function inkPart(c) {
@@ -1014,9 +1103,7 @@
     for (var y = Math.max(0, cy - R); y <= Math.min(H - 1, cy + R); y++) for (var x = Math.max(0, cx - R); x <= Math.min(W - 1, cx + R); x++) {
       var a = INK.arr[y * W + x]; if (a >= 0 && (best < 0 || a < best)) best = a;
     }
-    var prev = INK.parts[c.id];
-    INK.parts[c.id] = { c: c, at: best >= 0 ? best : cx, shown: prev ? prev.shown : false };
-    inkTags();
+    INK.parts[c.id] = { c: c, at: best >= 0 ? best : cx, shown: false };
   }
   function inkTags() {
     var list = []; Object.keys(INK.parts).forEach(function (id) { var p = INK.parts[id]; if (p.shown) list.push(p.c); });
@@ -1045,14 +1132,14 @@
     if (INK.next >= INK.n && !INK.doneAt) INK.doneAt = ts;
     inkCheck();
   }
-  // The read is done when the model has finished and every part it named has its box.
+  // The trace is done when the line has covered every confirmed wire and every part it named has its box.
   function inkFinish() {
     if (!INK.on) return Promise.resolve();
     return new Promise(function (res) { INK.waiters.push(res); inkCheck(); });
   }
   function inkCheck() {
     if (!INK.waiters.length) return;
-    var pending = Object.keys(INK.parts).some(function (id) { return !INK.parts[id].shown; });
+    var pending = INK.on && (INK.next < INK.n || Object.keys(INK.parts).some(function (id) { return !INK.parts[id].shown; }));
     if (pending) return;
     var w = INK.waiters; INK.waiters = [];
     setTimeout(function () { w.forEach(function (f) { f(); }); }, 700);   // a moment on the last box
@@ -1155,10 +1242,18 @@
     (function follow() { positionTags(); if (SETUP.open) renderSetup(CAM.status); if (performance.now() - t0 < 800) requestAnimationFrame(follow); })();
   }
   function renderBadge() {
-    var show = false;   // no badge: the line itself says it is reading
+    // Only during the careful first read: a quiet line saying what the model is doing, while the camera stays clean.
+    var inc = state.incoming, show = PHASE.now === 'scan' && !!(inc && inc.careful);
     els.phaseBadge.hidden = !show; if (!show) return;
-    var n = state.incoming ? state.incoming.components.filter(realPart).length : 0;
-    var t = state.busy ? 'Scanning' + (n ? ' · ' + n + ' part' + (n === 1 ? '' : 's') : '') : 'Watching for a drawing';
+    var t;
+    if (inc.tracing) {
+      var shown = Object.keys(INK.parts).filter(function (id) { return INK.parts[id].shown; }).length;
+      t = 'Tracing the confirmed wires · ' + shown + ' of ' + INK.total + ' part' + (INK.total === 1 ? '' : 's');
+    } else {
+      var n = inc.components.filter(realPart).length, sec = Math.round((performance.now() - inc.t0) / 1000);
+      t = n ? 'Reading the circuit · ' + n + ' part' + (n === 1 ? '' : 's') + ', ' + inc.wires.length + ' wire' + (inc.wires.length === 1 ? '' : 's') + ' found'
+            : 'Analyzing the circuit · ' + sec + ' s';
+    }
     if (els.phaseBadge.textContent !== t) els.phaseBadge.textContent = t;
   }
 
@@ -1264,16 +1359,21 @@
       body.notes = { description: state.description, question: state.question, answer: state.answer };
     } else if (state.circuit && comps().length) body.prior = plainCircuit(shot.crop);
     if (opts.live) body.live = true;
+    // The first read of a drawing is careful: the model thinks it through, and nothing is drawn on the camera until
+    // the whole answer is in. Then the line traces the wires it confirmed.
+    var careful = !opts.chat && !!shot.crop && PHASE.now === 'scan';
+    if (careful) body.careful = true;
     var known = {}; comps().forEach(function (c) { known[c.id] = true; });
-    state.incoming = { components: [], wires: [], labels: [], at: {}, known: known, chat: !!opts.chat, shot: opts.chat ? null : shot };
+    state.incoming = { components: [], wires: [], labels: [], at: {}, known: known, chat: !!opts.chat, shot: opts.chat ? null : shot, careful: careful, t0: performance.now() };
     state.busy = true; TR.busySince = performance.now(); setChip(); showError(null);
     if (!opts.chat) setStale(false);   // this frame is being read, so its reticles can show as they arrive
-    if (!opts.chat && shot.crop && PHASE.now === 'scan') inkStart(shot);
+    var snap = careful ? inkSnap() : null;   // the ink of the frame being read, for the line once the answer is in
+    if (careful) { inkStop(true); setTags([], shot); }
     state.incoming.held = {};
     els.meta.textContent = opts.chat ? 'Thinking…' : 'Looking at the drawing…';
     hudLog(opts.chat ? '▶ asked <i>' + escapeHtml(opts.chat.slice(0, 40)) + '</i>' : '▶ analyzing frame <i>' + shot.width + '×' + shot.height + '</i>');
     renderPaper();
-    var ctrl = new AbortController(), timer = setTimeout(function () { ctrl.abort(); }, opts.chat ? 240000 : 120000), keepMeta = false;
+    var ctrl = new AbortController(), timer = setTimeout(function () { ctrl.abort(); }, opts.chat ? 240000 : careful ? 180000 : 120000), keepMeta = false;
     // The reply streams: each part and wire arrives the moment the model has written it (a reply's text word by word), then `done`.
     function onEvent(ev) {
       var inc = state.incoming; if (!inc) return;
@@ -1298,7 +1398,7 @@
           inc.at[c.id] = performance.now(); if (!inc.known[c.id]) setTimeout(function () { solidify(c.id, null); }, GHOST_MS);
           hudLog((isNet(c) ? '◦ <b>' : '+ <b>') + escapeHtml(isNet(c) ? (c.value || c.id) : c.id) + '</b> ' + escapeHtml(typeLabel(c.type).toLowerCase()) + (!isNet(c) && c.value ? ' ' + escapeHtml(c.value) : '') + (c.role ? ' <i>' + escapeHtml(c.role) + '</i>' : ''));
         }
-        if (INK.on && !opts.chat) inkPart(c);   // its box comes when the line reaches it
+        if (careful) renderBadge();   // nothing on the camera yet: only the count in the badge
         else if (shot.crop) {
           var ghost = {}; inc.components.forEach(function (x) { if (!inc.known[x.id]) ghost[x.id] = true; });
           setTags(inc.components.concat(comps().filter(function (k) { return !inc.at[k.id]; })), shot, ghost);
@@ -1310,7 +1410,6 @@
       }
     }
     return readStream('/api/analyze', body, ctrl.signal, onEvent)
-      .then(function (last) { return (opts.chat ? Promise.resolve() : inkFinish()).then(function () { return last; }); })   // let the line finish first
       .then(function (last) {
         state.model = last.model || state.model; state.readMs = last.ms || 0;
         if (opts.chat) {
@@ -1328,11 +1427,19 @@
           if (opts.live) { inkStop(); hudLog('– nothing read in this frame'); if (!comps().length) { els.meta.textContent = 'No circuit in view yet'; keepMeta = true; } return; }
           throw new Error((r.summary && r.kind === 'unclear' ? r.summary + ' ' : '') + 'No circuit could be read from this frame. Lay the paper flat under the camera, zoom in on the drawing and try again.');
         }
+        var first = careful && PHASE.now === 'scan';
+        if (first) {   // the answer is complete: now the line traces what it confirmed, then the schematic is drawn
+          state.incoming.tracing = true; inkStart(shot, circuit, snap); renderBadge();
+          return inkFinish().then(function () {
+            state.incoming = null;
+            if (PHASE.now !== 'scan') { inkStop(); applyResult(r, shot, opts); return; }   // frozen meanwhile
+            inkStop(); applyResult(r, shot, opts); handOff();
+            hudLog('✓ locked · <b>' + comps().filter(function (c) { return !isNet(c); }).length + '</b> parts · <b>' + wires().length + '</b> wires · ' + ((last.ms || 0) / 1000).toFixed(1) + ' s', 'ok');
+          });
+        }
         state.incoming = null;
-        var first = PHASE.now === 'scan';
         inkStop();
         applyResult(r, shot, opts);
-        if (first) handOff();
         hudLog('✓ locked · <b>' + comps().filter(function (c) { return !isNet(c); }).length + '</b> parts · <b>' + wires().length + '</b> wires · ' + ((last.ms || 0) / 1000).toFixed(1) + ' s', 'ok');
         if (opts.frozen) toast('Read in ' + Math.round((last.ms || 0) / 1000) + ' s');
       })
@@ -1348,7 +1455,7 @@
       .then(function () {
         clearTimeout(timer);
         var leftover = !!state.incoming; state.incoming = null;
-        state.busy = false; setChip();
+        state.busy = false; setChip(); renderBadge();
         if (!keepMeta) renderMeta();
         if (leftover) renderPaper();   // drop the ghosts of a read that did not finish
       });

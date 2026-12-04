@@ -319,7 +319,11 @@ main.phase-locked .controls { padding: 10px 12px; justify-content: center; }
 main.phase-locked .vf-zoom #zoomLabel, main.phase-locked .vf-zoom input { display: none; }
 @media (max-width: 899px) { main.phase-locked { grid-template-columns: minmax(0, 1fr); } main.phase-scan { grid-template-columns: minmax(0, 1fr); } main.phase-scan .result { display: none; } }
 /* nothing moves on its own: no status readout, event log, badge or blinking */
-main.phased .hud, main.phased .hud-log, .phase-badge { display: none !important; }
+main.phased .hud, main.phased .hud-log { display: none !important; }
+.phase-badge { position: absolute; left: 50%; bottom: 54px; transform: translateX(-50%); z-index: 3; display: flex; align-items: center; gap: 9px; padding: 7px 14px 7px 12px; border-radius: 999px; background: rgba(21,19,16,.8); border: 1px solid rgba(196,140,92,.45); color: #f3e6d6; font-size: 13px; white-space: nowrap; backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px); font-variant-numeric: tabular-nums; }
+.phase-badge::before { content: ''; width: 7px; height: 7px; border-radius: 50%; background: rgb(196,140,92); box-shadow: 0 0 8px rgba(196,140,92,.9); }
+.phase-badge[hidden] { display: none; }
+.viewfinder.home .phase-badge { display: none !important; }
 .viewfinder #frame, .viewfinder .overlay, .viewfinder .tags { transform-origin: 0 0; will-change: transform; }
 .tag.ghost .ret { animation: lockOn .5s cubic-bezier(.2,.9,.3,1) both; }
 .paper g.comp.ghost, .paper g.lbl.ghost, .paper polyline.wire.ghost { animation: none; opacity: .55; }

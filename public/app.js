@@ -275,7 +275,7 @@
   var CAM_KEY = 'cs.cam';
   var CAM = { hooked: false, retry: null, wanted: false, params: null, status: null, device: '', still: null, stillWait: null, stills: 0, readCanvas: null };
   var CAM_DEFAULTS = { sharpen: 0.45, radius: 1.6, quality: 0.9, maxSide: 1920, detectEvery: 2, minConf: 0.6, minArea: 8, deadZone: 20, smoothing: 0.6, holdSeconds: 4, jumpConfirm: 10, fps: 15, stackMax: 24, stackMin: 8, motion: 0.08, warp: true,
-    stillSharpen: 0.55, stillRadius: 1.2, stillQuality: 0.95, liveStack: 1 };
+    stillSharpen: 0.55, stillRadius: 1.2, stillQuality: 0.95, liveStack: 1, clean: 0, cleanInk: 1.5 };
   function camera() { return desktop && desktop.camera ? desktop.camera : null; }
   function camParams() {   // the helper's tunables, as set in the hidden panel (⌥D) and remembered on this computer
     if (!CAM.params) { CAM.params = {}; try { CAM.params = JSON.parse(localStorage.getItem(CAM_KEY) || '{}') || {}; } catch (e) {} }
@@ -692,7 +692,7 @@
     ['fps', 'Frames per second', 2, 30, 1],
     ['stackMax', 'Stack length (frames)', 1, 60, 1], ['stackMin', 'Frames before a still', 2, 30, 1], ['motion', 'Motion threshold', 0.02, 0.3, 0.01],
     ['liveStack', 'Live view from the stack (0/1)', 0, 1, 1], ['stillSharpen', 'Stacked sharpening', 0, 2, 0.05], ['stillRadius', 'Stacked sharpening radius (px)', 0.3, 6, 0.1],
-    ['stillQuality', 'Stacked JPEG quality', 0.5, 0.99, 0.01],
+    ['stillQuality', 'Stacked JPEG quality', 0.5, 0.99, 0.01], ['clean', 'Clean paper (0/1)', 0, 1, 1], ['cleanInk', 'Clean paper: ink depth', 1, 3, 0.1],
   ];
   function initDbg() {
     var p = camParams(), grid = els.dbgGrid;
@@ -720,7 +720,7 @@
     var s = CAM.status;
     els.dbgStat.textContent = state.source !== 'camera' ? 'the Desk View window path is on (Settings → Picture)' : !s ? 'waiting for the camera'
       : s.type === 'ready' ? s.device + ' ' + s.w + '×' + s.h
-      : s.fps + ' fps · find ' + s.detectMs + ' ms · flatten ' + s.renderMs + ' ms · page ' + (s.page ? Math.round(s.conf * 100) + '%' + (s.warp ? '' : ', not flattened') : 'none') + ' · ' + s.lock + (s.held != null ? ' ' + s.held + ' s' : '') + (s.cand ? ' · new page? ' + s.cand : '') + ' · stack ' + s.stack + (s.moving ? ' moving ' + Math.round(s.moving * 100) + '%' : '') + ' · stills ' + s.stills + ' · out ' + s.out[0] + '×' + s.out[1]
+      : s.fps + ' fps · find ' + s.detectMs + ' ms · flatten ' + s.renderMs + ' ms · page ' + (s.page ? Math.round(s.conf * 100) + '%' + (s.warp ? '' : ', not flattened') : 'none') + ' · ' + s.lock + (s.held != null ? ' ' + s.held + ' s' : '') + (s.cand ? ' · new page? ' + s.cand : '') + ' · stack ' + s.stack + (s.liveStacked ? ', shown' : '') + (s.moving ? ' moving ' + Math.round(s.moving * 100) + '%' : '') + ' · stills ' + s.stills + ' · out ' + s.out[0] + '×' + s.out[1]
         + (s.desk ? ' · Desk View ' + (s.desk.out === 2 ? 'on' : s.desk.out === 1 ? 'on its set-up picture' : 'not reported') + (s.desk.starts ? ' (started ' + s.desk.starts + '×)' : '') : '') + (s.lid != null ? ' · screen ' + s.lid + '°' : '');
   }
 
@@ -2774,6 +2774,7 @@
     $('#setThinking').checked = st.showThinking !== false;
     $('#setNotes').checked = autoNotes();
     $('#setWords').checked = !!state.words;
+    var cp = camParams(); $('#setSteady').checked = !!Number(cp.liveStack); $('#setClean').checked = !!Number(cp.clean);
     $('#setVersion').textContent = st.version ? 'Schemata ' + st.version : '';
     var n = $('#settingsNote'); n.hidden = !note; n.textContent = note || '';
   }
@@ -2787,6 +2788,10 @@
     // these two live in this window, not in the config file
     var notesOn = $('#setNotes').checked, wordsOn = $('#setWords').checked;
     try { localStorage.setItem(NOTES_KEY, notesOn ? '1' : '0'); } catch (e) {}
+    var cp = camParams(), steady = $('#setSteady').checked ? 1 : 0, clean = $('#setClean').checked ? 1 : 0, cam = {};
+    if (steady !== Number(cp.liveStack)) cam.liveStack = steady;
+    if (clean !== Number(cp.clean)) cam.clean = clean;
+    if (Object.keys(cam).length) { setCamParams(cam); syncDbg(); }
     if (wordsOn !== !!state.words) setWords(wordsOn);
     else if (notesOn && state.frozen && comps().length && !state.description && !state.describing) describe();
     renderDesc();

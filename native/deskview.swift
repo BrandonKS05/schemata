@@ -349,6 +349,9 @@ final class Engine: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate {
   // Live stacking: once `liveMin` frames of a still page are in the mean, the live view shows the mean (far less grain,
   // so it also takes the still's finer sharpening) with the live frame wherever something moves (a hand, a pen).
   var liveStack = true, liveMin = 3
+  // Clean paper: divide out the paper's own brightness (shadows, a lamp to one side) so it goes evenly white, then
+  // deepen the ink (`cleanInk`, a gamma). Off by default: it changes how colours look.
+  var clean = false, cleanInk = 1.5
   var minArea = 8.0                    // a page covers at least this much of the view (percent); smaller things on the desk are not pages
   var detectEvery = 2
   var warp = true                      // off: the whole frame goes out as it is (still resampled and sharpened)
@@ -394,7 +397,7 @@ final class Engine: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate {
     ["sharpen": sharpen, "radius": sharpRadius, "quality": quality, "maxSide": track.maxSide, "detectEvery": detectEvery, "minConf": minConf, "minArea": minArea,
      "deadZone": track.deadZone, "warp": warp, "smoothing": track.smoothing, "holdSeconds": track.holdSeconds, "jumpConfirm": track.jumpConfirm, "fps": fps,
      "stackMax": stack.stackMax, "stackMin": stack.stackMin, "motion": stack.threshold,
-     "stillSharpen": stillSharpen, "stillRadius": stillRadius, "stillQuality": stillQuality, "liveStack": liveStack]
+     "stillSharpen": stillSharpen, "stillRadius": stillRadius, "stillQuality": stillQuality, "liveStack": liveStack, "clean": clean, "cleanInk": cleanInk]
   }
 
   func start(_ d: AVCaptureDevice) throws {
@@ -555,6 +558,7 @@ final class Engine: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate {
     }
     img = img.transformed(by: CGAffineTransform(translationX: -ext.origin.x, y: -ext.origin.y))
     ext = img.extent
+    if clean { img = cleaned(img) }
     // the stack: only frames that line up (the page still, or covered in part, or no page and the fixed camera)
     let mode: StackMode = track.target == nil ? .add : (track.state == "locked" || track.state == "covered") ? .add : track.state == "holding" ? .pause : .reset
     let t1 = CFAbsoluteTimeGetCurrent()
@@ -573,6 +577,20 @@ final class Engine: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate {
     if due { sendStill() }
   }
   var liveStacked = 0   // frames in the mean the last live frame showed (0: it showed the raw frame)
+  // The paper's brightness is found at a quarter size: a maximum filter wipes out the ink (thinner than ~16 px), a blur
+  // smooths what is left; the picture divided by it is white paper, and a gamma deepens what is not paper.
+  func cleaned(_ img: CIImage) -> CIImage {
+    let ext = img.extent, k: CGFloat = 0.25
+    let small = img.transformed(by: CGAffineTransform(scaleX: k, y: k))
+    let mx = CIFilter.morphologyMaximum(); mx.inputImage = small.clampedToExtent(); mx.radius = 4
+    let bl = CIFilter.gaussianBlur(); bl.inputImage = mx.outputImage; bl.radius = 6
+    guard let bgSmall = bl.outputImage else { return img }
+    let bg = bgSmall.transformed(by: CGAffineTransform(scaleX: 1 / k, y: 1 / k)).cropped(to: ext)
+    let div = CIFilter.divideBlendMode(); div.inputImage = bg; div.backgroundImage = img
+    guard let flat = div.outputImage?.cropped(to: ext) else { return img }
+    let g = CIFilter.gammaAdjust(); g.inputImage = flat; g.power = Float(cleanInk)
+    return g.outputImage?.cropped(to: ext) ?? flat
+  }
   func sharpened(_ img: CIImage, _ amount: Double? = nil, _ radius: Double? = nil) -> CIImage {
     let amount = amount ?? sharpen, radius = radius ?? sharpRadius
     guard amount > 0.01 else { return img }
@@ -644,6 +662,8 @@ final class Engine: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate {
         if let v = o["stillSharpen"] as? Double { self.stillSharpen = max(0, min(2, v)) }
         if let v = o["stillRadius"] as? Double { self.stillRadius = max(0.3, min(6, v)) }
         if let v = o["liveStack"] as? Bool { self.liveStack = v } else if let v = o["liveStack"] as? Double { self.liveStack = v != 0 }
+        if let v = o["clean"] as? Bool { self.clean = v } else if let v = o["clean"] as? Double { self.clean = v != 0 }
+        if let v = o["cleanInk"] as? Double { self.cleanInk = max(1, min(3, v)) }
         if let v = o["stillQuality"] as? Double { self.stillQuality = max(0.5, min(0.99, v)) }
         if let v = o["maxSide"] as? Double { self.track.maxSide = Int(max(640, min(2576, v))); if let t = self.track.target { self.track.lockSize = self.track.sized(t) } }
         if let v = o["detectEvery"] as? Double { self.detectEvery = Int(max(1, min(30, v))) }
@@ -1282,6 +1302,33 @@ case "stacktest":
     try? d.subdata(in: (2 + hl)..<d.count).write(to: URL(fileURLWithPath: args[3]))
   }
   printJSON(out)
+  exit(0)
+case "cleantest":
+  // deskview cleantest IN.jpg OUT.jpg: shades the picture (dark at one side, as a lamp would) and cleans it; prints
+  // the paper's brightness at the dark side, the middle and the bright side, before and after (0–1), and the darkest ink.
+  guard args.count > 3, let src = CIImage(contentsOf: URL(fileURLWithPath: args[2])) else { log("usage: deskview cleantest IN.jpg OUT.jpg"); exit(2) }
+  plainStatus = true
+  engine = Engine()
+  let e = engine!
+  let ext = src.extent.offsetBy(dx: -src.extent.minX, dy: -src.extent.minY), page = src.transformed(by: CGAffineTransform(translationX: -src.extent.minX, y: -src.extent.minY))
+  let ramp = CIFilter.linearGradient(); ramp.point0 = CGPoint(x: 0, y: 0); ramp.point1 = CGPoint(x: ext.width, y: 0)
+  ramp.color0 = CIColor(red: 0.5, green: 0.5, blue: 0.5); ramp.color1 = CIColor(red: 1, green: 1, blue: 1)
+  let mul = CIFilter.multiplyCompositing(); mul.inputImage = ramp.outputImage!.cropped(to: ext); mul.backgroundImage = page
+  let shaded = mul.outputImage!.cropped(to: ext)
+  func px(_ img: CIImage, _ r: CGRect, _ f: (CIImage) -> CIFilter & CIAreaReductionFilter) -> Double {
+    let a = f(img); a.extent = r
+    var b = [UInt8](repeating: 0, count: 4)
+    e.ci.render(a.outputImage!, toBitmap: &b, rowBytes: 4, bounds: CGRect(x: 0, y: 0, width: 1, height: 1), format: .RGBA8, colorSpace: CGColorSpace(name: CGColorSpace.sRGB)!)
+    return (Double(b[1]) / 255 * 1000).rounded() / 1000
+  }
+  func paper(_ img: CIImage, _ fx: CGFloat) -> Double {   // the brightest of a column strip: paper, not ink
+    px(img, CGRect(x: ext.width * fx, y: ext.height * 0.1, width: ext.width * 0.04, height: ext.height * 0.8)) { i in let f = CIFilter.areaMaximum(); f.inputImage = i; return f }
+  }
+  func ink(_ img: CIImage) -> Double { px(img, ext.insetBy(dx: 8, dy: 8)) { i in let f = CIFilter.areaMinimum(); f.inputImage = i; return f } }
+  let out = e.cleaned(shaded)
+  printJSON(["shaded": ["paper": [paper(shaded, 0.05), paper(shaded, 0.48), paper(shaded, 0.9)], "ink": ink(shaded)],
+             "cleaned": ["paper": [paper(out, 0.05), paper(out, 0.48), paper(out, 0.9)], "ink": ink(out)]])
+  try? e.encode(out, 0.95)?.write(to: URL(fileURLWithPath: args[3]))
   exit(0)
 case "dvprobe":
   exit(dvProbe(args))

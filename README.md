@@ -303,6 +303,11 @@ the live frames). `maxSide` is 1920 px by default and can be raised to 2576, the
 Live stacking (`liveStack`, on by default): once three frames of a still page are in the mean, the live view
 itself shows the mean, with the still's sharpening, and the live frame wherever the motion mask says
 something moves, so a hand or a pen still shows at once while the page underneath loses its grain.
+Clean paper (`clean`, off by default): the paper's own brightness, found at a quarter size with a maximum
+filter (which wipes out ink thinner than about 16 px) and a blur, is divided out so the paper goes evenly
+white, and a gamma (`cleanInk`, 1.5) deepens the ink; `deskview cleantest in.jpg out.jpg` shades a page
+from one side and prints the paper's brightness across it before and after. Both switches are in
+Settings → Camera ("Steady picture", "Clean paper").
 The app sends Claude a freeze at up to 2048 px (JPEG 0.92) and a live read at up to 1600 px (0.88),
 downscaled with high-quality smoothing; a bigger picture costs more image tokens (about 4k at 2048 px
 against 1.6k at the old 1280). `deskview stacktest in.jpg out.jpg` proves the mask and the restart on a

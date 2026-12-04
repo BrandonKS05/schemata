@@ -9,6 +9,19 @@ test('drops the part name the model copied in front of the value', () => {
   assert.strictEqual(cleanValue('R1', 'R1 = 68k'), '68k');
   assert.strictEqual(cleanValue('C2', 'C2: 2.2u'), '2.2u');
   assert.strictEqual(cleanValue('r1', 'R1 68 kΩ'), '68 kΩ');
+  assert.strictEqual(cleanValue('R1', 'R1: 68k'), '68k');
+  assert.strictEqual(cleanValue('R1', 'r1=68k'), '68k');
+});
+
+test('never leaves the value empty', () => {
+  assert.strictEqual(cleanValue('R1', 'R1'), 'R1');
+  assert.strictEqual(cleanValue('R1', 'R1:'), 'R1:');
+  assert.strictEqual(cleanValue('R1', 'R1 ='), 'R1 =');
+});
+
+test('only space, ":" or "=" after the name count', () => {
+  assert.strictEqual(cleanValue('R1', 'R1, 68k'), 'R1, 68k');
+  assert.strictEqual(cleanValue('R1', 'R1-68k'), 'R1-68k');
 });
 
 test('leaves values that are not prefixed by the part name', () => {

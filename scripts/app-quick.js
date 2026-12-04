@@ -89,7 +89,18 @@ async function full() {
 async function quick() {
   log(`quick update of "${NAME}"`);
   const was = quit();
-  for (const dir of CODE) execFileSync('rsync', ['-a', '--delete', path.join(ROOT, dir) + '/', path.join(RES, dir) + '/']);
+  // Right after an app is first opened, macOS checks it and keeps its files locked for a few seconds
+  // ("Operation not permitted"): the copy is tried again for up to half a minute.
+  for (const dir of CODE) {
+    const a = ['-a', '--delete', path.join(ROOT, dir) + '/', path.join(RES, dir) + '/'];
+    for (let i = 0; ; i++) {
+      try { execFileSync('rsync', a, { stdio: ['ignore', 'ignore', 'pipe'] }); break; } catch (e) {
+        if (i >= 10 || !/not permitted/i.test(String(e.stderr || ''))) throw e;
+        if (i === 0) log(`${NAME} is locked by macOS for a moment; trying again`);
+        spawnSync('sleep', ['3']);
+      }
+    }
+  }
   await sign();
   return was;
 }

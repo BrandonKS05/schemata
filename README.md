@@ -39,8 +39,11 @@ with the right values in 10–16 s, medium took about 30 s, and Sonnet misread a
    **Scan layout.** Until the first drawing is read the camera fills the window and there is no
    schematic. First the whole circuit has to be in view: a faint box with corner marks jumps onto the circuit at the first look and follows the
    circuit (its biggest connected piece of ink plus every piece touching it, so writing set apart from
-   the drawing stays outside), and the pill says what is missing (*Show the whole circuit*, *Move closer*)
-   or counts down *Hold still · 2, 1*. Only the page really moving starts the 2 s over. Movement is
+   the drawing stays outside), and the pill says what is missing (*Move the page right →*, *Move closer*)
+   or counts down *Hold still · 2, 1*. The camera shows the same way to go: the side of the picture that
+   cuts the circuit off glows amber and an arrow from the circuit points the way to slide the page (cut off
+   on opposite sides, arrows point in from both: zoom out or move back); a circuit too small to read gets
+   arrows out from its corners. The cue fades in and out and never moves on its own. Only the page really moving starts the 2 s over. Movement is
    judged from where the drawn lines are, never from brightness: the page has moved when ink is missing
    where the circuit was *and* ink has turned up where there was none (about 3.5% of the frame or more),
    on three looks within two seconds. A nudge of a few millimetres, a hand's shadow, a change of light or a

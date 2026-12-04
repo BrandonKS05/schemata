@@ -957,7 +957,8 @@
   // ---------- layout: the schematic has the shape of the drawing
   // The model says where each part sits in the photo (px, py); that place is kept in source pixels of the full
   // picture (so zoom levels agree) and the schematic grid is a scaled copy of those places, with the scale chosen
-  // so that the closest two symbols just clear each other. Wires are routed by the renderer, so the model's own
+  // from the typical spacing between parts (the lower quarter of each part's nearest neighbour), so that one pair
+  // drawn close together does not spread the rest thin. Wires are routed by the renderer, so the model's own
   // grid positions only serve parts that were never seen in a photo.
   var LAY = { near: 14, small: 8, min: 60, max: 180 };   // grid units: spacing for two symbols, for a symbol and a dot, and the drawing's span
   function bigPart(c) { return !/^(junction|node|terminal|ground|supply)/.test(c.type || ''); }
@@ -973,14 +974,24 @@
   function layoutPoints(items) { return items.map(function (o) { var p = state.src[srcKey(o)]; return p ? { x: p.x, y: p.y, big: bigPart(o) } : null; }).filter(Boolean); }
   function fitLayout(pts) {   // the scale and offset that lay these source-pixel places onto the grid
     if (!pts.length) return null;
-    var minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity, tight = Infinity;
+    var minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity, tight = Infinity, near = [];
     pts.forEach(function (p) { minX = Math.min(minX, p.x); maxX = Math.max(maxX, p.x); minY = Math.min(minY, p.y); maxY = Math.max(maxY, p.y); });
-    for (var i = 0; i < pts.length; i++) for (var j = i + 1; j < pts.length; j++) {
-      var d = Math.hypot(pts[i].x - pts[j].x, pts[i].y - pts[j].y), need = pts[i].big && pts[j].big ? LAY.near : LAY.small;
-      if (d > 1) tight = Math.min(tight, d / need);
+    // Each part's nearest neighbour, as the distance over the room the two need. The scale comes from the typical
+    // spacing (the lower quarter of these), not from the single closest pair: one part drawn right beside another
+    // would otherwise spread the whole schematic thin. The closest pair still keeps at least half its room, and
+    // separate() pushes apart whatever ends up too close.
+    for (var i = 0; i < pts.length; i++) {
+      var best = Infinity;
+      for (var j = 0; j < pts.length; j++) {
+        if (i === j) continue;
+        var d = Math.hypot(pts[i].x - pts[j].x, pts[i].y - pts[j].y), need = pts[i].big && pts[j].big ? LAY.near : LAY.small;
+        if (d > 1) best = Math.min(best, d / need);
+      }
+      if (isFinite(best)) { near.push(best); tight = Math.min(tight, best); }
     }
+    if (near.length) { near.sort(function (a, b) { return a - b; }); tight = Math.min(near[Math.floor((near.length - 1) / 4)], tight * 2); }
     var span = Math.max(maxX - minX, maxY - minY, 1);
-    var sc = clamp(isFinite(tight) ? 1 / tight : 100 / span, LAY.min / span, LAY.max / span);   // the closest pair just clears
+    var sc = clamp(isFinite(tight) ? 1 / tight : 100 / span, LAY.min / span, LAY.max / span);
     return { s: sc, ox: 10 - minX * sc, oy: 10 - minY * sc };
   }
   function layoutOk(L, pts) {   // the current fit still works for these parts: nothing crowded, nothing sprawling
@@ -1093,6 +1104,7 @@
     if (LIVE.on || LIVE.fade > 0) drawLive(ctx, m, dpr, ts, bw, bh);
     if (INK.on || INK.fade > 0) drawInk(ctx, m, dpr);
     drawGate(ctx, m, dpr, ts);
+    drawNudge(ctx, m, dpr);
   }
 
 
@@ -1958,9 +1970,11 @@
       }
     }
     var e = W * (running ? 0.004 : 0.012), pad = W * 0.03, area = running ? 0.08 : 0.1, side = running ? 0.36 : 0.4;
+    var v = shownPart();   // the camera crops the picture to fill its window: cut off is judged on what is shown
+    var cut = { l: px0 < v.x0 * W + e, t: py0 < v.y0 * H + e, r: px1 > v.x1 * W - 1 - e, b: py1 > v.y1 * H - 1 - e };
     return {
       settled: tot >= 8 ? hit / tot : 0,
-      edge: px0 < e || py0 < e || px1 > W - 1 - e || py1 > H - 1 - e,
+      edge: cut.l || cut.t || cut.r || cut.b, cut: cut,
       small: (px1 - px0) * (py1 - py0) < W * H * area && Math.max((px1 - px0) / W, (py1 - py0) / H) < side,
       box: { x0: Math.max(0, px0 - pad) / W, y0: Math.max(0, py0 - pad) / H, x1: Math.min(W, px1 + pad) / W, y1: Math.min(H, py1 + pad) / H }
     };
@@ -2020,7 +2034,7 @@
     if (GATE.anchor && now - GATE.lookAt > 2500) gateRestart('gap', now);
     GATE.seq = TR.seq; GATE.frames = state.frames; GATE.lookAt = now; GATE.looks++;
     var c = TR.tracer ? circuitBox(TR.tracer, !!GATE.anchor) : null;
-    var why = !c ? 'Looking for a circuit' : c.edge ? 'Show the whole circuit' : c.small ? 'Move closer · the circuit is small' : '';
+    var why = !c ? 'Looking for a circuit' : c.edge ? nudgeWhy(c.cut) : c.small ? 'Move closer · the circuit is small' : '';
     var settled = !!c && !why && c.settled >= SETTLED;   // a good look with nothing moving
     GATE.settled = c ? c.settled : 0;
     GATE.unset = settled ? 0 : GATE.unset + 1;
@@ -2114,6 +2128,85 @@
     ctx.moveTo(x + L, y + h); ctx.lineTo(x, y + h); ctx.lineTo(x, y + h - L);
     ctx.stroke(); ctx.restore();
     return true;
+  }
+
+  // ---------- which way to move the page
+  // While the circuit runs off the picture or is too small to read, the camera shows which way to move the page: the
+  // side that cuts it off glows, and an arrow from the circuit points the way to slide it (away from that side); cut off
+  // on two opposite sides, arrows at both point inward (it is too big: zoom out or move back); too small, arrows at its
+  // corners point outward (bring it closer). The pill says the same in words. Nothing moves: the cue fades in and out.
+  var NUDGE = { msg: '', cut: null, a: 0 };
+  // The part of the traced picture the camera window shows (0..1 each way); all of it when nothing is known yet.
+  function shownPart() {
+    var m = TR.map, cw = els.overlay && els.overlay.width, ch = els.overlay && els.overlay.height;
+    if (!m || !cw || !ch || !m.dw || !m.dh) return { x0: 0, y0: 0, x1: 1, y1: 1 };
+    return { x0: Math.max(0, -m.ox / m.dw), y0: Math.max(0, -m.oy / m.dh), x1: Math.min(1, (cw - m.ox) / m.dw), y1: Math.min(1, (ch - m.oy) / m.dh) };
+  }
+  function nudgeWhy(cut) {
+    var dx = (cut.l ? 1 : 0) - (cut.r ? 1 : 0), dy = (cut.t ? 1 : 0) - (cut.b ? 1 : 0), words = [];
+    NUDGE.cut = cut;
+    if ((cut.l && cut.r) || (cut.t && cut.b)) return (NUDGE.msg = 'Cut off · zoom out or move back');
+    if (dy) words.push(dy > 0 ? 'down' : 'up');
+    if (dx) words.push(dx > 0 ? 'right' : 'left');
+    return (NUDGE.msg = 'Move the page ' + words.join(' and ') + ' ' + (dy && dx ? (dy > 0 ? (dx > 0 ? '↘' : '↙') : (dx > 0 ? '↗' : '↖')) : dy ? (dy > 0 ? '↓' : '↑') : (dx > 0 ? '→' : '←')));
+  }
+  function drawNudge(ctx, m, dpr) {
+    var scan = PHASE.now === 'scan' && !state.hold && !state.busy && !HOME.open && !SETUP.open && !GATE.ok && !!GATE.box;
+    var kind = !scan ? '' : NUDGE.cut && GATE.msg === NUDGE.msg ? 'cut' : /^Move closer/.test(GATE.msg || '') ? 'small' : '';
+    if (kind) NUDGE.kind = kind;
+    NUDGE.a += ((kind ? 1 : 0) - NUDGE.a) * 0.3;
+    if (NUDGE.a < 0.02) { NUDGE.a = 0; return; }
+    var a = NUDGE.a, b = GATE.shown || GATE.box; if (!b) { NUDGE.a = 0; return; }
+    var X0 = m.ox, Y0 = m.oy, W = m.dw, H = m.dh;
+    var bx0 = X0 + b.x0 * W, by0 = Y0 + b.y0 * H, bx1 = X0 + b.x1 * W, by1 = Y0 + b.y1 * H;
+    // the picture may be cropped to fill the camera: the cue keeps to the part that is shown
+    var vx1 = Math.min(X0 + W, ctx.canvas.width), vy1 = Math.min(Y0 + H, ctx.canvas.height);
+    X0 = Math.max(X0, 0); Y0 = Math.max(Y0, 0); W = vx1 - X0; H = vy1 - Y0;
+    var amber = function (k) { return 'rgba(240,164,67,' + (k * a).toFixed(3) + ')'; };
+    // one chevron arrow from (x, y) along (ux, uy), drawn dark under amber so it reads on paper and on a dark desk
+    var arrow = function (x, y, ux, uy, len) {
+      var hx = x + ux * len, hy = y + uy * len, hs = Math.min(len * 0.45, 16 * dpr), px = -uy, py = ux;
+      [['rgba(20,16,12,' + (0.5 * a).toFixed(3) + ')', 7 * dpr], [amber(0.95), 3.2 * dpr]].forEach(function (st) {
+        ctx.strokeStyle = st[0]; ctx.lineWidth = st[1];
+        ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(hx, hy);
+        ctx.moveTo(hx - ux * hs + px * hs * 0.75, hy - uy * hs + py * hs * 0.75); ctx.lineTo(hx, hy); ctx.lineTo(hx - ux * hs - px * hs * 0.75, hy - uy * hs - py * hs * 0.75);
+        ctx.stroke();
+      });
+    };
+    ctx.save(); ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+    var kindNow = NUDGE.kind;
+    if (kindNow === 'cut') {
+      var cut = NUDGE.cut, g, k = Math.min(W, H) * 0.06;
+      // the cutting side glows, fading in toward the middle
+      [['l', X0, 0, 1, 0], ['r', X0 + W, 0, -1, 0], ['t', 0, Y0, 0, 1], ['b', 0, Y0 + H, 0, -1]].forEach(function (s) {
+        if (!cut[s[0]]) return;
+        var horiz = s[3] !== 0, x = horiz ? s[1] : X0, y = horiz ? Y0 : s[2];
+        g = horiz ? ctx.createLinearGradient(x, 0, x + s[3] * k, 0) : ctx.createLinearGradient(0, y, 0, y + s[4] * k);
+        g.addColorStop(0, amber(0.55)); g.addColorStop(1, amber(0));
+        ctx.fillStyle = g;
+        if (horiz) ctx.fillRect(Math.min(x, x + s[3] * k), Y0, k, H); else ctx.fillRect(X0, Math.min(y, y + s[4] * k), W, k);
+        ctx.strokeStyle = amber(0.9); ctx.lineWidth = 3 * dpr; ctx.beginPath();
+        var i = 1.5 * dpr;
+        if (horiz) { ctx.moveTo(x + s[3] * i, Y0); ctx.lineTo(x + s[3] * i, Y0 + H); } else { ctx.moveTo(X0, y + s[4] * i); ctx.lineTo(X0 + W, y + s[4] * i); }
+        ctx.stroke();
+      });
+      var len = Math.min(W, H) * 0.14;
+      if ((cut.l && cut.r) || (cut.t && cut.b)) {   // too big: inward from each cutting side
+        if (cut.l) arrow(X0 + k * 0.4, Y0 + H / 2, 1, 0, len * 0.6);
+        if (cut.r) arrow(X0 + W - k * 0.4, Y0 + H / 2, -1, 0, len * 0.6);
+        if (cut.t) arrow(X0 + W * 0.22, Y0 + k * 0.4, 0, 1, len * 0.6);   // off the middle: the pill and the zoom bar sit there
+        if (cut.b) arrow(X0 + W * 0.22, Y0 + H - k * 0.4, 0, -1, len * 0.6);
+      } else {   // slide it away from the cutting side, from the middle of the circuit
+        var dx = (cut.l ? 1 : 0) - (cut.r ? 1 : 0), dy = (cut.t ? 1 : 0) - (cut.b ? 1 : 0), n = Math.hypot(dx, dy) || 1;
+        var cx = Math.min(Math.max((bx0 + bx1) / 2, X0 + W * 0.25), X0 + W * 0.75), cy = Math.min(Math.max((by0 + by1) / 2, Y0 + H * 0.25), Y0 + H * 0.75);
+        arrow(cx - dx / n * len / 2, cy - dy / n * len / 2, dx / n, dy / n, len);
+      }
+    } else if (kindNow === 'small') {   // bring it closer: out from each corner of the circuit
+      var o = 8 * dpr, l2 = 22 * dpr, r = Math.SQRT1_2;
+      arrow(bx0 - o, by0 - o, -r, -r, l2); arrow(bx1 + o, by0 - o, r, -r, l2);
+      arrow(bx0 - o, by1 + o, -r, r, l2); arrow(bx1 + o, by1 + o, r, r, l2);
+    }
+    ctx.restore();
   }
 
   // ---------- live reading: send the frame whenever the view holds still and looks new

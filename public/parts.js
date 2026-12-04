@@ -81,7 +81,9 @@
     ring.setAttribute('rx', 4 / Math.abs(m.a || 1));
     card.querySelector('.pp-line').textContent = glue(i.line);
     var chk = card.querySelector('.pp-check'); chk.textContent = i.check ? 'Check: ' + glue(i.check) : ''; chk.hidden = !i.check;
-    card.hidden = false; card.style.maxHeight = '';
+    card.hidden = false;
+    chk.style.webkitLineClamp = ''; chk.style.lineClamp = '';
+    var more = card.querySelector('.pp-more'); more.hidden = true; more.hidden = !(i.check && chk.scrollHeight > chk.clientHeight + 1);   // clamped at 6 lines
     // under the part, inside the drawing's box; above it when there is no room below
     var wr = wrap.getBoundingClientRect(), pr = paper.getBoundingClientRect(), cw = card.offsetWidth, ch = card.offsetHeight;
     if (current === i.id) lastAt = { x: box.left + box.width / 2, y: box.top + box.height / 2 };
@@ -90,9 +92,12 @@
       if (box.top - 8 - ch >= pr.top + 4) y = box.top - 8 - ch;                                // above
       else if (box.right + 8 + cw <= pr.right - 4) { x = box.right + 8; y = mid; }            // beside, right
       else if (box.left - 8 - cw >= pr.left + 4) { x = box.left - 8 - cw; y = mid; }          // beside, left
-      else {   // no side has room for all of it: the roomier of above and below, the card shortened to fit (it scrolls)
-        var up = box.top - 8 - (pr.top + 4), down = pr.bottom - 4 - (box.bottom + 8);
-        ch = Math.min(ch, Math.max(48, Math.max(up, down))); card.style.maxHeight = ch + 'px';
+      else {   // no side has room for all of it: the roomier of above and below, with the note cut to fewer lines to fit
+        var up = box.top - 8 - (pr.top + 4), down = pr.bottom - 4 - (box.bottom + 8), room = Math.max(up, down);
+        if (ch > room && i.check) {
+          var lh = parseFloat(getComputedStyle(chk).lineHeight) || 17, n = Math.max(1, 6 - Math.ceil((ch - room) / lh));
+          chk.style.webkitLineClamp = n; chk.style.lineClamp = n; more.hidden = !(chk.scrollHeight > chk.clientHeight + 1); ch = card.offsetHeight;
+        }
         y = up > down ? box.top - 8 - ch : box.bottom + 8;
       }
     }
@@ -132,7 +137,7 @@
     paper = document.getElementById('paper'); if (!paper) return;
     wrap = paper.parentElement; wrap.classList.add('pp-wrap');
     card = document.createElement('div'); card.id = 'partCard'; card.className = 'pp-card'; card.setAttribute('aria-hidden', 'true'); card.hidden = true;
-    card.innerHTML = '<div class="pp-line"></div><div class="pp-check" hidden></div>';
+    card.innerHTML = '<div class="pp-line"></div><div class="pp-check" hidden></div><div class="pp-more" hidden>(more in the inspector)</div>';
     wrap.appendChild(card);
     if (!paper.hasAttribute('tabindex')) paper.setAttribute('tabindex', '-1');   // where Esc puts focus: the next Tab goes on from the drawing
 
@@ -143,7 +148,11 @@
     decorate();
 
     // A click focuses a part too (it has a tabindex), but only the keyboard pins its card: with the pointer, the card follows hover.
-    paper.addEventListener('pointerdown', function () { byPointer = true; setTimeout(function () { byPointer = false; }, 0); }, true);
+    // Any press on the drawing also lets go of a part the keyboard pinned (its ring, card, and focus kept across redraws).
+    paper.addEventListener('pointerdown', function () {
+      byPointer = true; setTimeout(function () { byPointer = false; }, 0);
+      if (current) { current = null; wantFocus = false; var h = hovered && byId(hovered); if (h) show(h); else hide(); }
+    }, true);
     paper.addEventListener('focusin', function (e) {
       var g = e.target.closest && e.target.closest('g.pp-part'); if (!g) return;
       if (byPointer) { parts().forEach(function (p) { p.setAttribute('tabindex', p === g ? '0' : '-1'); }); return; }
@@ -170,11 +179,7 @@
       hovered = g.getAttribute('data-id'); if (!current) show(g);
     });
     paper.addEventListener('pointerout', function (e) {
-      var g = e.target.closest && e.target.closest('g.pp-part'); if (!g || (e.relatedTarget && (g.contains(e.relatedTarget) || card.contains(e.relatedTarget)))) return;
-      hovered = null; if (!current) hide(); else { var f = byId(current); if (f) show(f); }
-    });
-    card.addEventListener('pointerleave', function (e) {
-      if (e.relatedTarget && e.relatedTarget.closest && e.relatedTarget.closest('g.pp-part')) return;
+      var g = e.target.closest && e.target.closest('g.pp-part'); if (!g || (e.relatedTarget && g.contains(e.relatedTarget))) return;
       hovered = null; if (!current) hide(); else { var f = byId(current); if (f) show(f); }
     });
     paper.addEventListener('keydown', function (e) {

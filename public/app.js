@@ -2064,6 +2064,7 @@
     if (typeof r.confidence === 'number' && !opts.chat) state.confidence = r.confidence;
     if (shot.crop) setTags(r.circuit.components, shot); else setTags([], { crop: { x: 0, y: 0, w: 1, h: 1 } });
     setStale(false);
+    if (opts.chat) histPush(); else histReset();   // a change the conversation made can be undone; a new read starts over
     renderPaper();
     if (fresh.length && comps().length > fresh.length) {   // parts added by this read light up briefly
       $$('g.comp', els.paper).forEach(function (g) { if (fresh.indexOf(g.getAttribute('data-id')) >= 0) g.classList.add('fresh'); });
@@ -2120,6 +2121,7 @@
   }
   function clearAll() {
     state.circuit = null; state.original = null; state.title = ''; state.sel = null; state.wiring = null; state.tags = null; state.scans = 0;
+    histReset();
     state.src = {}; state.layout = null; state.chat = []; renderChat();
     els.tags.innerHTML = '';
     LV.scanned = null; clearDesc(); state.confidence = 0;
@@ -2399,7 +2401,31 @@
     var html = types.map(function (t) { return '<option value="' + t + '">' + typeLabel(t) + '</option>'; }).join('');
     if (sel.innerHTML !== html) sel.innerHTML = html;
   }
-  function changed() { renderPaper(); renderMeta(); }
+  function changed() { renderPaper(); renderMeta(); histPush(); }
+
+  // ---------- edit history: every hand edit (and every change the conversation makes) can be stepped back and forward
+  var HIST = { stack: [], i: -1 };
+  function histReset() { HIST.stack = state.circuit ? [JSON.stringify(state.circuit)] : []; HIST.i = HIST.stack.length - 1; }
+  function histPush() {
+    if (!state.circuit) return;
+    var s = JSON.stringify(state.circuit);
+    if (HIST.stack[HIST.i] === s) return;
+    HIST.stack = HIST.stack.slice(0, HIST.i + 1);
+    HIST.stack.push(s);
+    if (HIST.stack.length > 200) HIST.stack.shift();
+    HIST.i = HIST.stack.length - 1;
+  }
+  function histStep(d) {
+    var j = HIST.i + d;
+    if (j < 0 || j >= HIST.stack.length) { toast(d < 0 ? 'Nothing to undo' : 'Nothing to redo'); return; }
+    HIST.i = j;
+    state.circuit = JSON.parse(HIST.stack[j]);
+    if (state.sel && state.sel.kind === 'comp' && !findComp(state.sel.id)) state.sel = null;
+    if (state.sel && state.sel.kind !== 'comp') state.sel = null;
+    state.wiring = null;
+    renderPaper(); renderMeta();
+    toast(d < 0 ? 'Undo' : 'Redo');
+  }
 
   function addPart(type) {
     if (!state.circuit) state.circuit = { components: [], wires: [], labels: [] };
@@ -2515,7 +2541,7 @@
       var ny = clamp(Math.round((drag.y0 + (e.clientY - drag.py) * drag.upp) / 2) * 2, lo, GRID_MAX);
       if (nx !== c.x || ny !== c.y) { c.x = nx; c.y = ny; renderPaper(); }
     });
-    var endDrag = function () { if (drag) { drag = null; renderMeta(); } };
+    var endDrag = function () { if (drag) { drag = null; renderMeta(); histPush(); } };
     els.paper.addEventListener('pointerup', endDrag); els.paper.addEventListener('pointercancel', endDrag);
 
     document.addEventListener('keydown', function (e) {
@@ -2523,6 +2549,8 @@
       var tag = (e.target.tagName || '').toLowerCase();
       if (tag === 'input' || tag === 'select' || tag === 'textarea') return;
       if (e.key === 'Escape') { if (state.wiring) { state.wiring = null; renderPaper(); } else select(null); return; }
+      if ((e.metaKey || e.ctrlKey) && (e.key === 'z' || e.key === 'Z')) { e.preventDefault(); histStep(e.shiftKey ? 1 : -1); return; }
+      if ((e.metaKey || e.ctrlKey) && (e.key === 'y' || e.key === 'Y')) { e.preventDefault(); histStep(1); return; }
       if (!state.sel) return;
       if (e.key === 'Delete' || e.key === 'Backspace') { e.preventDefault(); deleteSelection(); }
       else if (e.key === 'r' || e.key === 'R') rotateSelected();

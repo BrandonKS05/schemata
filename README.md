@@ -153,7 +153,8 @@ with the right values in 10–16 s, medium took about 30 s, and Sonnet misread a
    answers in the thread, working the numbers out; tell it what is wrong ("R2 is 30 kΩ", "the top
    transistor is a PMOS", "add a 10 µF capacitor from Vout to ground") and it changes just that, says
    what it changed, and the thread marks the reply "schematic changed". It remembers the thread and the
-   notes, so follow-ups work. **Undo edits** goes back to what was read. **Back to live** keeps scanning
+   notes, so follow-ups work. **Undo edits** goes back to what was read; ⌘Z and ⌘⇧Z step back and forward one edit at a time
+   (hand edits and the changes the conversation makes alike). **Back to live** keeps scanning
    with your edits as the starting point and starts a new thread.
 5. **Save PNG** at any time, live or frozen. The image includes your edits.
    **LaTeX** opens a preview of editable [CircuiTikZ](https://ctan.org/pkg/circuitikz) code
@@ -166,7 +167,7 @@ with the right values in 10–16 s, medium took about 30 s, and Sonnet misread a
    voltage written on it, and dots run along the wires in the direction of the current, faster for
    more current. A table lists each part's voltage, current and power (and the region of each
    transistor), warns about parts pushed too hard (an LED over 30 mA, a resistor over ¼ W, an op-amp
-   past its rails), and lists what it had to assume (an LED's colour, a missing value). Switches and
+   past its rails; an op-amp whose supply pins are drawn clips at those rails), and lists what it had to assume (an LED's colour, a missing value). Switches and
    potentiometers can be flipped and turned while it runs. **SPICE** saves the same circuit as a
    `.cir` netlist for LTspice or ngspice.
 6. **The HUD.** The camera view is a heads-up display of what the reader is doing. The ink it sees

@@ -81,3 +81,20 @@ test('SPICE netlist names nets and parts', () => {
   assert.match(net, /^\.op$/m);
   assert.match(net, /^\.end$/m);
 });
+
+test('op-amp clips at the supply rails it is wired to', () => {
+  const amp = (vin) => ({
+    components: [c('V1', 'voltage_source', 10, 40, vin, 90), c('U1', 'opamp', 40, 30), c('RF', 'resistor', 40, 14, '10k'), c('RG', 'resistor', 24, 20, '1k', 90),
+      c('VP', 'supply', 40, 18, '+12 V'), c('VN', 'supply', 40, 42, '-12 V', 180), c('G1', 'ground', 10, 56), c('G2', 'ground', 24, 30)],
+    wires: [w('V1.1', 'U1.inp'), w('V1.2', 'G1.1'), w('U1.inn', 'RG.1'), w('RG.2', 'G2.1'), w('U1.inn', 'RF.1'), w('RF.2', 'U1.out'),
+      w('VP.1', 'U1.vp'), w('VN.1', 'U1.vn')],
+  });
+  const linear = run(amp('0.5 V'));
+  near(netV(linear, 'U1.out'), 5.5, 1e-3, 'gain of 11');
+  assert.equal(linear.parts.U1.region, 'linear');
+  const high = run(amp('2 V'));
+  near(netV(high, 'U1.out'), 12, 1e-6, 'clipped high');
+  assert.equal(high.parts.U1.region, 'saturated');
+  assert.ok(high.warnings.some(x => /U1 is saturated/.test(x)));
+  near(netV(run(amp('-3 V')), 'U1.out'), -12, 1e-6, 'clipped low');
+});

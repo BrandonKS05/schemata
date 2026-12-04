@@ -311,8 +311,13 @@
         } else {   // ideal op-amp: V(out) = A (V(inp) - V(inn)), current into out is the branch unknown
           var o = row(n[0]), p = row(n[1]), m = row(n[2]);
           if (o >= 0) { A[o][r] += 1; A[r][o] += 1; }
-          if (p >= 0) A[r][p] -= OPAMP_GAIN;
-          if (m >= 0) A[r][m] += OPAMP_GAIN;
+          if (e.sat) {   // saturated: the output sits on the rail it hit, V(out) - V(rail) = 0
+            var rl = row(e.sat > 0 ? e.vp : e.vn);
+            if (rl >= 0) A[r][rl] -= 1;
+          } else {
+            if (p >= 0) A[r][p] -= OPAMP_GAIN;
+            if (m >= 0) A[r][m] += OPAMP_GAIN;
+          }
         }
       });
       // a reference other than ground: replace its row with V(ref) = 0
@@ -349,10 +354,29 @@
   // ---- solve: the DC operating point and everything the overlay needs
   function solve(drawn, opts) {
     var net = build(drawn, opts), warnings = [];
-    var sol = newton(net, null, 1);
-    if (!sol) {   // source stepping: ramp every source up from zero, each step starting from the last answer
-      var V = null;
-      for (var s = 1; s <= 20 && (V || s === 1); s++) { var r = newton(net, V, s / 20); V = r ? r.V : null; if (s === 20) sol = r; }
+    function operatingPoint() {
+      var sol = newton(net, null, 1);
+      if (!sol) {   // source stepping: ramp every source up from zero, each step starting from the last answer
+        var V = null;
+        for (var s = 1; s <= 20 && (V || s === 1); s++) { var r = newton(net, V, s / 20); V = r ? r.V : null; if (s === 20) sol = r; }
+      }
+      return sol;
+    }
+    // Op-amps with their supply pins wired clip at those rails: solve, pin any output that went past a rail to it,
+    // and let it go again once its inputs say it would come back inside (an active set, a few rounds at most).
+    var opamps = net.els.filter(function (e) { return e.kind === 'E' && (e.vp != null || e.vn != null); });
+    var sol = operatingPoint();
+    for (var round = 0; sol && opamps.length && round < 8; round++) {
+      var moved = false;
+      opamps.forEach(function (e) {
+        var Vs = sol.V, out = Vs[e.nodes[0]], vd = Vs[e.nodes[1]] - Vs[e.nodes[2]];
+        if (!e.sat) {
+          if (e.vp != null && out > Vs[e.vp] + 1e-6) { e.sat = 1; moved = true; }
+          else if (e.vn != null && out < Vs[e.vn] - 1e-6) { e.sat = -1; moved = true; }
+        } else if ((e.sat > 0 && vd < 0) || (e.sat < 0 && vd > 0)) { e.sat = 0; moved = true; }
+      });
+      if (!moved) break;
+      sol = operatingPoint();
     }
     if (!sol) return { ok: false, error: 'The solver could not find a DC operating point for this circuit.', assumptions: net.assumptions };
     var V = sol.V, live = connected(net);
@@ -394,8 +418,9 @@
         r.lines = ['V_out ' + format(V[n[0]], 'V'), 'I_out ' + format(-e._i, 'A')];
         r.v = V[n[0]];
         var top = e.vp != null ? V[e.vp] : null, bot = e.vn != null ? V[e.vn] : null;
-        if ((top != null && V[n[0]] > top + 1e-3) || (bot != null && V[n[0]] < bot - 1e-3)) warnings.push(e.id + ' would need ' + format(V[n[0]], 'V') + ' at its output, beyond its supply rails: a real op-amp saturates there');
-        else if (top == null && Math.abs(V[n[0]]) > 15) warnings.push(e.id + ' output is ' + format(V[n[0]], 'V') + ': a real op-amp would saturate near its supply');
+        r.region = e.sat ? 'saturated' : 'linear';
+        if (e.sat) warnings.push(e.id + ' is saturated at its ' + (e.sat > 0 ? '+' : '−') + ' rail (' + format(V[n[0]], 'V') + '): the circuit asks for more than the supply can give');
+        else if (top == null && bot == null && Math.abs(V[n[0]]) > 15) warnings.push(e.id + ' output is ' + format(V[n[0]], 'V') + ': a real op-amp would saturate near its supply (draw its supply pins to simulate that)');
       } else {
         var v = e.kind === 'V' && e.rail ? V[n[0]] : V[n[0]] - V[n[1]];
         var i = pinI[e.id + '.' + e.pins[0]] || 0;

@@ -3470,7 +3470,7 @@
     $('#setKey').placeholder = st.hasKey ? 'Leave blank to keep the saved key' : 'sk-ant-…';
     $('#keyStatus').textContent = st.hasKey ? 'Saved key ending in ' + st.keyHint.slice(-4) + (st.keyFromConfig ? '' : ' (from the environment)') : 'No key saved yet';
     $('#setRemove').hidden = !st.keyFromConfig;
-    $('#keySteps').hidden = !!st.hasKey; $('#keyHint').hidden = true; $('#setSave').disabled = false;
+    $('#keySteps').hidden = !!st.hasKey; $('#keyHint').hidden = true;
     if (state.noKey !== !st.hasKey) { state.noKey = !st.hasKey; renderPaper(); }
     $('#setFast').checked = st.fastFirst !== false;
     $('#setThinking').checked = st.showThinking !== false;
@@ -3499,11 +3499,11 @@
     else if (notesOn && state.frozen && comps().length && !state.description && !state.describing) describe();
     renderDesc();
     var key = KeyShape.clean($('#setKey').value);
-    if (key && !KeyShape.ok(key)) { $('#keyHint').hidden = false; $('#setKey').focus(); return; }   // Enter while the key can't be saved
-    if (key) patch.key = key;
+    var keyOdd = !!key && !KeyShape.ok(key);   // the other settings still save; the key waits until it looks like one
+    if (key && !keyOdd) patch.key = key;
     desktop.saveSettings(patch).then(function (st) {
-      renderSettings(st, null); closeSettings(); showError(null);
-      toast(st.hasKey ? 'Settings saved' : 'Saved, but no API key yet');
+      if (keyOdd) { $('#keyHint').hidden = false; $('#setKey').focus(); toast('Other settings saved. The key wasn’t: it doesn’t look like an Anthropic key'); }
+      else { renderSettings(st, null); closeSettings(); showError(null); toast(st.hasKey ? 'Settings saved' : 'Saved, but no API key yet'); }
       if (st.hasKey && !state.live) setLive(true);
       if (st.capture !== state.source || (st.camera || '') !== CAM.device) {   // a new picture source: switch over now
         state.source = st.capture; CAM.device = st.camera || '';
@@ -3534,7 +3534,7 @@
     $('#setSave').addEventListener('click', saveSettings);
     $('#setTest').addEventListener('click', testKey);
     $('#setReveal').addEventListener('click', function () { desktop.revealConfig(); });
-    $('#setKey').addEventListener('input', function () { showKeyTest(null); var v = KeyShape.clean(this.value), bad = !!v && !KeyShape.ok(v); $('#keyHint').hidden = !bad; $('#setSave').disabled = bad; });   // the main process saves only this shape
+    $('#setKey').addEventListener('input', function () { showKeyTest(null); var v = KeyShape.clean(this.value), bad = !!v && !KeyShape.ok(v); $('#keyHint').hidden = !bad; });   // the main process saves only this shape
     els.paper.addEventListener('click', function (e) { if (e.target.closest('[data-open-settings]')) openSettings(null); });
     $('#setKey').addEventListener('keydown', function (e) { if (e.key === 'Enter') saveSettings(); });
     els.privacyBtn.addEventListener('click', function () { desktop.openPrivacy(state.source === 'camera' ? 'camera' : 'screen'); });

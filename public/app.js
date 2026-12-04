@@ -1244,21 +1244,14 @@
     (function follow() { positionTags(); if (SETUP.open) renderSetup(CAM.status); if (performance.now() - t0 < 800) requestAnimationFrame(follow); })();
   }
   function renderBadge() {
-    // Only during the careful first read: a quiet line saying what the model is doing, while the camera stays clean.
-    var inc = state.incoming, reading = PHASE.now === 'scan' && !!(inc && inc.careful);
+    // Only around the careful first read: a few steady words that change with the step, never a ticking count.
+    var inc = state.incoming, early = PHASE.now === 'scan' || PHASE.now === 'trace', reading = early && !!(inc && inc.careful);
     var gate = PHASE.now === 'scan' && !reading && !HOME.open && !HOME.wait && !SETUP.open && !!state.frames && state.source === 'camera';
     var show = reading || gate;
     els.phaseBadge.hidden = !show; if (!show) return;
     var t;
-    if (!reading) t = state.hold ? 'Holding this picture' : GATE.ok ? 'Circuit found · hold still · ' + Math.max(1, Math.ceil(GATE.left / 1000)) : (GATE.msg || 'Looking for a circuit');
-    else if (inc.tracing) {
-      var shown = Object.keys(INK.parts).filter(function (id) { return INK.parts[id].shown; }).length;
-      t = 'Tracing the confirmed wires · ' + shown + ' of ' + INK.total + ' part' + (INK.total === 1 ? '' : 's');
-    } else {
-      var n = inc.components.filter(realPart).length, sec = Math.round((performance.now() - inc.t0) / 1000);
-      t = n ? 'Reading the circuit · ' + n + ' part' + (n === 1 ? '' : 's') + ', ' + inc.wires.length + ' wire' + (inc.wires.length === 1 ? '' : 's') + ' found'
-            : 'Analyzing the circuit · ' + sec + ' s';
-    }
+    if (!reading) t = state.hold ? 'Got it' : GATE.ok ? 'Hold still · ' + Math.max(1, Math.ceil(GATE.left / 1000)) : (GATE.msg || 'Looking for a circuit');
+    else t = inc.tracing ? 'Tracing' : 'Reading…';
     if (els.phaseBadge.textContent !== t) els.phaseBadge.textContent = t;
   }
 
@@ -1305,23 +1298,23 @@
   }
 
   // ---------- the gate: before the first read of a drawing, the whole circuit must be in view, big enough, and hold
-  // still for 3 s. A faint box marks the circuit (its wires and symbols, not the writing around it). Only the page
-  // really moving starts the 3 s over: a nudge of a few millimetres, a hand's shadow, a change of light, a blurred
+  // still for 2 s. A faint box marks the circuit (its wires and symbols, not the writing around it). Only the page
+  // really moving starts the 2 s over: a nudge of a few millimetres, a hand's shadow, a change of light, a blurred
   // frame or a flicker in the picture does not. Then the box flashes once, softly, the picture is held (frames stop),
   // and the read and the line both work on that held picture, never outside the box.
   //   Movement is judged from where the drawn lines are, never from brightness. The lines are kept on a coarse grid,
   // and these numbers come out of it:
   //   `settled`  how much of the circuit's ink in this look has been where it is for about a second;
-  //   `cov`      how much of the circuit, as it lay when the 3 s began, still has ink there (give or take 3% of the
+  //   `cov`      how much of the circuit, as it lay when the 2 s began, still has ink there (give or take 3% of the
   //              frame). Low when the page has gone somewhere else, but also when a deep shadow hides part of it;
-  //   `out`      how much ink lies where there was none when the 3 s began. Low while the page stays put, whatever
+  //   `out`      how much ink lies where there was none when the 2 s began. Low while the page stays put, whatever
   //              the light does.
   // The page has moved when ink is missing where it was AND has turned up where it was not.
   var GATE = { box: null, hist: [], anchor: null, since: 0, ok: false, msg: '', left: 0, held: null, shown: null, flashAt: 0, blocked: null,
                bad: 0, moves: 0, dim: 0, rough: [], unset: 0, wait: 0, over: 0, settled: 0, cov: 0, out: 0, calm: false, seq: 0, frames: 0, lookAt: 0,
                looks: 0, holds: 0, lines: 0, edges: 0, fewLines: 0, churn: 0, resets: { moved: 0, changed: 0, bad: 0, gap: 0 },   // counted for checks
                GW: 0, GH: 0, bits: null, cur: null, now: null, now2: null, stable: null, lab: null, member: null, seen: null };
-  var GATE_MS = 3000, CELL = 6, SETTLED = 0.65;
+  var GATE_MS = 2000, CELL = 6, SETTLED = 0.65;
   // Cells grown by one in every direction.
   function growCells(from, to) {
     var GW = GATE.GW, GH = GATE.GH;
@@ -1396,7 +1389,7 @@
   }
   // The circuit's box, in fractions of the frame: the largest connected piece of settled ink, plus every piece whose
   // box touches what has been gathered so far. Words written apart from the drawing stay outside. `running`: once the
-  // 3 s are under way, "whole" and "big enough" are judged a little more loosely, so a circuit right at the limit does
+  // 2 s are under way, "whole" and "big enough" are judged a little more loosely, so a circuit right at the limit does
   // not flip between counting and complaining.
   function circuitBox(tr, running) {
     stableInk(tr);
@@ -1484,17 +1477,17 @@
     return Math.abs((a.x0 + a.x1) - (b.x0 + b.x1)) / 2 > 0.045 || Math.abs((a.y0 + a.y1) - (b.y0 + b.y1)) / 2 > 0.045 ||
            Math.abs((b.x1 - b.x0) - aw) > 0.15 * aw || Math.abs((b.y1 - b.y0) - ah) > 0.15 * ah;
   }
-  // Where things lie at the moment the 3 s begin: the circuit's own cells, and every place there is ink now or has
+  // Where things lie at the moment the 2 s begin: the circuit's own cells, and every place there is ink now or has
   // been settled ink (so that ink turning up somewhere new can be told later; not every place of the last second,
   // or a page sliding to and fro would have "been" everywhere). `loose`: begun on a picture that never quite
-  // settled. `patient`: the 3 s have twice started over with nothing having moved (a picture whose ink comes and
+  // settled. `patient`: the 2 s have twice started over with nothing having moved (a picture whose ink comes and
   // goes): this time they run through.
   function anchorNow(box, loose) {
     var n = GATE.GW * GATE.GH, st = GATE.stable, now = GATE.now, cur = GATE.cur, was = new Uint8Array(n), ink = 0;
     for (var i = 0; i < n; i++) { if (st[i] || now[i]) was[i] = 1; if (cur[i]) ink++; }
     return { box: box, cells: new Uint8Array(GATE.member), near: growCells(was, new Uint8Array(n)), ink: Math.max(8, ink), n: 0, loose: !!loose, patient: GATE.churn >= 2 };
   }
-  // How much ink lies where there was none when the 3 s began, against all the ink there was then.
+  // How much ink lies where there was none when the 2 s began, against all the ink there was then.
   function freshOf(A) {
     var cur = GATE.cur, near = A.near, f = 0;
     for (var i = 0; i < cur.length; i++) if (cur[i] && !near[i]) f++;
@@ -1508,7 +1501,7 @@
     if (state.busy || state.hold || SETUP.open) return;
     // Only a new look counts: a new frame from the camera, traced since the last look. When the picture stalls (the
     // window is covered, the camera hiccups), the same frame seen again says nothing about the page, so it is not
-    // looked at twice: the 3 s need at least 8 looks, and they start over if the picture was gone for over 2.5 s.
+    // looked at twice: the 2 s need at least 5 looks, and they start over if the picture was gone for over 2.5 s.
     if (TR.seq === GATE.seq || state.frames === GATE.frames) return;
     if (GATE.anchor && now - GATE.lookAt > 2500) gateRestart('gap', now);
     GATE.seq = TR.seq; GATE.frames = state.frames; GATE.lookAt = now; GATE.looks++;
@@ -1520,9 +1513,9 @@
     // The box is the middle of the last few settled looks (of any good look, once a picture has shown it never settles).
     if (settled || (c && !why && (GATE.wait >= 8 || (GATE.anchor && GATE.anchor.loose)))) { GATE.hist.push(c.box); if (GATE.hist.length > 5) GATE.hist.shift(); }
     else if (GATE.unset >= 3 && !GATE.anchor) GATE.hist = [];   // moving: no box until it settles again
-    var box = GATE.hist.length ? medianBox(GATE.hist) : null;
+    var box = GATE.hist.length ? medianBox(GATE.hist) : c && !why ? c.box : null;   // a box at once, steadier once settled
     if (!why && GATE.blocked) { if (!box || !boxMoved(GATE.blocked, box)) why = 'No circuit read here · move the page'; else GATE.blocked = null; }
-    // A problem has to last a second before it is said, or before it starts the 3 s over: a bad look or two (a
+    // A problem has to last a second before it is said, or before it starts the 2 s over: a bad look or two (a
     // shadow passing over, a blurred frame) is not one.
     GATE.bad = why ? GATE.bad + 1 : 0;
     if (why && (GATE.bad >= 4 || !GATE.anchor)) {
@@ -1533,7 +1526,7 @@
     }
     var A = GATE.anchor, rough = false, seen = true;
     if (!A) {
-      // The 3 s begin on a settled look. (After 2 s of good looks that never quite settle, a picture that flickers by
+      // The 2 s begin on a settled look. (After 2 s of good looks that never quite settle, a picture that flickers by
       // itself, they begin anyway: a page that really moves is caught by `cov` and `out` all the same.)
       GATE.since = now; GATE.moves = 0; GATE.dim = 0; GATE.rough = []; GATE.cov = 1; GATE.out = 0; GATE.over = 0;
       GATE.wait++;
@@ -1542,13 +1535,13 @@
       A.n++;
       GATE.cov = coverOf(A.cells); GATE.out = freshOf(A);
       // Moved: ink missing where the circuit was AND ink where there was none. One or two such looks are let pass;
-      // three within 2 s start the 3 s over.
+      // three within 2 s start the 2 s over.
       rough = GATE.cov < 0.75 && GATE.out > 0.12;
       GATE.rough.push(rough ? 1 : 0); if (GATE.rough.length > 8) GATE.rough.shift();
-      // Not moved, but part of the circuit cannot be seen just now (a deep shadow over it, a blurred frame): the 3 s
+      // Not moved, but part of the circuit cannot be seen just now (a deep shadow over it, a blurred frame): the 2 s
       // go on and the picture waits for the whole circuit to be back; only after 4 s of that do they start over, on
       // the circuit as it is then. Its box another shape for 1.5 s (something was added, or uncovered): they start
-      // over too. After two such fresh starts in a row the next 3 s are `patient`: they run through whatever the
+      // over too. After two such fresh starts in a row the next 2 s are `patient`: they run through whatever the
       // ink does, and if the whole circuit is not back 2 s after them the picture is taken as it is.
       seen = GATE.cov >= 0.75;
       GATE.dim = !rough && !seen ? GATE.dim + 1 : 0;
@@ -1567,7 +1560,7 @@
     // seen, its ink settled. If a second passes without one (a picture that never quite settles), on a steady look.
     var steady = !!A && !why && seen && !rough && !GATE.rough[GATE.rough.length - 2];
     GATE.calm = steady && settled;
-    if (A && GATE.left <= 0 && A.n >= 8 && state.live && now - LV.failedAt >= 8000) {
+    if (A && GATE.left <= 0 && A.n >= 5 && state.live && now - LV.failedAt >= 8000) {
       if (GATE.calm || (steady && ++GATE.over >= 4)) { GATE.over = 0; holdAndRead(); }
     }
     renderBadge();
@@ -1590,9 +1583,9 @@
     if (!b) { GATE.shown = null; return false; }
     var g = GATE.shown;
     if (!g) g = GATE.shown = { x0: b.x0, y0: b.y0, x1: b.x1, y1: b.y1 };
-    else ['x0', 'y0', 'x1', 'y1'].forEach(function (k) { g[k] += (b[k] - g[k]) * 0.2; });
+    else ['x0', 'y0', 'x1', 'y1'].forEach(function (k) { g[k] += (b[k] - g[k]) * 0.45; });
     var x = m.ox + g.x0 * m.dw, y = m.oy + g.y0 * m.dh, w = (g.x1 - g.x0) * m.dw, h = (g.y1 - g.y0) * m.dh;
-    var a = state.hold ? (INK.on ? 0.3 : 0.45) : GATE.ok ? 0.28 + 0.3 * (1 - GATE.left / GATE_MS) : 0.16;   // firmer as the 3 s pass
+    var a = state.hold ? (INK.on ? 0.3 : 0.45) : GATE.ok ? 0.28 + 0.3 * (1 - GATE.left / GATE_MS) : 0.16;   // firmer as the 2 s pass
     var f = state.hold && GATE.flashAt ? (ts - GATE.flashAt) / 700 : 1, flash = f >= 0 && f < 1 ? Math.sin(Math.PI * f) : 0;
     ctx.save();
     if (flash) { ctx.fillStyle = 'rgba(255,236,214,' + (0.14 * flash).toFixed(3) + ')'; ctx.fillRect(x, y, w, h); }

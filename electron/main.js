@@ -114,13 +114,23 @@ app.whenReady().then(async () => {
             console.log('SMOKE_KICK ' + await new Promise((resolve) => execFile(DESKVIEW, ['dvprobe', '--only', 'kick', '--alone'], { timeout: 30000 },
               (err, stdout) => resolve(String(stdout).trim() + (err ? ' ERR ' + String(err.message).split('\n')[0] : '')))));
           }
+          let home = null;
+          if (process.env.SCHEMATA_SMOKE_START) {   // the start screen: wait, note what it shows, then press Start Desk View
+            await new Promise((r) => setTimeout(r, Number(process.env.SCHEMATA_SMOKE_START) || 3000));
+            const before = camLast && { desk: camLast.desk, out: camLast.out, outline: camLast.outline };
+            home = await win.webContents.executeJavaScript(`(() => { const h = document.getElementById('home'), c = document.getElementById('frame');
+              const o = { open: !h.hidden, fullWindow: document.getElementById('viewfinder').classList.contains('home'), outline: document.getElementById('homePoly').getAttribute('points'),
+                          angle: document.getElementById('homeAngle').textContent, frame: [c.width, c.height] };
+              document.getElementById('homeStart').click(); return o; })()`);
+            home.before = before;
+          }
           await new Promise((r) => setTimeout(r, Number(process.env.SCHEMATA_SMOKE_WAIT || 7000)));
           const d = await win.webContents.executeJavaScript(`(() => { const c = document.getElementById('frame'), m = document.getElementById('cameraMsg');
             return { w: c.width, h: c.height, hidden: c.hidden, msg: m.textContent, msgHidden: m.hidden, data: c.width ? c.toDataURL('image/jpeg', 0.8) : '' }; })()`);
           const out = process.env.SCHEMATA_SMOKE_OUT;
           if (out && d.data) fs.writeFileSync(out, Buffer.from(d.data.split(',')[1], 'base64'));
           console.log('SMOKE_DESK ' + JSON.stringify({ w: d.w, h: d.h, hidden: d.hidden, msg: d.msg, msgHidden: d.msgHidden, saved: !!(out && d.data),
-                                                     capture: captureSource(), cam: camSmoke ? camSmoke.type : null, camFrames: cam ? cam.frames : 0, camStills, camStatus: camLast }));
+                                                     capture: captureSource(), home, cam: camSmoke ? camSmoke.type : null, camFrames: cam ? cam.frames : 0, camStills, camStatus: camLast }));
         }
         cameraStop();
         app.exit(probe.bridge === 'object' && probe.gear && probe.apiStatus === 405 ? 0 : 3);
@@ -239,6 +249,7 @@ async function cameraStart(opts) {
   const args = ['capture'];
   const device = readConfig().CAMERA_DEVICE;
   if (device) args.push('--device', device);
+  if (opts.setup) args.push('--setup');   // open on the camera's set-up picture: the start screen
   const proc = spawn(DESKVIEW, args, { stdio: ['pipe', 'pipe', 'pipe'] });
   const c = { proc, buf: Buffer.alloc(0), stopping: false, frames: 0 };
   cam = c;
@@ -271,7 +282,7 @@ function camDrain(c) {
 }
 ipcMain.handle('camera:start', (event, opts) => cameraStart(opts));
 ipcMain.handle('camera:stop', () => { cameraStop(); });
-ipcMain.handle('camera:send', (event, obj) => (obj && typeof obj === 'object' && ['set', 'reset', 'still', 'corners'].includes(obj.cmd) ? camSend(obj) : false));
+ipcMain.handle('camera:send', (event, obj) => (obj && typeof obj === 'object' && ['set', 'reset', 'still', 'corners', 'view'].includes(obj.cmd) ? camSend(obj) : false));
 ipcMain.handle('camera:list', () => cameraList());
 ipcMain.handle('camera:permission', () => cameraPermission());
 ipcMain.handle('app:openPrivacy', (event, pane) => shell.openExternal('x-apple.systempreferences:com.apple.preference.security?Privacy_' + (pane === 'screen' ? 'ScreenCapture' : 'Camera')));

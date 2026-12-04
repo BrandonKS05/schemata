@@ -362,6 +362,9 @@ final class Engine: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate {
   var deskValid = true                 // the camera can place the desk in its view
   var deskStarts = 0                   // how often the camera was found on its set-up picture and switched to the desk
   var deskAsked = Date.distantPast
+  var setupView = false                // show the camera's set-up picture (the whole view, the desk outlined) instead of the desk
+  var deskMatrix: [Double] = []        // TransformMatrix: 3×3, row-major; the desk picture's corners (0–1, origin top-left) → the set-up picture
+  var viewAsked = Date.distantPast
   var lidAngle = -1                    // the screen's hinge angle in degrees, where the Mac has that sensor
   var lidAt = Date.distantPast
   // state
@@ -414,22 +417,65 @@ final class Engine: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate {
     if deskCam { DeskCam.wantFrameInfo(d) }   // every frame then says which picture it is
     session.commitConfiguration()
     session.startRunning()
-    if deskCam { DeskCam.setMode(d, 2) }      // Start Desk View
+    if deskCam { DeskCam.setMode(d, setupView ? 1 : 2) }   // Start Desk View, or its set-up picture for the start screen
     status(["type": "ready", "device": d.localizedName, "uid": d.uniqueID, "w": frameW, "h": frameH, "fps": fps, "deskCam": deskCam, "params": params])
   }
   // Is this frame the desk? A set-up frame (the whole view: Apple's Desk View app is on its set-up screen, or was left
   // there) is not: the camera is asked for the desk, at most once a second, and the frame is dropped.
-  func deskFrame(_ sb: CMSampleBuffer, _ now: Date) -> Bool {
+  // Answers 1 for a desk frame to work on, 2 for a set-up frame to show (the start screen), 0 for a frame to drop.
+  func deskFrame(_ sb: CMSampleBuffer, _ now: Date) -> Int {
     let info = DeskCam.frameInfo(sb)
     if let v = info["TransformIsValid"] as? NSNumber { deskValid = v.boolValue }
-    guard let t = (info["OutputType"] as? NSNumber)?.intValue else { return true }
+    if let m = info["TransformMatrix"] as? [NSNumber], m.count == 9 { deskMatrix = m.map { $0.doubleValue } }
+    guard let t = (info["OutputType"] as? NSNumber)?.intValue else { return setupView ? 0 : 1 }
     deskOut = t
-    if t != 1 { return true }
+    if setupView {
+      if t == 1 { return 2 }
+      if now.timeIntervalSince(viewAsked) >= 1.0, let d = device { viewAsked = now; DeskCam.setMode(d, 1) }
+      return 0
+    }
+    if t != 1 { return 1 }
     if now.timeIntervalSince(deskAsked) >= 1.0, let d = device {
       deskAsked = now
       if DeskCam.setMode(d, 2) { deskStarts += 1; log("Desk View started: the camera was on its set-up picture") }
     }
-    return false
+    return 0
+  }
+  // The set-up picture as Apple's Desk View app shows it: everything the camera sees, turned left to right like a
+  // mirror, with no page search and no stacking. The desk's outline in it goes out with the status.
+  func renderSetup(_ pb: CVPixelBuffer) {
+    let t0 = CFAbsoluteTimeGetCurrent()
+    frameW = CVPixelBufferGetWidth(pb); frameH = CVPixelBufferGetHeight(pb)
+    var img = CIImage(cvPixelBuffer: pb)
+    let scale = min(1.0, 1280.0 / Double(max(img.extent.width, img.extent.height)))
+    if scale < 0.999 {
+      let l = CIFilter.lanczosScaleTransform()
+      l.inputImage = img; l.scale = Float(scale); l.aspectRatio = 1
+      if let o = l.outputImage { img = o }
+    }
+    img = img.transformed(by: CGAffineTransform(scaleX: -1, y: 1))
+    img = img.transformed(by: CGAffineTransform(translationX: -img.extent.origin.x, y: -img.extent.origin.y))
+    guard let data = encode(img, 0.8) else { return }
+    outW = Int(img.extent.width.rounded()); outH = Int(img.extent.height.rounded())
+    tRender = (CFAbsoluteTimeGetCurrent() - t0) * 1000
+    if let s = sink { s(data) } else { send(0x4A, data) }
+    frames += 1; fpsCount += 1
+    let now = Date(), dt = now.timeIntervalSince(fpsAt)
+    if dt >= 1 { fpsNow = Double(fpsCount) / dt; fpsCount = 0; fpsAt = now }
+  }
+  // Where the desk picture's four corners fall in the mirrored set-up picture (0–1, origin top-left), in the order
+  // near-left, near-right, far-right, far-left as seen on screen. This is the white outline in Apple's set-up screen.
+  var deskOutline: [[Double]]? {
+    let m = deskMatrix
+    guard m.count == 9 else { return nil }
+    var pts: [[Double]] = []
+    for (u, v) in [(0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0)] {
+      let w = m[6] * u + m[7] * v + m[8]
+      if abs(w) < 1e-6 { return nil }
+      let x = 1 - (m[0] * u + m[1] * v + m[2]) / w, y = (m[3] * u + m[4] * v + m[5]) / w
+      pts.append([(x * 10000).rounded() / 10000, (y * 10000).rounded() / 10000])
+    }
+    return pts
   }
 
   func captureOutput(_ output: AVCaptureOutput, didOutput sb: CMSampleBuffer, from connection: AVCaptureConnection) {
@@ -437,9 +483,13 @@ final class Engine: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate {
     let arrived = Date()
     if arrived.timeIntervalSince(lastFrameAt) < 0.9 / fps { return }
     lastFrameAt = arrived
-    if deskCam && !deskFrame(sb, arrived) {
-      if arrived.timeIntervalSince(lastStatus) >= 0.2 { lastStatus = arrived; sendStatus() }
-      return
+    if deskCam {
+      let kind = deskFrame(sb, arrived)
+      if kind != 1 {
+        if kind == 2 { renderSetup(pb) }
+        if arrived.timeIntervalSince(lastStatus) >= 0.2 { lastStatus = arrived; sendStatus() }
+        return
+      }
     }
     frames += 1
     let w = CVPixelBufferGetWidth(pb), h = CVPixelBufferGetHeight(pb)
@@ -533,7 +583,10 @@ final class Engine: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate {
                               "detectMs": (tDetect * 10).rounded() / 10, "renderMs": (tRender * 10).rounded() / 10, "stackMs": (tStack * 10).rounded() / 10, "out": [outW, outH], "frames": frames]
     for (k, v) in track.status(CGFloat(frameW), CGFloat(frameH)) { obj[k] = v }
     for (k, v) in stack.status() { obj[k] = v }
-    if deskCam { obj["desk"] = ["out": deskOut, "valid": deskValid, "starts": deskStarts] }
+    if deskCam {
+      obj["desk"] = ["out": deskOut, "valid": deskValid, "starts": deskStarts, "view": setupView ? "setup" : "desk"]
+      if setupView, let o = deskOutline { obj["outline"] = o }
+    }
     let now = Date()
     if now.timeIntervalSince(lidAt) >= 0.5 { lidAt = now; lidAngle = Lid.shared.angle ?? -1 }
     if lidAngle >= 0 { obj["lid"] = lidAngle }
@@ -544,7 +597,19 @@ final class Engine: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate {
     guard let d = line.data(using: .utf8), let o = (try? JSONSerialization.jsonObject(with: d)) as? [String: Any], let cmd = o["cmd"] as? String else { return }
     queue.async {
       switch cmd {
-      case "quit": self.session.stopRunning(); exit(0)
+      case "quit":
+        if self.deskCam, self.setupView, let d = self.device { DeskCam.setMode(d, 2) }   // as Apple's app does: leave the camera on the desk
+        self.session.stopRunning(); exit(0)
+      case "view":   // "setup": the camera's set-up picture, for the start screen; "desk": Start Desk View
+        let want = (o["v"] as? String) == "setup"
+        if self.deskCam, want != self.setupView, let d = self.device {
+          self.setupView = want; self.deskOut = 0
+          self.track.unlock(); self.stack.reset()
+          DeskCam.setMode(d, want ? 1 : 2)
+          self.viewAsked = Date(); self.deskAsked = Date()
+          if !want { self.deskStarts += 1; log("Desk View started: asked for from the start screen") }
+        }
+        self.sendStatus()
       case "reset": self.track.unlock(); self.stack.reset()
       case "corners":   // the page's corners as the user placed them: 0–1 of the frame, origin top-left; tl, tr, br, bl
         guard let c = o["corners"] as? [[Double]], c.count == 4, c.allSatisfy({ $0.count == 2 }), self.frameW > 0 else { break }
@@ -895,6 +960,62 @@ func dvProbe(_ args: [String]) -> Int32 {
     log("dvprobe \(name): \(p)")
   }
   let only = args.firstIndex(of: "--only").flatMap { $0 + 1 < args.count ? args[$0 + 1] : nil } ?? "all"
+  if only == "homog" {
+    // What is TransformMatrix? Tested as a 3×3 map between the desk picture and the set-up picture in every reading
+    // (which way it maps, which picture counts rows upward, mirrored or not): the set-up thumbnail is resampled
+    // through it and compared with the desk thumbnail. Needs a still desk with something on it, and no other reader.
+    let TW = 160, TH = 120
+    func waitFor(_ type: Int) -> Bool {
+      let t = now()
+      while now() - t < 4 { if (sampler.lastInfo()["OutputType"] as? NSNumber)?.intValue == type { return true }; Thread.sleep(forTimeInterval: 0.05) }
+      return false
+    }
+    func matrix() -> [Double] { ((sampler.lastInfo()["TransformMatrix"] as? [Any]) ?? []).compactMap { ($0 as? NSNumber)?.doubleValue } }
+    _ = DeskCam.setMode(dev, 2); let got2 = waitFor(2); Thread.sleep(forTimeInterval: 0.8)
+    let desk = sampler.snap().t, m2 = matrix()
+    _ = DeskCam.setMode(dev, 1); let got1 = waitFor(1); Thread.sleep(forTimeInterval: 0.8)
+    let setup = sampler.snap().t, m1 = matrix()
+    _ = DeskCam.setMode(dev, 2); _ = waitFor(2)
+    sampler.session.stopRunning()
+    if watchOK { watcher.terminate(); watcher.waitUntilExit() }
+    func inv(_ m: [Double]) -> [Double]? {
+      let a = m[0], b = m[1], c = m[2], d = m[3], e = m[4], f = m[5], g = m[6], h = m[7], i = m[8]
+      let det = a * (e * i - f * h) - b * (d * i - f * g) + c * (d * h - e * g)
+      if abs(det) < 1e-9 { return nil }
+      return [(e * i - f * h) / det, (c * h - b * i) / det, (b * f - c * e) / det, (f * g - d * i) / det, (a * i - c * g) / det, (c * d - a * f) / det,
+              (d * h - e * g) / det, (b * g - a * h) / det, (a * e - b * d) / det]
+    }
+    var rows: [[String: Any]] = []
+    if m1.count == 9, desk.count == TW * TH, setup.count == TW * TH {
+      for useInv in [false, true] {
+        guard let M = useInv ? inv(m1) : m1 else { continue }
+        for bits in 0..<16 {
+          let mirDesk = bits & 1 != 0, upDesk = bits & 2 != 0, mirSet = bits & 4 != 0, upSet = bits & 8 != 0
+          var sa = 0.0, sb = 0.0, saa = 0.0, sbb = 0.0, sab = 0.0, n = 0.0
+          for j in 0..<TH { for i in 0..<TW {
+            var u = (Double(i) + 0.5) / Double(TW), v = (Double(j) + 0.5) / Double(TH)
+            if mirDesk { u = 1 - u }; if upDesk { v = 1 - v }
+            let w = M[6] * u + M[7] * v + M[8]
+            if abs(w) < 1e-9 { continue }
+            var x = (M[0] * u + M[1] * v + M[2]) / w, y = (M[3] * u + M[4] * v + M[5]) / w
+            if mirSet { x = 1 - x }; if upSet { y = 1 - y }
+            if x < 0 || x >= 1 || y < 0 || y >= 1 { continue }
+            let a = Double(desk[j * TW + i]), b = Double(setup[Int(y * Double(TH)) * TW + Int(x * Double(TW))])
+            sa += a; sb += b; saa += a * a; sbb += b * b; sab += a * b; n += 1
+          } }
+          if n < Double(TW * TH) * 0.2 { continue }
+          let va = saa / n - (sa / n) * (sa / n), vb = sbb / n - (sb / n) * (sb / n)
+          let ncc = va > 1e-6 && vb > 1e-6 ? (sab / n - (sa / n) * (sb / n)) / (va * vb).squareRoot() : 0
+          rows.append(["inv": useInv, "mirDesk": mirDesk, "upDesk": upDesk, "mirSet": mirSet, "upSet": upSet, "ncc": r3(ncc), "cover": r3(n / Double(TW * TH))])
+        }
+      }
+    }
+    rows.sort { ($0["ncc"] as? Double ?? 0) > ($1["ncc"] as? Double ?? 0) }
+    out["homog"] = ["got1": got1, "got2": got2, "m1": m1.map { r3($0 * 10) / 10 }, "m2": m2.map { r3($0 * 10) / 10 }, "lid": Lid.shared.angle ?? -1,
+                    "deskMean": r3(probeMean(desk)), "setupMean": r3(probeMean(setup)), "best": Array(rows.prefix(6)), "tried": rows.count]
+    printJSON(out)
+    return 0
+  }
   if only == "kick" {
     // Puts the camera on its set-up picture, as Apple's Desk View app does when it opens, and watches what comes out.
     // With Schemata's capture running in another process, the desk should be back within about a second.
@@ -1143,6 +1264,7 @@ case "capture":
   if let i = args.firstIndex(of: "--device"), i + 1 < args.count { uid = args[i + 1] }
   guard let dev = pickDevice(uid) else { status(["type": "error", "code": "nodevice", "message": "No camera was found."]); exit(4) }
   engine = Engine()
+  engine!.setupView = args.contains("--setup")   // open on the set-up picture (Schemata's start screen)
   func begin() {
     do { try engine!.start(dev) } catch {
       status(["type": "error", "code": "session", "message": error.localizedDescription]); exit(5)

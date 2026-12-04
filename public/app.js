@@ -71,7 +71,7 @@
   var els = {};
 
   function bindEls() {
-    ['frame', 'overlay', 'viewfinder', 'tags', 'cameraMsg', 'cameraMsgText', 'openDeskBtn', 'restartBtn', 'privacyBtn', 'dbg', 'dbgStat', 'dbgGrid', 'dbgForget', 'dbgDefaults', 'setup', 'setupCard', 'setupOutline', 'setupPoly', 'setupHint', 'setupBar', 'setupScore', 'setupUse', 'setupSkip', 'liveHint', 'liveHintText', 'liveHintBtn', 'setupBtn', 'hudStatus', 'hudMode', 'hudBar', 'hudInfo', 'hudStats', 'hudLog', 'zoomBar', 'zoomRange', 'zoomLabel', 'zoomReset',
+    ['frame', 'overlay', 'viewfinder', 'tags', 'cameraMsg', 'cameraMsgText', 'openDeskBtn', 'restartBtn', 'privacyBtn', 'dbg', 'dbgStat', 'dbgGrid', 'dbgForget', 'dbgDefaults', 'setup', 'setupCard', 'setupOutline', 'setupPoly', 'setupHint', 'setupBar', 'setupScore', 'setupUse', 'setupSkip', 'home', 'homeOutline', 'homePoly', 'homeAngle', 'homeAngleRow', 'homeStart', 'homeBtn', 'liveHint', 'liveHintText', 'liveHintBtn', 'setupBtn', 'hudStatus', 'hudMode', 'hudBar', 'hudInfo', 'hudStats', 'hudLog', 'zoomBar', 'zoomRange', 'zoomLabel', 'zoomReset',
       'liveChip', 'liveChipText', 'settingsBtn', 'liveControls', 'frozenControls', 'shutterBtn', 'retakeBtn',
       'resultCard', 'title', 'meta', 'clearBtn', 'undoBtn', 'pngBtn', 'editbar', 'addType', 'addBtn', 'paper', 'errorBox', 'errRetry',
       'inspector', 'inspHint', 'inspComp', 'inspWire', 'popType', 'popId', 'popValue', 'popRole', 'popRotate', 'popDelete', 'wireLabel', 'wireDelete',
@@ -276,7 +276,7 @@
     var c = camera(); if (c) c.send(Object.assign({ cmd: 'set' }, patch));
   }
   function onCamFrame(bytes) {
-    if (!CAM.wanted || state.frozen) return;
+    if (!CAM.wanted || state.frozen || HOME.wait) return;   // HOME.wait: frames of the other picture may still be on their way
     takeFrame(new Blob([bytes], { type: 'image/jpeg' }));   // decoded off the main thread; a frame that arrives while one decodes is dropped
   }
   // A stacked still: the mean of the aligned frames since the page last changed. Reads prefer it to the live
@@ -327,11 +327,19 @@
     if (!s || !CAM.wanted) return;
     if (s.type === 'ready') {
       CAM.status = s; hudLog('camera <b>' + s.device + '</b> <i>' + s.w + '×' + s.h + '</i>'); if (!state.bitmap) cameraMessage('Starting the camera…'); renderDbg();
-      if (!SETUP.done && !state.frozen) openSetup();   // on launch: the page's outline first
       CAM.deskStarts = 0;
+      if (s.deskCam && !HOME.done && !state.frozen) openHome();   // on launch: the start screen, then the page's outline
+      else if (!SETUP.done && !state.frozen) openSetup();
     }
     else if (s.type === 'status') {
-      CAM.status = s; renderDbg(); deskNote(s);
+      CAM.status = s; renderDbg();
+      if (HOME.wait && s.desk && s.desk.view === HOME.wait && s.desk.out === (HOME.wait === 'setup' ? 1 : 2)) {   // the camera has switched over
+        var was = HOME.wait; HOME.wait = '';
+        if (was === 'desk' && !SETUP.done && !state.frozen) openSetup();
+      }
+      if (HOME.open) { renderHome(s); return; }
+      if (HOME.wait) return;
+      deskNote(s);
       if (s.manual && SETUP.manual && SETUP.drag == null) SETUP.manual = null;   // the helper now holds the dragged corners
       renderSetup(s); liveHints(s);
     }
@@ -368,7 +376,7 @@
     state.running = true; state.frames = 0;
     if (!state.bitmap) cameraMessage('Starting the camera…');
     setChip();
-    return c.start({ params: Object.assign(camParams(), SETUP.done ? { warp: SETUP.warp } : {}) }).then(function (r) {
+    return c.start({ setup: !HOME.done, params: Object.assign(camParams(), SETUP.done ? { warp: SETUP.warp } : {}) }).then(function (r) {
       if (!r || !r.ok) camFail((r && r.code) || 'error', '');
     }).catch(function (e) { camFail('error', (e && e.message) || String(e)); });
   }
@@ -377,7 +385,8 @@
   function startSource() {
     var cam = state.source === 'camera';
     setFit(cam);
-    els.setupBtn.hidden = !cam;
+    els.setupBtn.hidden = !cam; els.homeBtn.hidden = !cam;
+    if (!cam && (HOME.open || HOME.wait)) { HOME.open = false; HOME.wait = ''; els.viewfinder.classList.remove('home'); els.home.hidden = true; }
     if (!cam && SETUP.open) { SETUP.open = false; els.setup.hidden = true; els.setupCard.hidden = true; els.hudLog.hidden = false; els.zoomBar.hidden = false; els.shutterBtn.disabled = !els.cameraMsg.hidden; }
     if (cam) { clearTimeout(deskRetry); stopStream(); return startCamera(); }
     stopCamera();
@@ -393,6 +402,45 @@
   // button. A good outline that has held still for a second is taken on its own; a corner can be dragged, and the
   // helper then keeps the dragged corners (sliding them along when the sheet slides). The same rules give a short
   // hint at the top of the live picture when the page drifts.
+  // ----- the start screen: the Desk View camera's own set-up picture (everything it sees, mirrored), which is what
+  // Apple's Desk View app opens on, with the desk's outline from the camera's own numbers and the screen's angle read
+  // live. Nothing is traced or read while it shows: that picture has the room and the person in it. "Start Desk View"
+  // switches the camera to the desk.
+  var HOME = { open: false, done: false, wait: '' };   // wait: 'setup' | 'desk' until the camera reports that picture
+  function openHome(force) {
+    var c = camera(); if (HOME.open || (!force && (!c || state.source !== 'camera' || state.frozen))) return;
+    if (SETUP.open) closeSetup(false);
+    HOME.open = true; HOME.wait = force ? '' : 'setup';
+    if (c) c.send({ cmd: 'view', v: 'setup' });
+    state.zx = 0.5; state.zy = 0.5; setZoom(1); setFit(false);
+    els.viewfinder.classList.add('home'); els.home.hidden = false; els.shutterBtn.disabled = true;
+    renderHome(CAM.status);
+  }
+  function closeHome() {
+    if (!HOME.open) return;
+    HOME.open = false; HOME.done = true; HOME.wait = 'desk';
+    els.viewfinder.classList.remove('home'); els.home.hidden = true;
+    if (state.bitmap) { state.bitmap.close(); state.bitmap = null; }
+    state.frames = 0; els.frame.width = els.frame.width;   // the set-up picture is gone from the screen before the desk arrives
+    setFit(SETUP.done ? SETUP.warp : false);
+    cameraMessage('Starting Desk View…');
+    var c = camera(); if (c) c.send({ cmd: 'view', v: 'desk' });
+    hudLog('Desk View <b>started</b>');
+  }
+  function renderHome(s) {
+    if (!HOME.open) return;
+    var lid = s && s.lid != null ? s.lid : null, far = lid != null && lid > 100;
+    els.homeAngle.textContent = lid == null ? 'Tilt the screen upright so the camera can see your desk.'
+      : far ? 'The screen is at ' + lid + '°. Tilt it toward you, to about 90°, so the camera can see your desk.' : 'The screen is at ' + lid + '°: good.';
+    els.homeAngleRow.classList.toggle('warn', far); els.homeAngleRow.classList.toggle('ok', lid != null && !far);
+    els.homeOutline.classList.toggle('warn', far);
+    var o = s && s.outline, b = state.bitmap, box = els.viewfinder.getBoundingClientRect();
+    if (!o || !b || !box.width) { els.homePoly.setAttribute('points', ''); return; }
+    // the picture covers the window and keeps its bottom edge (where the desk is) in view
+    var sc = Math.max(box.width / b.width, box.height / b.height), dw = b.width * sc, dh = b.height * sc, ox = (box.width - dw) / 2, oy = box.height - dh;
+    els.homeOutline.setAttribute('viewBox', '0 0 ' + box.width + ' ' + box.height);
+    els.homePoly.setAttribute('points', o.map(function (p) { return (ox + p[0] * dw).toFixed(1) + ',' + (oy + p[1] * dh).toFixed(1); }).join(' '));
+  }
   var SETUP = { open: false, done: false, warp: true, steadySince: 0, last: null, manual: null, drag: null, quality: 0, liveHint: '', liveCount: 0, sample: null, sctx: null, sampledAt: 0, light: null };
   function cornersOf(s) { return SETUP.manual || (s && s.page && s.corners) || null; }
   function setCamLive(patch) { var c = camera(); if (c) c.send(Object.assign({ cmd: 'set' }, patch)); }   // a change for now, not remembered
@@ -519,9 +567,11 @@
     els.setupUse.addEventListener('click', function () { closeSetup(true); });
     els.setupSkip.addEventListener('click', function () { closeSetup(false); });
     els.setupBtn.addEventListener('click', function () { openSetup(); });
+    els.homeBtn.addEventListener('click', function () { openHome(false); });
+    els.homeStart.addEventListener('click', function () { closeHome(); });
     els.liveHintBtn.addEventListener('click', function () { openSetup(); });
     els.setup.addEventListener('wheel', function (e) { e.stopPropagation(); }, { passive: true });   // no zooming under the outline
-    window.addEventListener('resize', function () { if (SETUP.open) renderSetup(CAM.status); });
+    window.addEventListener('resize', function () { if (SETUP.open) renderSetup(CAM.status); if (HOME.open) renderHome(CAM.status); });
     $$('.setup-handle', els.setup).forEach(function (h) {
       var i = Number(h.dataset.i);
       h.addEventListener('pointerdown', function (e) {
@@ -929,7 +979,7 @@
   }
   function diff(a, b) { var s = 0; for (var i = 0; i < a.length; i++) s += Math.abs(a[i] - b[i]); return s / a.length; }
   function liveTick() {
-    if (!state.frames || state.frozen || !state.running) return;
+    if (!state.frames || state.frozen || !state.running || HOME.open || HOME.wait) return;
     var now = Date.now(), t = thumbOf();
     var motion = LV.last ? diff(t, LV.last) : 99;
     LV.last = t;
@@ -958,7 +1008,7 @@
   // message in the conversation under the schematic (an answer, or a change to the schematic). A read's result
   // replaces the schematic; a chat change does too, keeping the layout as it is.
   function scan(opts) {
-    if (state.busy) return Promise.resolve();
+    if (state.busy || HOME.open || HOME.wait) return Promise.resolve();   // the start screen's picture is never read
     var s = sourcePicture(); if (!s && !state.capture) return Promise.resolve();
     var shot;
     if (opts.chat || opts.frozen) {
@@ -1187,7 +1237,7 @@
 
   // ---------- freeze → edit, back to live
   function freeze() {
-    if (state.frozen || !state.frames || SETUP.open) return;
+    if (state.frozen || !state.frames || SETUP.open || HOME.open || HOME.wait) return;
     state.frozen = true;
     els.zoomBar.hidden = true; hudLog('■ frozen · edit mode');
     els.liveControls.hidden = true; els.frozenControls.hidden = false;
@@ -1671,7 +1721,7 @@
     if (desktop) desktop.getSettings().then(function (st) { state.source = st.capture || 'camera'; CAM.device = st.camera || ''; startSource(); }).catch(function () { startSource(); });
     else startSource();
     // Test hook: feed frames from a canvas or image when there is no Desk View (dev server in a browser).
-    window.__cs = { feed: function (src) { state.running = true; takeFrame(src); }, state: state, cam: CAM, setFit: setFit, SETUP: SETUP, openSetup: openSetup, closeSetup: closeSetup, status: function (s) { CAM.status = s; renderSetup(s); liveHints(s); }, scanNow: function () { return scan({ live: true, thumb: thumbOf() }); }, LV: LV, TR: TR, describe: describe, setWords: setWords, renderPng: function () { var d = Schematic.render(state.circuit); return svgToPng(d.svg, d.width, d.height, 2, state.description && els.descInPng.checked ? notesText() : ''); }, ask: function (t) { els.askInput.value = t; askAI(); } };
+    window.__cs = { feed: function (src) { state.running = true; takeFrame(src); }, state: state, cam: CAM, setFit: setFit, SETUP: SETUP, HOME: HOME, openHome: openHome, closeHome: closeHome, renderHome: renderHome, openSetup: openSetup, closeSetup: closeSetup, status: function (s) { CAM.status = s; renderSetup(s); liveHints(s); }, scanNow: function () { return scan({ live: true, thumb: thumbOf() }); }, LV: LV, TR: TR, describe: describe, setWords: setWords, renderPng: function () { var d = Schematic.render(state.circuit); return svgToPng(d.svg, d.width, d.height, 2, state.description && els.descInPng.checked ? notesText() : ''); }, ask: function (t) { els.askInput.value = t; askAI(); } };
   }
 
   document.addEventListener('DOMContentLoaded', init);

@@ -26,6 +26,12 @@ with the right values in 10–16 s, medium took about 30 s, and Sonnet misread a
 
 ## Using it
 
+0. **Start screen.** Schemata opens on the camera's own set-up picture, the one Apple's Desk View app opens
+   on: everything the camera sees, over the whole window, with a white outline around the part of the desk
+   that Desk View will show, three steps (move the Mac back, stand the screen upright with its angle read
+   live, lay the page inside the outline) and a **Start Desk View** button. Nothing is traced or sent to
+   be read while this screen shows, since the picture has the room and you in it. The **Desk** button
+   beside the zoom brings it back.
 1. **Live Desk View.** Put the paper on the desk in front of the Mac. Schemata runs the Mac's
    Desk View camera itself (the same top-down picture Apple's Desk View app shows, at its full 1920×1440),
    finds the sheet of paper in it and shows that sheet flattened, square-on and lightly sharpened, so the
@@ -251,6 +257,17 @@ quits for that reason), and with `transportLayerAttachmentsDeliveryEnabled` on, 
 after the session starts, reads `OutputType` from each frame, and when one says 1 it drops the frame and
 sets mode 2 again (at most once a second); status carries `desk: {out, valid, starts}`, and the page logs
 "Desk View started by Schemata" when `starts` goes up. The camera works with the Desk View app closed.
+The start screen uses the other picture. `deskview capture --setup` opens on mode 1 and streams it (mirrored,
+1280 px, no page search, no stacking); the command `{"cmd":"view","v":"desk"}` (or `"setup"`) switches, and the
+status says which with `desk.view`. The page drops frames until the status reports the picture it asked for,
+so a set-up frame is never traced or read. The white outline comes from the camera: `TransformMatrix` is a
+3×3 map, row-major, from the desk picture's corners (0 to 1, origin top-left) to the set-up picture, checked
+by resampling one picture through it and comparing with the other (`dvprobe --only homog`: 0.89, against
+0.47 for the next reading that is not its mirror image). The status carries the four mapped corners as
+`outline`; at 96° they fall where Apple's own set-up screen draws its outline. Past about 120° the camera
+stops moving the matrix, which is why the outline stays put while the desk picture goes black.
+`SCHEMATA_SMOKE=desk SCHEMATA_SMOKE_START=4000` waits on the start screen, reports it, presses Start and
+reports the desk (`home` and `camStatus` in `SMOKE_DESK`); without it the check now stays on the start screen.
 The helper also reads the display's hinge angle from the HID sensor some MacBooks have (`lid` in status,
 shown in the ⌥D readout; Apple's guidance for a MacBook is an upright screen), which needs no permission.
 The angle is the one set-up step software cannot do: the camera sits in the screen, and a screen that

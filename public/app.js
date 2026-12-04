@@ -75,7 +75,7 @@
       'settingsBtn', 'liveControls', 'frozenControls', 'shutterBtn', 'retakeBtn',
       'resultCard', 'title', 'meta', 'clearBtn', 'undoBtn', 'pngBtn', 'latexBtn', 'latexDialog', 'latexClose', 'latexAnnotations', 'latexCode', 'latexWarnings', 'latexStatus', 'latexCopy', 'editbar', 'addType', 'addBtn', 'paper', 'errorBox', 'errRetry',
       'inspector', 'inspHint', 'inspComp', 'inspWire', 'popType', 'popId', 'popValue', 'popRole', 'popUnsure', 'popUnsureText', 'popSure', 'popRotate', 'popDelete', 'wireLabel', 'wireDelete',
-      'chat', 'chatLog', 'askbar', 'askInput', 'askBtn', 'problems', 'toast', 'inspLabel', 'popText', 'popSize', 'labelDelete', 'descBox', 'descText', 'descRefresh', 'descInPng', 'descQa', 'descQ', 'descA'].forEach(function (id) { els[id] = document.getElementById(id); });
+      'chat', 'chatLog', 'askbar', 'askInput', 'askBtn', 'problems', 'toast', 'inspLabel', 'popText', 'popSize', 'labelDelete', 'descBox', 'descText', 'descRefresh', 'descStale', 'descInPng', 'descQa', 'descQ', 'descA'].forEach(function (id) { els[id] = document.getElementById(id); });
   }
 
   // ---------- small helpers
@@ -2453,7 +2453,7 @@
     if (!state.frozen || !state.capture || !comps().length) return;
     if (descCtrl) descCtrl.abort();
     var ctrl = descCtrl = new AbortController(), timer = setTimeout(function () { ctrl.abort(); }, 240000);
-    state.describing = true; state.descError = ''; state.descFresh = {};
+    state.describing = true; state.descError = ''; state.descFresh = {}; state.descSig = circuitSig(); state.descStale = false;
     if (again !== true) { state.description = ''; state.question = ''; state.answer = ''; }
     renderDesc(); renderHud();
     hudLog('… writing the notes');
@@ -2473,7 +2473,7 @@
   function notesText() { return plainMath(state.description) + (state.question ? '\n\nQuestion: ' + plainMath(state.question) : '') + (state.answer ? '\n\nAnswer: ' + plainMath(state.answer) : ''); }
   function clearDesc() {
     if (descCtrl) { descCtrl.abort(); descCtrl = null; }
-    state.description = ''; state.question = ''; state.answer = ''; state.descError = ''; state.describing = false; state.descFresh = null;
+    state.description = ''; state.question = ''; state.answer = ''; state.descError = ''; state.describing = false; state.descFresh = null; state.descSig = ''; state.descStale = false;
     renderDesc();
   }
   function renderDesc() {
@@ -2493,6 +2493,9 @@
       else els.descA.innerHTML = writing ? '<span class="spin"></span>Working it out…' : '';
     }
     els.descRefresh.disabled = writing;
+    var stale = !!state.descStale && !writing;
+    els.descBox.classList.toggle('stale', stale); els.descStale.hidden = !stale;
+    els.descRefresh.textContent = stale ? 'Update' : 'Refresh'; els.descRefresh.classList.toggle('primary', stale);
   }
 
   // ---------- the editable schematic
@@ -2635,7 +2638,18 @@
     var html = types.map(function (t) { return '<option value="' + t + '">' + typeLabel(t) + '</option>'; }).join('');
     if (sel.innerHTML !== html) sel.innerHTML = html;
   }
-  function changed() { renderPaper(); renderMeta(); }
+  function changed() { renderPaper(); renderMeta(); descCheck(); }
+  // What the notes depend on: the parts, their values and the wires (not where things sit on the page).
+  function circuitSig() {
+    var cs = comps().map(function (c) { return [c.id, c.type, c.value || ''].join('|'); }).sort();
+    var ws = wires().map(function (w) { var a = String(w.from), b = String(w.to); return a < b ? a + '>' + b : b + '>' + a; }).sort();
+    return cs.join(';') + '#' + ws.join(';');
+  }
+  // After a hand edit that changes the circuit, the notes and the worked answer say they are out of date.
+  function descCheck() {
+    var stale = !!(state.frozen && state.descSig && !state.describing && (state.description || state.answer) && circuitSig() !== state.descSig);
+    if (stale !== !!state.descStale) { state.descStale = stale; renderDesc(); }
+  }
 
   function addPart(type) {
     if (!state.circuit) state.circuit = { components: [], wires: [], labels: [] };

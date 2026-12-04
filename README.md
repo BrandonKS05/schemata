@@ -196,7 +196,9 @@ and `window.__cs.TR` the tracer.
 what it is unsure of in a few words ("2k or 7k?", "unit cut off", "diode or LED?"). Such a part is amber: its
 target box says what to check in place of its role, its label on the schematic carries a "?", the header counts
 "N to check", and the inspector shows the note with a **Looks right** button. Typing a value in clears it too.
-Exports (PNG, LaTeX) never show the marks.
+Exports (PNG, LaTeX) never show the marks. The notes' worked answer names any value it had to assume this way.
+After a hand edit that changes the circuit (a part, a value or a wire; not moving things around), the notes dim
+and say so, and their header, pinned at the top, offers **Update** to write them again for the schematic as it is.
 
 **HUD.** Each part comes back with a `role` (two to four words on what it does, shown under its target box, asked for in
 `lib/prompt.js` and part of `CIRCUIT_SCHEMA`), which the inspector and the schematic tooltips show. `Trace.Tracer.features()` in `public/trace.js` finds the skeleton's line

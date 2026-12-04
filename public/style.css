@@ -446,3 +446,9 @@ main.phase-trace .phase-badge, main.phase-trace .vf-zoom { display: none !import
 .insp-unsure[hidden] { display: none; }
 .insp-unsure > span::before { content: 'Check on the paper: '; color: #d9a466; }
 .rc-unsure { display: block; color: #ffc77d; font-size: 10.5px; }
+/* the notes after a hand edit that changed the circuit: dimmed until they are written again */
+.desc.stale .desc-text, .desc.stale .desc-qa { opacity: .55; }
+.desc-stale { font-size: 11.5px; color: #f6c27f; margin-right: auto; margin-left: 10px; }
+.desc-stale[hidden] { display: none; }
+.panel.result:has(.desc.stale) { overflow: clip; }   /* still clipped to the rounded corners, but the header below can stick */
+.desc.stale .desc-h { position: sticky; top: calc(48px + var(--sat));   /* under the sticky top bar */ z-index: 2; background: rgba(30,26,22,.97); box-shadow: 0 6px 12px -8px rgba(0,0,0,.6); }

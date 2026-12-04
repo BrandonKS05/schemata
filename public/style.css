@@ -279,6 +279,8 @@ main { max-width: 1400px; margin: 0 auto; padding: 16px 18px 0; display: grid; g
 .toggle input { margin: 2px 0 0; accent-color: var(--accent); width: 15px; height: 15px; flex: none; }
 .toggle b { display: block; font-size: 13px; font-weight: 500; }
 .toggle small { display: block; color: var(--muted); font-size: 12px; margin-top: 2px; line-height: 1.4; }
+.set-usage { margin: 0 0 4px; font-size: 13px; font-variant-numeric: tabular-nums; }
+.set-small { margin: 0; color: var(--muted); font-size: 12px; line-height: 1.4; }
 .set-keys { margin: 16px 0 4px; font-size: 12.5px; color: var(--muted); }
 .set-keys summary { cursor: pointer; }
 .set-keys dl { display: grid; grid-template-columns: auto 1fr; gap: 4px 14px; margin: 8px 0 0; }

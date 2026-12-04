@@ -1956,6 +1956,40 @@
   }
   // POSTs a request and reads the newline-delimited reply: onEvent gets each event as it arrives, and the promise
   // resolves with the final `done` event (or rejects with the error the server or the connection gave).
+  // ---------- what the API calls cost: tokens from each reply's usage, priced by model (USD per million tokens).
+  // Kept for this session and for today on this computer. A read cancelled midway still costs but reports nothing,
+  // so the tally is a floor.
+  var USAGE_KEY = 'cs.usage';
+  var PRICES = { opus: { in: 4, out: 20, fastIn: 8, fastOut: 40 }, sonnet: { in: 2, out: 10 } };   // Claude Opus 5.5, Sonnet 5.5
+  var USAGE = { session: { calls: 0, tokens: 0, usd: 0, priced: true } };
+  function usageCost(u, model) {
+    var p = /opus-5-5/.test(model || '') ? PRICES.opus : /sonnet-5-5/.test(model || '') ? PRICES.sonnet : null;
+    if (!p) return null;
+    var fast = u.speed === 'fast' && p.fastIn, pin = fast ? p.fastIn : p.in, pout = fast ? p.fastOut : p.out;
+    // cache reads 0.05x and 5-minute cache writes 1.25x the input price on these models
+    return ((u.input || 0) * pin + (u.cache_read || 0) * pin * 0.05 + (u.cache_write || 0) * pin * 1.25 + (u.output || 0) * pout) / 1e6;
+  }
+  function today() { var d = new Date(); return d.getFullYear() + '-' + (d.getMonth() + 1) + '-' + d.getDate(); }
+  function usageDay() {
+    var d = null; try { d = JSON.parse(localStorage.getItem(USAGE_KEY) || 'null'); } catch (e) {}
+    return d && d.day === today() ? d : { day: today(), calls: 0, tokens: 0, usd: 0, priced: true };
+  }
+  function addUsage(u, model) {
+    if (!u || model === 'mock') return;
+    var tokens = (u.input || 0) + (u.output || 0) + (u.cache_read || 0) + (u.cache_write || 0), usd = usageCost(u, model), day = usageDay();
+    [USAGE.session, day].forEach(function (t) { t.calls++; t.tokens += tokens; if (usd == null) t.priced = false; else t.usd += usd; });
+    try { localStorage.setItem(USAGE_KEY, JSON.stringify(day)); } catch (e) {}
+    hudLog('tokens <b>' + tokens.toLocaleString() + '</b>' + (usd != null ? ' · $' + usd.toFixed(3) : ''));
+  }
+  function usageLine(t) {
+    if (!t.calls) return 'nothing yet';
+    var k = t.tokens >= 1e6 ? (t.tokens / 1e6).toFixed(2) + 'M' : t.tokens >= 1e3 ? Math.round(t.tokens / 1e3) + 'k' : String(t.tokens);
+    return t.calls + ' call' + (t.calls === 1 ? '' : 's') + ' · ' + k + ' tokens · ' + (t.priced ? '' : 'at least ') + '$' + t.usd.toFixed(2);
+  }
+  function renderUsage() {
+    var el = $('#setUsage'); if (!el) return;
+    el.textContent = 'This session: ' + usageLine(USAGE.session) + '. Today: ' + usageLine(usageDay()) + '.';
+  }
   function readStream(url, body, signal, onEvent) {
     return fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), signal: signal })
       .then(function (res) {
@@ -1980,6 +2014,7 @@
         return pump().then(function () {
           if (!last) throw new Error('The connection closed before the reply finished. Try again.');
           if (last.type === 'error') throw new Error(last.error || 'Request failed');
+          addUsage(last.usage, last.model);
           return last;
         });
       });
@@ -2775,6 +2810,7 @@
     $('#setNotes').checked = autoNotes();
     $('#setWords').checked = !!state.words;
     var cp = camParams(); $('#setSteady').checked = !!Number(cp.liveStack); $('#setClean').checked = !!Number(cp.clean);
+    renderUsage();
     $('#setVersion').textContent = st.version ? 'Schemata ' + st.version : '';
     var n = $('#settingsNote'); n.hidden = !note; n.textContent = note || '';
   }

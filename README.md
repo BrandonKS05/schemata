@@ -311,6 +311,11 @@ filter (which wipes out ink thinner than about 16 px) and a blur, is divided out
 white, and a gamma (`cleanInk`, 1.5) deepens the ink; `deskview cleantest in.jpg out.jpg` shades a page
 from one side and prints the paper's brightness across it before and after. Both switches are in
 Settings → Camera ("Steady picture", "Clean paper").
+
+Settings → Usage shows what the API calls cost, this session and today (kept on this computer): every reply
+(reads, chat, notes) carries its token usage, priced at list prices (Opus 5.5 $4 / $20, Sonnet 5.5 $2 / $10
+per million tokens, fast mode on Opus $8 / $40, cache reads 0.05× and writes 1.25× the input price). A read
+cancelled midway reports nothing, so the figure is a floor; each reply's tokens also show in the debug log.
 The app sends Claude a freeze at up to 2048 px (JPEG 0.92) and a live read at up to 1600 px (0.88),
 downscaled with high-quality smoothing; a bigger picture costs more image tokens (about 4k at 2048 px
 against 1.6k at the old 1280). `deskview stacktest in.jpg out.jpg` proves the mask and the restart on a

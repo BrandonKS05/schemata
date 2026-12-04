@@ -26,4 +26,5 @@ contextBridge.exposeInMainWorld('schemata', {
   },
   openPrivacy: (pane) => ipcRenderer.invoke('app:openPrivacy', pane),
   savePng: (name, bytes) => ipcRenderer.invoke('files:savePng', name, bytes),
+  exportPdf: (html, landscape) => ipcRenderer.invoke('files:pdf', html, landscape),
 });

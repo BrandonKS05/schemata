@@ -343,6 +343,17 @@ ipcMain.handle('deskview:open', () => new Promise((resolve) => {
 // macOS applies a fresh Screen Recording grant only to a newly started app.
 ipcMain.handle('app:relaunch', () => { cameraStop(); app.relaunch(); app.exit(0); });
 // Live scan auto-save: write the PNG straight into Pictures/Schemata without a dialog per scan.
+// A PDF of the schematic: the page's HTML (the drawing as SVG, its title) printed by a hidden window with no scripts.
+ipcMain.handle('files:pdf', async (event, html, landscape) => {
+  if (typeof html !== 'string' || html.length > 4e6) throw new Error('Nothing to print.');
+  const pdfWin = new BrowserWindow({ show: false, webPreferences: { javascript: false, sandbox: true, contextIsolation: true, nodeIntegration: false } });
+  try {
+    await pdfWin.loadURL('data:text/html;charset=utf-8,' + encodeURIComponent(html));
+    return await pdfWin.webContents.printToPDF({ landscape: !!landscape, pageSize: 'Letter', printBackground: true, margins: { top: 0.6, bottom: 0.6, left: 0.6, right: 0.6 } });
+  } finally {
+    pdfWin.destroy();
+  }
+});
 ipcMain.handle('files:savePng', async (event, name, bytes) => {
   const safe = String(name || 'circuit').replace(/[^a-z0-9_-]/gi, '-').slice(0, 80) || 'circuit';
   const dir = path.join(app.getPath('pictures'), 'Schemata');

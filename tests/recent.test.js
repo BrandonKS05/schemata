@@ -1,0 +1,95 @@
+'use strict';
+
+const assert = require('node:assert/strict');
+const { test } = require('node:test');
+require('../public/recent');
+const { KEY, MAX, read, write, put, unchanged, entry } = globalThis.Recent;
+
+// localStorage as the page has it; `limit` is the most characters it holds before setItem throws, as a full one does
+function store(limit) {
+  const m = new Map();
+  return {
+    getItem: (k) => (m.has(k) ? m.get(k) : null),
+    setItem: (k, v) => { v = String(v); if (limit != null && v.length > limit) throw new Error('QuotaExceededError'); m.set(k, v); },
+    raw: (k) => m.get(k),
+  };
+}
+const d = (id, extra) => Object.assign({ id, title: 'D' + id, at: 0, circuit: { components: [] }, notes: null }, extra);
+const ids = (l) => l.map((x) => x.id);
+
+test('read: the saved list; nothing saved, broken JSON or a non-list read as empty', () => {
+  const s = store();
+  assert.deepEqual(read(s), []);
+  s.setItem(KEY, JSON.stringify([d('a'), d('b')]));
+  assert.deepEqual(ids(read(s)), ['a', 'b']);
+  s.setItem(KEY, '{not json');
+  assert.deepEqual(read(s), []);
+  s.setItem(KEY, JSON.stringify({ a: 1 }));
+  assert.deepEqual(read(s), []);
+  s.setItem(KEY, 'null');
+  assert.deepEqual(read(s), []);
+});
+
+test('put: the drawing goes first, an older copy of it is replaced, at most MAX are kept', () => {
+  let l = [];
+  for (let i = 0; i < MAX + 5; i++) l = put(l, d('n' + i));
+  assert.equal(l.length, MAX);
+  assert.equal(l[0].id, 'n' + (MAX + 4));   // the newest first
+  assert.equal(l[MAX - 1].id, 'n5');         // the 5 oldest dropped
+  l = put(l, d('n10', { title: 'again' }));
+  assert.equal(l.length, MAX);
+  assert.equal(l[0].title, 'again');
+  assert.equal(ids(l).filter((x) => x === 'n10').length, 1);
+  assert.deepEqual(ids(put([d('a'), d('b'), d('c')], d('x'), 2)), ['x', 'a']);
+});
+
+test('put: null entries in a saved list are dropped', () => {
+  assert.deepEqual(ids(put([null, d('a'), null], d('b'))), ['b', 'a']);
+});
+
+test('write: when storage is full, the oldest drawings are dropped, never the newest', () => {
+  const big = (id) => d(id, { circuit: { components: [], pad: 'x'.repeat(1000) } });
+  const list = [big('new'), big('mid'), big('old')];
+  const s = store(JSON.stringify(list.slice(0, 2)).length);   // room for two
+  write(s, list);
+  assert.deepEqual(ids(read(s)), ['new', 'mid']);
+});
+
+test('write: if not even one drawing fits, the saved list is left as it was', () => {
+  const s = store();
+  s.setItem(KEY, JSON.stringify([d('kept')]));
+  const tight = store(10);
+  tight.setItem(KEY, '[]');
+  write(tight, [d('too-big')]);
+  assert.equal(tight.raw(KEY), '[]');
+});
+
+test('unchanged: a reopened drawing gone back to live with nothing new is not saved again', () => {
+  const c = { components: [{ id: 'R1' }] };
+  assert.equal(unchanged(null, JSON.stringify(c), c), true);
+  assert.equal(unchanged(null, JSON.stringify(c), { components: [{ id: 'R2' }] }), false);   // edited since
+  assert.equal(unchanged('id1', JSON.stringify(c), c), false);   // it is its own drawing now
+  assert.equal(unchanged(null, null, c), false);                 // not reopened
+});
+
+test('entry: notes on screen are saved; with none, the ones saved before stay', () => {
+  const notes = { description: 'x', question: 'q', answer: 'a' };
+  assert.deepEqual(entry('a', 'T', 5, {}, notes, null).notes, notes);
+  assert.deepEqual(entry('a', 'T', 5, {}, null, { notes }).notes, notes);
+  assert.equal(entry('a', 'T', 5, {}, null, null).notes, null);
+  assert.equal(entry('a', '', 5, {}, null, null).title, 'Schematic');
+});
+
+// Found while writing these tests; reported before any fix (see the PR).
+test('write: removing the last drawing in the list saves the empty list', { todo: 'bug: write([]) saves nothing, so the last drawing comes back' }, () => {
+  const s = store();
+  write(s, [d('only')]);
+  write(s, []);   // what the ✕ on the only row does
+  assert.deepEqual(read(s), []);
+});
+
+test('read: entries that are not drawings are left out, so the list can still be shown', { todo: 'bug: a null or circuit-less entry makes renderRecent throw' }, () => {
+  const s = store();
+  s.setItem(KEY, JSON.stringify([d('a'), null, { id: 'b' }, 7]));
+  assert.deepEqual(ids(read(s)), ['a']);
+});

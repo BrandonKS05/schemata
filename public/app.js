@@ -2556,28 +2556,23 @@
     els.undoBtn.hidden = !on;
     if (on) renderInspector();
   }
-  // ---------- recent drawings: the last RECENT_MAX schematics (with their notes), kept on this computer so a quit or
+  // ---------- recent drawings: the last Recent.MAX schematics (with their notes), kept on this computer so a quit or
   // Start over loses nothing. The drawing on screen is saved a moment after each read or edit; Start over begins a new one.
-  var RECENT_KEY = 'cs.recent', RECENT_MAX = 20, recentTimer = null;
-  function recentList() { try { var l = JSON.parse(localStorage.getItem(RECENT_KEY) || '[]'); return Array.isArray(l) ? l : []; } catch (e) { return []; } }
-  function recentWrite(list) {
-    for (var n = list.length; n > 0; n--) {   // when storage is full, drop the oldest until it fits
-      try { localStorage.setItem(RECENT_KEY, JSON.stringify(list.slice(0, n))); return; } catch (e) {}
-    }
-  }
+  // The list itself (reading, saving, keeping the newest RECENT_MAX) is public/recent.js.
+  var recentTimer = null;
+  function recentList() { return Recent.read(localStorage); }
+  function recentWrite(list) { Recent.write(localStorage, list); }
   function saveRecentSoon() { clearTimeout(recentTimer); recentTimer = setTimeout(saveRecent, 800); }
   function saveRecent() {
     if (!state.circuit || !comps().length) return;
-    if (!state.drawId && state.forkFrom && state.forkFrom === JSON.stringify(state.circuit)) return;   // gone back to live from a reopened drawing, nothing new yet
+    if (Recent.unchanged(state.drawId, state.forkFrom, state.circuit)) return;   // gone back to live from a reopened drawing, nothing new yet
     state.forkFrom = null;
     if (!state.drawId) state.drawId = Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
     var list = recentList(), old = list.filter(function (x) { return x && x.id === state.drawId; })[0];
-    var item = { id: state.drawId, title: state.title || 'Schematic', at: Date.now(), circuit: copy(state.circuit),
-      // the notes on screen; when there are none (Back to live and Start over clear them) the ones saved before stay
-      notes: state.description ? { description: state.description, question: state.question, answer: state.answer } : (old && old.notes) || null };
-    list = list.filter(function (x) { return x && x.id !== item.id; });
-    list.unshift(item);
-    recentWrite(list.slice(0, RECENT_MAX));
+    // the notes on screen; when there are none (Back to live and Start over clear them) the ones saved before stay
+    var item = Recent.entry(state.drawId, state.title, Date.now(), copy(state.circuit),
+      state.description ? { description: state.description, question: state.question, answer: state.answer } : null, old);
+    recentWrite(Recent.put(list, item, Recent.MAX));
   }
   function openRecent(item) {
     if (state.busy) { toast('Still reading, one moment'); return; }

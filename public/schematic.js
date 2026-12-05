@@ -372,7 +372,10 @@
       var e = splitEndWith(ref, findPart, typeOfPart);
       if (!e) return null;
       var comp = e.part, pin = e.pin;
-      if (e.also) problems.push('Wire end ' + JSON.stringify(ref.trim()) + ' could be ' + comp.id + ' pin ' + pin + ' or part ' + e.also.id + '; read as ' + comp.id + ' pin ' + pin);
+      if (e.also) {   // once per text, however many wires use it
+        var said = 'Wire end ' + JSON.stringify(ref.trim()) + ' could be ' + comp.id + ' pin ' + pin + ' or part ' + e.also.id + '; read as ' + comp.id + ' pin ' + pin;
+        if (problems.indexOf(said) < 0) problems.push(said);
+      }
       var local = PINS[comp.type][pin], r = rot(local, comp.rotation);
       return { comp: comp, pin: pin, key: comp.id + '.' + pin, x: comp.x + r.x, y: comp.y + r.y, d: rotDir(local.d, comp.rotation) };
     }

@@ -2,7 +2,7 @@
 // paper's shape so many adds do not grow the drawing tall.
 // Assumed (on top of tests/freespot.test.js): a part may carry box: { x0, y0, x1, y1 } (absolute, drawing units) covering its
 // symbol and labels; opts.box = { x0, y0, x1, y1 } is the new part's own box relative to its centre; opts.gap (default 2) is the
-// space kept between boxes and from wires; opts.aspect (default 1.5) is the width / height the rows grow toward.
+// space kept between boxes and from wires; opts.aspect (default 1.3) is the width / height the rows grow toward.
 // The new part's box (grown by gap) overlaps no part box and crosses no wire segment. Not covered: the boxes app.js measures
 // from the rendered drawing (checked headless in the PR).
 'use strict';

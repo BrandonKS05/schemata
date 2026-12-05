@@ -257,16 +257,20 @@
       var text = String(p.value == null ? '' : p.value).trim(), amp = 1, freq = 1e3;
       var f = new RegExp(NUM_AC + '\\s*(meg|[kKMG])?\\s*hz\\b', 'i').exec(text);
       var fv = f && +f[1] * (f[2] ? (/^meg$/i.test(f[2]) ? 1e6 : PREFIX[f[2]] != null ? PREFIX[f[2]] : PREFIX[f[2].toLowerCase()]) : 1);
-      if (fv > 0 && isFinite(fv)) freq = fv;
-      else if (text) assumptions.push(p.id + ': no usable frequency in “' + text + '” (a figure in Hz), assumed 1 kHz');
+      var hasF = fv > 0 && isFinite(fv);
+      if (hasF) freq = fv;
       var v = new RegExp(NUM_AC + '\\s*([mkKuµμ])?\\s*v(?:\\s*(pp|p-p|rms|pk|peak|p|ac))?(?![a-z])', 'i').exec(text);
       var vv = v && +v[1] * (v[2] ? PREFIX[v[2]] != null ? PREFIX[v[2]] : PREFIX[v[2].toLowerCase()] : 1), kind = v && (v[3] || '').toLowerCase();
-      if (!text) assumptions.push(p.id + ': no value, assumed 1 V');
-      else if (!(vv > 0 && isFinite(vv))) assumptions.push(p.id + ': no usable amplitude in “' + text + '” (a figure in volts), assumed 1 V');
-      else if (kind === 'rms') { amp = vv * Math.SQRT2; assumptions.push(p.id + ': ' + format(vv, 'V') + ' rms is a ' + format(amp, 'V') + ' peak'); }
+      var hasV = vv > 0 && isFinite(vv), at = format(1, 'V') + ' at ' + format(1e3, 'Hz');
+      // one note for what is missing: both together, or each on its own
+      if (!text) assumptions.push(p.id + ': no value, assumed ' + at);
+      else if (!hasV && !hasF) assumptions.push(p.id + ': no usable amplitude (volts) or frequency (Hz) in “' + text + '”, assumed ' + at);
+      else if (!hasV) assumptions.push(p.id + ': no usable amplitude in “' + text + '” (a figure in volts), assumed ' + format(1, 'V'));
+      if (!hasV) return { amp: amp, freq: freq, freqGiven: hasF };
+      if (kind === 'rms') { amp = vv * Math.SQRT2; assumptions.push(p.id + ': ' + format(vv, 'V') + ' rms is a ' + format(amp, 'V') + ' peak'); }
       else if (kind === 'pp' || kind === 'p-p') { amp = vv / 2; assumptions.push(p.id + ': ' + format(vv, 'V') + ' peak-to-peak is a ' + format(amp, 'V') + ' amplitude'); }
       else amp = vv;
-      return { amp: amp, freq: freq };
+      return { amp: amp, freq: freq, freqGiven: hasF };
     }
     // a power rating written with the value ("1W 10", "10 1/2W", "250mW 1k"): watts, or null when none is readable
     function rating(p) { var w = parseValue(p.value, 'W'); return w > 0 ? w : null; }
@@ -326,7 +330,7 @@
           a = pin(p, '1'); b = pin(p, '2');
           var wave = acSource(p);
           els.push({ kind: 'V', id: p.id, nodes: [a, b], v: 0, ac: wave.amp, freq: wave.freq, pins: ['1', '2'], source: true });
-          assumptions.push(p.id + ': an AC source is 0 V at DC');
+          assumptions.push(p.id + ': an AC source is 0 V at DC; its sine runs at ' + format(wave.freq, 'Hz') + (wave.freqGiven ? '' : ' (none written)'));
           break;
         case 'current_source':
           a = pin(p, '1'); b = pin(p, '2');

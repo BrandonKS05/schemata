@@ -3520,15 +3520,18 @@
   // switches flip and potentiometers turn while the simulation runs
   function renderSimControls(d) {
     var sw = d.parts.filter(function (c) { return c.type === 'switch'; }), pots = d.parts.filter(function (c) { return c.type === 'potentiometer'; });
-    var sig = sw.map(function (c) { return c.id + (state.simOpen[c.id] ? 'o' : 'c'); }).concat(pots.map(function (c) { return c.id; })).join(',');
+    // a switch is as drawn ("open", "off") until the user flips it; the flip is kept in state.simOpen, so a re-render
+    // does not undo it. The simulator applies the same rule (Simulate.drawnOpen), so the button and the result agree.
+    var isOpen = function (c) { return state.simOpen[c.id] != null ? !!state.simOpen[c.id] : Simulate.drawnOpen(c); };
+    var sig = sw.map(function (c) { return c.id + (isOpen(c) ? 'o' : 'c'); }).concat(pots.map(function (c) { return c.id; })).join(',');
     els.simControls.hidden = !sig;
     if (els.simControls.getAttribute('data-sig') === sig) return;   // do not rebuild a slider while it is being dragged
     els.simControls.setAttribute('data-sig', sig);
     els.simControls.innerHTML = '';
     sw.forEach(function (c) {
       var b = document.createElement('button'); b.className = 'btn small';
-      b.textContent = c.id + ': ' + (state.simOpen[c.id] ? 'open' : 'closed');
-      b.addEventListener('click', function () { state.simOpen[c.id] = !state.simOpen[c.id]; renderPaper(); });
+      b.textContent = c.id + ': ' + (isOpen(c) ? 'open' : 'closed');
+      b.addEventListener('click', function () { state.simOpen[c.id] = !isOpen(c); renderPaper(); });
       els.simControls.appendChild(b);
     });
     pots.forEach(function (c) {

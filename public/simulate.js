@@ -19,14 +19,30 @@
   // the value ("1/4W 10k" is a 10 kΩ quarter-watt resistor) and is passed over, not read as its 1 or its 4.
   function parseValue(text, unit) {
     if (text == null) return null;
-    var s = String(text).replace(/[−–]/g, '-').replace(/,/g, '.');
+    var s = String(text).replace(/[−–]/g, '-')
+      // thousands written with dots or commas in two or more groups ("1.000.000", "1,000,000"); one group stays a decimal
+      .replace(/(^|[^\d.,])(\d{1,3})((?:([.,])\d{3})(?:\4\d{3})+)(?![\d.,])/g, function (all, pre, head, groups) { return pre + head + groups.replace(/[.,]/g, ''); })
+      .replace(/,/g, '.');
     // sign; a fraction (numerator, denominator) or a number with an optional exponent; prefix; RKM digits; unit
     var re = new RegExp('([+-]?)\\s*(?:(\\d+)\\s*/\\s*(\\d+)|(\\d*\\.?\\d+(?:[eE][+-]?\\d+)?))\\s*(meg|Meg|MEG|[fpnuµμmkKMGRr])?(\\d+)?\\s*' +
       (unit ? '(?:' + unit + ')' : ''), unit ? 'gi' : 'g');
-    var m;
+    var m, rating = null;
     while ((m = re.exec(s))) {
       var frac = m[2] != null;
       if (frac && !unit) continue;   // a rating beside the value
+      if (!unit) {
+        // with no unit asked for, a tolerance ("5%") is never the value, and a rating ("0.25W", "50V", "2A") is the value
+        // only when nothing else is written
+        var after = s.slice(re.lastIndex);
+        if (/^\s*%/.test(after)) continue;
+        if (/^\s*[WVA](?![A-Za-z])/.test(after)) { if (rating == null) rating = readNumber(m); continue; }
+      }
+      return readNumber(m);
+    }
+    return rating;
+
+    function readNumber(m) {
+      var frac = m[2] != null;
       var n = frac ? +m[2] / +m[3] : parseFloat(m[4]), p = m[5] || '';
       if (frac && +m[3] === 0) return null;
       if (/^meg$/i.test(p)) n *= 1e6;
@@ -36,7 +52,6 @@
       }
       return m[1] === '-' ? -n : n;
     }
-    return null;
   }
 
   var SI = [[1e9, 'G'], [1e6, 'M'], [1e3, 'k'], [1, ''], [1e-3, 'm'], [1e-6, 'µ'], [1e-9, 'n'], [1e-12, 'p']];
@@ -373,6 +388,21 @@
     return seen;
   }
 
+  // Is there a DC path from net `a` to net `b` through anything but open parts, leaving out the element `skip`?
+  function dcPath(net, a, b, skip) {
+    var adj = net.nets.map(function () { return []; });
+    net.els.forEach(function (e) {
+      if (e === skip || e.kind === 'C' || e.kind === 'meter' || e.kind === 'open') return;
+      var n = e.nodes.slice();
+      if (e.kind === 'E') n = [n[0], 0];
+      if (e.kind === 'M') n = [n[0], n[2]];
+      for (var i = 1; i < n.length; i++) { adj[n[0]].push(n[i]); adj[n[i]].push(n[0]); }
+    });
+    var seen = {}, stack = [a];
+    while (stack.length) { var k = stack.pop(); if (k === b) return true; if (seen[k]) continue; seen[k] = true; adj[k].forEach(function (m) { stack.push(m); }); }
+    return false;
+  }
+
   // When there is no DC solution, the two common reasons by name: a voltage source (a battery, a supply, or a part
   // treated as 0 V such as an ammeter or a closed switch) whose two ends are on the same net, or two of them across
   // the same pair of nets. Either leaves the equations with no single answer. '' when neither is the cause.
@@ -477,6 +507,9 @@
         if (r.i > 0.03) warnings.push(e.id + ' carries ' + format(r.i, 'A') + ': most LEDs are rated for 20–30 mA');
         if (r.v < -5) warnings.push(e.id + ' is reverse biased by ' + format(-r.v, 'V') + ': LEDs only stand about 5 V in reverse');
       }
+      // a current source whose current has no way back (an open pin, an open switch in its loop): the solver only finds
+      // an answer through the tiny leak to ground, at an absurd voltage
+      if (e.kind === 'I' && e.i && !dcPath(net, e.nodes[0], e.nodes[1], e)) warnings.push(e.id + ' has nowhere to send its current: its loop is open (an unconnected pin or an open switch), so its voltage is meaningless');
       if (e.kind === 'V' && e.source && Math.abs(e._i) > 2) warnings.push(e.id + ' delivers ' + format(Math.abs(e._i), 'A') + ': is it shorted?');
       if (e.kind === 'R' && e.part === 'b' && Math.abs(r.p) > 0.25) warnings.push(e.id + ' dissipates ' + format(Math.abs(r.p), 'W') + ', more than a small potentiometer can take');
     });

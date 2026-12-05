@@ -88,7 +88,7 @@
   var NO_OPEN = /^(ground|supply|supply_bar|supply_circle|supply_arrow|terminal|node|junction|other)$/;
   var OPTIONAL = { opamp: { vp: true, vn: true }, potentiometer: { w: true } };
   function openPins(parts, connections, PINS) {
-    var wired = {};
+    var wired = Object.create(null);
     connections.forEach(function (c) { wired[c.from] = true; wired[c.to] = true; });
     var out = [];
     parts.forEach(function (p) {
@@ -164,7 +164,7 @@
   function checksOf(c) { return c.unclear ? String(c.unclearBy || '').split(/\s+/).filter(Boolean) : []; }
   function isOurNote(c) { var t = checksOf(c); return t.length > 0 && t.every(function (k) { return k === 'value' || k === 'pins'; }); }
   function recheckNotes(parts, open) {
-    var openBy = {}, out = [];
+    var openBy = Object.create(null), out = [];
     open.forEach(function (o) { openBy[o.id] = o; });
     parts.forEach(function (c) {
       var had = c.unclear || '', by = had ? String(c.unclearBy || '') : '';
@@ -204,11 +204,11 @@
   var PIN_WORD = { b: 'base', c: 'collector', e: 'emitter', g: 'gate', d: 'drain', s: 'source', inn: '− input', inp: '+ input' };
   function andList(a) { return a.length < 2 ? a.join('') : a.slice(0, -1).join(', ') + ' and ' + a[a.length - 1]; }
   function simNotes(components, open, used) {
-    var typeOf = {};
+    var typeOf = Object.create(null);
     components.forEach(function (c) { typeOf[c.id] = c.type; });
     function pinsNot(table) {   // "Q1’s base and U1’s + input are not connected", or ''
       var n = 0, list = open.map(function (o) {
-        var re = table[typeOf[o.id]], pins = re ? o.pins.filter(function (p) { return re.test(p); }) : [];
+        var t = typeOf[o.id], re = Object.prototype.hasOwnProperty.call(table, t) ? table[t] : null, pins = re ? o.pins.filter(function (p) { return re.test(p); }) : [];
         n += pins.length;
         return pins.length ? o.id + '’s ' + andList(pins.map(function (p) { return PIN_WORD[p] || p; })) : '';
       }).filter(Boolean);

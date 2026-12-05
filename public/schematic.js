@@ -284,7 +284,7 @@
     var wires = circuit && Array.isArray(circuit.wires) ? circuit.wires : [];
     var labels = circuit && Array.isArray(circuit.labels) ? circuit.labels : [];
     var problems = [];
-    var byId = {};
+    var byId = Object.create(null);
     var list = [], exportWarnings = [];
     comps.forEach(function (raw, i) {
       if (!raw || typeof raw !== 'object') return;
@@ -299,9 +299,9 @@
       list.push(c);
     });
 
-    var used = {};      // id -> { pin: true }
-    var counts = {};    // "id.pin" -> wire ends
-    var pinAt = {};     // "id.pin" -> { x, y, comp }
+    var used = Object.create(null);      // id -> { pin: true }
+    var counts = Object.create(null);    // "id.pin" -> wire ends
+    var pinAt = Object.create(null);     // "id.pin" -> { x, y, comp }
     function endpoint(ref) {
       if (typeof ref !== 'string') return null;
       var m = ref.trim().match(/^([^.]+?)(?:\.(.+))?$/);
@@ -323,7 +323,7 @@
       }
       if (a.key === b.key) return;
       [a, b].forEach(function (e) {
-        (used[e.comp.id] = used[e.comp.id] || {})[e.pin] = true;
+        (used[e.comp.id] = used[e.comp.id] || Object.create(null))[e.pin] = true;
         counts[e.key] = (counts[e.key] || 0) + 1;
         pinAt[e.key] = e;
       });
@@ -332,13 +332,13 @@
     });
 
     // nets: union-find over the wire endpoints
-    var parent = {};
+    var parent = Object.create(null);
     function find(k) { while (parent[k] !== k) { parent[k] = parent[parent[k]]; k = parent[k]; } return k; }
     function union(a, b) { parent[a] = parent[a] || a; parent[b] = parent[b] || b; parent[find(a)] = find(b); }
     wireEnds.forEach(function (pair) { union(pair[0].key, pair[1].key); });
     // points that say "connected" by name are one net, as on any schematic: every ground symbol, and supplies,
     // terminals and net labels with the same name (spacing and case aside), whichever symbol draws them
-    var byName = {}, ground = null;
+    var byName = Object.create(null), ground = null;
     list.forEach(function (c) {
       var k = c.id + '.1';
       if (!pinAt[k]) return;   // no wire reaches it: it is on no net
@@ -348,7 +348,7 @@
       if (!name) return;
       if (byName[name]) union(k, byName[name]); else byName[name] = k;
     });
-    var groups = {};
+    var groups = Object.create(null);
     Object.keys(parent).forEach(function (k) { var r = find(k); (groups[r] = groups[r] || []).push(pinAt[k]); });
     var nets = [], n = 0;
     Object.keys(groups).forEach(function (r) {
@@ -468,7 +468,7 @@
     s += '<rect x="' + bodyX + '" y="' + bodyY + '" width="' + bodyW + '" height="' + bodyH + '" rx="24" fill="#e9d7b3" stroke="#b89a66" stroke-width="2"/>';
     s += '<g clip-path="url(#rbody)">';
     bands.forEach(function (b, i) {
-      var col = BAND_COLORS[b];
+      var col = has(BAND_COLORS, b) ? BAND_COLORS[b] : null;
       if (!col) return;
       s += '<rect x="' + xs[Math.min(i, xs.length - 1)] + '" y="' + bodyY + '" width="' + bw + '" height="' + bodyH + '" fill="' + col + '"' + (b === 'white' ? ' stroke="#cfcfcf" stroke-width="1"' : '') + '/>';
     });

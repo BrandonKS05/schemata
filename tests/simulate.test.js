@@ -424,3 +424,70 @@ test('format keeps huge values to three integer digits in G, or uses an exponent
   assert.equal(format(999e9, 'V'), '999 GV');
   assert.equal(format(1e9, 'V'), '1.00 GV');
 });
+
+// ---- a ground part that no wire touches is not a reference (#141) ----
+const loop = (extra, wires = []) => ({
+  components: [c('V1', 'battery', 10, 30, '9 V', 90), c('R1', 'resistor', 30, 10, '1k'), c('R2', 'resistor', 50, 30, '2k', 90), ...extra],
+  wires: [w('V1.1', 'R1.1'), w('R1.2', 'R2.1'), ...wires],
+});
+
+test('an unwired ground: voltages are measured from the first source\'s minus side', () => {
+  const r = run(loop([c('GND1', 'ground', 70, 50)], [w('R2.2', 'V1.2')]));
+  assert.ok(r.ok);
+  // R1 + R2 = 3k across 9 V: 3 mA, V1+ = 9 V, the middle = 9 - 3 = 6 V, V1- = 0 V
+  near(netV(r, 'V1.2'), 0, 1e-3, 'V1 minus');
+  near(netV(r, 'V1.1'), 9, 1e-3, 'V1 plus');
+  near(netV(r, 'R1.2'), 6, 1e-3, 'middle');
+  near(r.parts.R1.i, 3e-3, 1e-6, 'current');
+  r.nets.filter(n => n.pins.length).forEach(n => assert.equal(n.floating, false, n.name + ' is not floating'));
+});
+
+test('an unwired ground is named in a warning', () => {
+  const r = run(loop([c('GND1', 'ground', 70, 50)], [w('R2.2', 'V1.2')]));
+  const ws = r.warnings.filter(x => /GND1/.test(x));
+  assert.equal(ws.length, 1, JSON.stringify(r.warnings));
+  assert.match(ws[0], /not connected/i);
+  assert.match(ws[0], /V1/);
+});
+
+test('a ground wired to nothing that has a source on it is also not the reference', () => {
+  // GND1 is wired, but only to a lone resistor that has no DC path to the battery loop
+  const r = run({
+    components: [c('V1', 'battery', 10, 30, '9 V', 90), c('R1', 'resistor', 30, 10, '1k'), c('R2', 'resistor', 50, 30, '2k', 90), c('R3', 'resistor', 70, 10, '1k'), c('GND1', 'ground', 90, 30)],
+    wires: [w('V1.1', 'R1.1'), w('R1.2', 'R2.1'), w('R2.2', 'V1.2'), w('R3.1', 'GND1.1')],
+  });
+  assert.ok(r.ok);
+  near(netV(r, 'V1.2'), 0, 1e-3, 'V1 minus');
+  near(netV(r, 'V1.1'), 9, 1e-3, 'V1 plus');
+  assert.ok(r.warnings.some(x => /GND1/.test(x)), JSON.stringify(r.warnings));
+});
+
+test('a normally grounded circuit is unchanged, with no ground warning (guard)', () => {
+  const r = run(loop([c('GND1', 'ground', 70, 50)], [w('R2.2', 'GND1.1'), w('V1.2', 'GND1.1')]));
+  assert.ok(r.ok);
+  near(netV(r, 'V1.1'), 9, 1e-6, 'V1 plus');
+  near(netV(r, 'R1.2'), 6, 1e-6, 'middle');
+  near(netV(r, 'V1.2'), 0, 1e-9, 'ground');
+  assert.deepEqual(r.warnings.filter(x => /ground|GND/i.test(x)), []);
+});
+
+test('several connected grounds give the same result (guard)', () => {
+  const r = run(loop([c('GND1', 'ground', 70, 50), c('GND2', 'ground', 10, 50)], [w('R2.2', 'GND1.1'), w('V1.2', 'GND2.1')]));
+  assert.ok(r.ok);
+  near(netV(r, 'V1.1'), 9, 1e-6, 'V1 plus');
+  near(netV(r, 'R1.2'), 6, 1e-6, 'middle');
+  assert.deepEqual(r.warnings.filter(x => /ground|GND/i.test(x)), []);
+});
+
+test('a connected ground plus a spare unwired one still measures from the connected ground (guard)', () => {
+  const r = run(loop([c('GND1', 'ground', 70, 50), c('GND2', 'ground', 10, 50)], [w('R2.2', 'GND1.1'), w('V1.2', 'GND1.1')]));
+  assert.ok(r.ok);
+  near(netV(r, 'V1.1'), 9, 1e-6, 'V1 plus');
+  near(netV(r, 'R1.2'), 6, 1e-6, 'middle');
+});
+
+test('a circuit with no ground part at all is unchanged (guard)', () => {
+  const r = run(loop([], [w('R2.2', 'V1.2')]));
+  near(netV(r, 'V1.1'), 9, 1e-6, 'V1 plus');
+  near(netV(r, 'V1.2'), 0, 1e-9, 'V1 minus');
+});

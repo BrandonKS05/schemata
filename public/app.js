@@ -78,7 +78,7 @@
   var els = {};
 
   function bindEls() {
-    ['frame', 'overlay', 'viewfinder', 'tags', 'cameraMsg', 'cameraMsgText', 'openDeskBtn', 'restartBtn', 'privacyBtn', 'dbg', 'dbgStat', 'dbgGrid', 'dbgForget', 'dbgDefaults', 'setup', 'setupCard', 'setupOutline', 'setupPoly', 'setupHint', 'setupBar', 'setupScore', 'setupUse', 'setupSkip', 'home', 'setupFlow', 'sfTitle', 'sfSkip', 'sfScan', 'sfScanStatus', 'sfScanBar', 'sfScanFill', 'sfAlign', 'sfAngle', 'sfHint', 'sfMeter', 'sfMeterFill', 'sfChecks', 'sfBadge', 'sfScene', 'sfHud', 'sfStart', 'sfAnyway', 'homeAngle', 'homeAngleRow', 'homeStart', 'homeBtn', 'homeLid', 'homeLidView', 'homeLidReadout', 'homeDeg', 'homeLidHint', 'homeMeter', 'homeMeterFill', 'phaseBadge', 'readCard', 'rcTitle', 'rcTime', 'rcSteps', 'rcThink', 'rcList', 'rcMini', 'rcFoot', 'fly', 'liveHint', 'liveHintText', 'liveHintBtn', 'setupBtn', 'hudStatus', 'hudMode', 'hudBar', 'hudInfo', 'hudStats', 'hudLog', 'zoomBar', 'zoomRange', 'zoomLabel', 'zoomReset',
+    ['frame', 'overlay', 'viewfinder', 'tags', 'cameraMsg', 'cameraMsgText', 'openDeskBtn', 'restartBtn', 'privacyBtn', 'dbg', 'dbgStat', 'dbgGrid', 'dbgForget', 'dbgDefaults', 'setup', 'setupCard', 'setupOutline', 'setupPoly', 'setupHint', 'setupBar', 'setupScore', 'setupUse', 'setupSkip', 'home', 'setupFlow', 'sfTitle', 'sfSkip', 'sfScan', 'sfScanStatus', 'sfScanCanvas', 'sfScanHud', 'sfPrompt', 'sfArrow', 'sfRing', 'sfLines', 'sfScanBar', 'sfScanFill', 'sfAlign', 'sfAngle', 'sfHint', 'sfMeter', 'sfMeterFill', 'sfChecks', 'sfBadge', 'sfScene', 'sfHud', 'sfStart', 'sfAnyway', 'homeAngle', 'homeAngleRow', 'homeStart', 'homeBtn', 'homeLid', 'homeLidView', 'homeLidReadout', 'homeDeg', 'homeLidHint', 'homeMeter', 'homeMeterFill', 'phaseBadge', 'readCard', 'rcTitle', 'rcTime', 'rcSteps', 'rcThink', 'rcList', 'rcMini', 'rcFoot', 'fly', 'liveHint', 'liveHintText', 'liveHintBtn', 'setupBtn', 'hudStatus', 'hudMode', 'hudBar', 'hudInfo', 'hudStats', 'hudLog', 'zoomBar', 'zoomRange', 'zoomLabel', 'zoomReset',
       'settingsBtn', 'liveControls', 'frozenControls', 'shutterBtn', 'retakeBtn',
       'resultCard', 'title', 'meta', 'clearBtn', 'undoBtn', 'pngBtn', 'svgBtn', 'pdfBtn', 'steadyMark', 'recentBtn', 'recentDialog', 'recentClose', 'recentList', 'recentEmpty', 'latexBtn', 'latexDialog', 'latexClose', 'latexAnnotations', 'latexCode', 'latexWarnings', 'latexStatus', 'latexCopy', 'simBtn', 'spiceBtn', 'simPanel', 'simControls', 'simError', 'simWarn', 'simTable', 'simAssumeBox', 'simAssume', 'editbar', 'addType', 'addBtn', 'paper', 'errorBox', 'errRetry',
       'inspector', 'inspHint', 'inspComp', 'inspWire', 'popType', 'popId', 'popValue', 'popRole', 'popRotate', 'popDelete', 'wireLabel', 'wireDelete',
@@ -445,7 +445,9 @@
     FLOW.f = SetupFlow.create({ checksOk: function () { return FLOW.all; }, reducedMotion: flowReduced() });
     FLOW.align = window.DeskVision && DeskVision.createAlign ? DeskVision.createAlign({}) : null;
     FLOW.scanAt = 0; FLOW.okSince = 0; FLOW.all = false; clearTimeout(FLOW.lockTimer); clearInterval(FLOW.tick); FLOW.tick = setInterval(flowTick, 100);
+    FLOW.opener = document.activeElement && document.activeElement !== document.body ? document.activeElement : null;
     els.viewfinder.classList.add('sflow-open'); els.setupFlow.hidden = false; els.shutterBtn.disabled = true; homeInert(true);
+    scanStart(); els.sfTitle.focus({ preventScroll: true });
     renderFlow(CAM.status);
   }
   function homeInert(on) {   // while the set-up screen covers the window, Tab stays in it: everything around it is inert
@@ -455,8 +457,8 @@
   function closeHome() {
     if (!HOME.open) return;
     HOME.open = false; HOME.done = true; HOME.wait = 'desk';
-    clearTimeout(FLOW.lockTimer); clearInterval(FLOW.tick); FLOW.tick = 0; flowSceneOff();
-    els.viewfinder.classList.remove('sflow-open'); els.setupFlow.hidden = true; homeInert(false);
+    clearTimeout(FLOW.lockTimer); clearInterval(FLOW.tick); FLOW.tick = 0; flowSceneOff(); scanStop();
+    els.viewfinder.classList.remove('sflow-open'); els.setupFlow.hidden = true; homeInert(false); flowRefocus();
     if (state.bitmap) { state.bitmap.close(); state.bitmap = null; }
     state.frames = 0; els.frame.width = els.frame.width;   // the set-up picture is gone from the screen before the desk arrives
     setFit(SETUP.done ? SETUP.warp : false);
@@ -577,7 +579,7 @@
   // during the scan closes it without a hand-off: camFail's own message is what shows.
   // Until DeskVision's scan and checks are in (#144-#148), the scan is a fixed few seconds from the first picture and
   // the checks are the start screen's.
-  var FLOW = { f: null, scanAt: 0, okSince: 0, all: false, lockTimer: 0, tick: 0, align: null, scene: null, label: '', SCAN_MS: 4000, STABLE_MS: 1000, LOCK_MS: 600 };
+  var FLOW = { f: null, scanAt: 0, okSince: 0, all: false, lockTimer: 0, tick: 0, align: null, scene: null, label: '', opener: null, STABLE_MS: 1000, LOCK_MS: 600 };
   function flowReduced() { return !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches); }
   function flowDispatch(ev) {
     if (!FLOW.f || !HOME.open) return;
@@ -591,20 +593,18 @@
     else closeHome();
   }
   function flowHide() {   // the set-up screen off without the hand-off (no camera, or the picture source changed)
-    clearTimeout(FLOW.lockTimer); clearInterval(FLOW.tick); FLOW.tick = 0; flowSceneOff();
+    clearTimeout(FLOW.lockTimer); clearInterval(FLOW.tick); FLOW.tick = 0; flowSceneOff(); scanStop();
     HOME.open = false; HOME.wait = '';
-    els.viewfinder.classList.remove('sflow-open'); els.setupFlow.hidden = true; homeInert(false);
+    els.viewfinder.classList.remove('sflow-open'); els.setupFlow.hidden = true; homeInert(false); flowRefocus();
   }
   function flowTick() {
     if (!HOME.open || !FLOW.f) return;
     var ph = FLOW.f.state().phase, now = Date.now();
-    if (ph === 'scan' && FLOW.scanAt && now - FLOW.scanAt >= FLOW.SCAN_MS) { flowDispatch('scan-done'); return; }
     if (ph === 'align' && !FLOW.align) {
       if (!FLOW.all) FLOW.okSince = 0;
       else if (!FLOW.okSince) FLOW.okSince = now;
       else if (now - FLOW.okSince >= FLOW.STABLE_MS) { flowDispatch('align-locked'); return; }
     }
-    if (ph === 'scan') flowPaint();
   }
   function flowPaint() {   // what changes with the phase
     var st = FLOW.f.state(), ph = st.phase;
@@ -615,15 +615,118 @@
     els.sfScan.hidden = ph !== 'scan'; els.sfAlign.hidden = ph === 'scan';
     if (ph !== 'scan' && !FLOW.scene && window.AlignView) FLOW.scene = AlignView.createScene(els.sfScene, { reducedMotion: st.reducedMotion });
     if (FLOW.scene) FLOW.scene.set({ locked: ph === 'locked' });
-    if (ph === 'scan') {
-      var pct = FLOW.scanAt ? Math.round(clamp((Date.now() - FLOW.scanAt) / FLOW.SCAN_MS, 0, 1) * 100) : 0;
-      els.sfScanFill.style.width = pct + '%'; els.sfScanBar.setAttribute('aria-valuenow', String(pct));
-      var said = FLOW.scanAt ? 'Looking around the room…' : 'Waiting for the camera…';
-      if (els.sfScanStatus.textContent !== said) els.sfScanStatus.textContent = said;
-    }
+    if (ph !== 'scan') scanStop();
     els.sfBadge.hidden = ph !== 'locked';
     els.setupFlow.classList.toggle('locked', ph === 'locked');
     els.sfAnyway.disabled = ph !== 'align';
+  }
+  function flowRefocus() {   // back to what opened the set-up (the Desk button), else the drawing
+    var o = FLOW.opener; FLOW.opener = null;
+    if (o && o.isConnected && !o.closest('[hidden]') && !o.disabled) o.focus({ preventScroll: true });
+    else if (els.paper && !els.paper.closest('[hidden]')) els.paper.focus({ preventScroll: true });
+  }
+  // ----- Room Scan (#150): the set-up picture, darkened, with the mesh DeskVision builds from it, the prompts one at a
+  // time, a HUD of real numbers and typed status lines. Analysis runs on its own clock at most 15 times a second on a
+  // 320 px grey copy, off the paint path; only the current and the previous grey frame are kept. The clock goes on
+  // when frames stop or are dark, so the scan always finishes: every step times out after 2 s.
+  var SCAN = { run: null, mesh: null, snap: null, prev: null, pts: [], tracks: [], size: [320, 240], cv: null, cx: null, thr: null, timer: 0, raf: 0,
+               overlay: null, lastBmp: null, frameAt: 0, times: [], live: {}, shown: null, lines: [], seen: {}, lastPaint: 0, state: null };
+  function scanStart() {
+    scanStop();
+    var DV = window.DeskVision, RV = window.RoomScanView;
+    if (!RV) return;
+    SCAN.run = DV && DV.createScan ? DV.createScan({}) : RV.fallbackScan({});
+    SCAN.thr = RV.throttle(15); SCAN.mesh = null; SCAN.snap = null; SCAN.prev = null; SCAN.pts = []; SCAN.tracks = [];
+    SCAN.lastBmp = null; SCAN.frameAt = Date.now(); SCAN.times = []; SCAN.live = {}; SCAN.shown = null; SCAN.lines = []; SCAN.seen = {}; SCAN.state = null; SCAN.lastPaint = 0;
+    SCAN.overlay = RV.createOverlay(els.sfScanCanvas, { reducedMotion: flowReduced() });
+    SCAN.timer = setInterval(scanStep, 33);
+    SCAN.raf = requestAnimationFrame(scanPaint);
+  }
+  function scanStop() {
+    if (SCAN.timer) clearInterval(SCAN.timer); SCAN.timer = 0;
+    if (SCAN.raf) cancelAnimationFrame(SCAN.raf); SCAN.raf = 0;
+    if (SCAN.overlay) SCAN.overlay.destroy(); SCAN.overlay = null;
+    SCAN.prev = null; SCAN.lastBmp = null; SCAN.pts = []; SCAN.tracks = [];   // no picture kept past the scan
+  }
+  function scanGray() {   // the newest frame as a 320 px grey copy, or null when there is none new
+    var bmp = state.bitmap;
+    if (!bmp || bmp === SCAN.lastBmp || !window.DeskVision) return null;
+    var w = 320, h = Math.max(1, Math.round(bmp.height * 320 / bmp.width));
+    if (!SCAN.cv) { SCAN.cv = document.createElement('canvas'); SCAN.cx = SCAN.cv.getContext('2d', { willReadFrequently: true }); }
+    if (SCAN.cv.width !== w || SCAN.cv.height !== h) { SCAN.cv.width = w; SCAN.cv.height = h; }
+    try { SCAN.cx.drawImage(bmp, 0, 0, w, h); } catch (e) { return null; }
+    SCAN.lastBmp = bmp;
+    return DeskVision.toGray(SCAN.cx.getImageData(0, 0, w, h).data, w, h, 320);
+  }
+  function scanLine(text) { if (SCAN.seen[text] == null) SCAN.seen[text] = Date.now(); }   // when a status line first showed, for its typing
+  function scanLines(st) {   // the scan's status lines and the app's own notes, the newest four
+    var notes = SCAN.lines.map(function (l) { return { text: l, at: SCAN.seen[l] }; });
+    var all = (st.status || []).map(function (l) { scanLine(l); return { text: l, at: SCAN.seen[l] }; }).concat(notes);
+    return all.sort(function (a, b) { return a.at - b.at; }).slice(-4);
+  }
+  function scanNote(text) { if (SCAN.lines.indexOf(text) < 0) { SCAN.lines.push(text); scanLine(text); } }
+  function scanStep() {
+    if (!HOME.open || !FLOW.f || FLOW.f.state().phase !== 'scan' || !SCAN.run) return;
+    var t = Date.now(), DV = window.DeskVision;
+    if (!SCAN.thr.due(t)) return;
+    var inp = { t: t, lidDeg: LID.lid }, g = DV ? scanGray() : null;
+    if (g) {
+      SCAN.frameAt = t;
+      var lt = DV.light(g), feats = lt.mean >= 20 ? DV.features(g, { max: 300 }) : [];
+      inp.light = lt; inp.sharpness = DV.sharpness(g);
+      if (SCAN.prev && SCAN.prev.w === g.w && SCAN.prev.h === g.h && SCAN.pts.length) { SCAN.tracks = DV.track(SCAN.prev, g, SCAN.pts); inp.motion = DV.motion(SCAN.tracks); }
+      if (!SCAN.mesh || SCAN.size[0] !== g.w || SCAN.size[1] !== g.h) { SCAN.mesh = DV.createMesh({ w: g.w, h: g.h }); SCAN.size = [g.w, g.h]; }
+      if (feats.length) SCAN.mesh.add(feats, t);
+      SCAN.snap = SCAN.mesh.snapshot();
+      inp.featureCount = feats.length; inp.mesh = SCAN.snap;
+      inp.lowerThird = feats.filter(function (p) { return p.y > g.h * 2 / 3; }).length;
+      SCAN.pts = feats.slice(0, 120).map(function (p) { return { x: p.x, y: p.y }; });
+      SCAN.prev = g;
+      if (lt.mean < 50) scanNote('> low light — continuing');
+      SCAN.times.push(t);
+      SCAN.live = { light: lt, sharpness: inp.sharpness, featureCount: feats.length, motion: inp.motion || SCAN.live.motion, mesh: { vertices: SCAN.snap.vertices.length, triangles: SCAN.snap.triangles.length } };
+    } else if (t - SCAN.frameAt > 1000) scanNote('> no picture — continuing');
+    SCAN.times = SCAN.times.filter(function (x) { return t - x < 1000; });
+    SCAN.run.update(inp);
+    var st = SCAN.run.state();
+    SCAN.state = st;
+    if (st.step === 'done') flowDispatch('scan-done');
+  }
+  function scanPaint(now) {
+    SCAN.raf = 0;
+    if (!HOME.open || !FLOW.f || FLOW.f.state().phase !== 'scan') return;
+    var RV = window.RoomScanView, reduced = FLOW.f.state().reducedMotion, st = SCAN.state || {};
+    if (!reduced || now - SCAN.lastPaint >= 1000) {   // reduced motion: the mesh redrawn at most once a second
+      SCAN.lastPaint = now;
+      SCAN.overlay.paint({ bitmap: state.bitmap, w: SCAN.size[0], h: SCAN.size[1], mesh: SCAN.snap, t: now,
+                           brackets: RV.brackets(SCAN.tracks, 4) });
+    }
+    // the HUD: real values, easing toward the newest unless motion is reduced
+    var L = SCAN.live, target = { lux: L.light ? L.light.mean : null, sharp: L.sharpness, feat: L.featureCount, mag: L.motion ? L.motion.mag : null,
+                                  v: L.mesh ? L.mesh.vertices : null, tr: L.mesh ? L.mesh.triangles : null, fps: SCAN.times.length, scan: st.progress,
+                                  pitch: st.deskPlane ? st.deskPlane.pitchDeg : null, conf: st.deskPlane ? st.deskPlane.conf : null };
+    var e = SCAN.shown || (SCAN.shown = {});
+    Object.keys(target).forEach(function (k) {
+      var v = target[k];
+      e[k] = v == null ? null : reduced || e[k] == null ? v : e[k] + (v - e[k]) * 0.25;
+    });
+    var rows = RV.hud({ light: e.lux == null ? null : { mean: e.lux, level: L.light.level }, sharpness: e.sharp, featureCount: e.feat,
+                        motion: e.mag == null ? null : { mag: e.mag, dir: L.motion.dir }, mesh: e.v == null ? null : { vertices: e.v, triangles: e.tr },
+                        fps: e.fps, progress: e.scan, deskPlane: e.pitch == null ? null : { pitchDeg: e.pitch, conf: e.conf } });
+    if (L.motion && L.motion.agree != null) rows[3].text += ' ' + Math.round(L.motion.agree * 100) + '%';
+    var html = rows.map(function (r) { return '<li>' + escapeHtml(r.text) + '</li>'; }).join('');
+    if (els.sfScanHud.innerHTML !== html) els.sfScanHud.innerHTML = html;
+    // the prompt: one at a time, an arrow and a ring for the step's progress
+    var p = RV.PROMPTS[st.step], said = p ? p.text : st.step === 'done' ? 'Room mapped' : 'Looking around the room…';
+    if (els.sfScanStatus.textContent !== said) els.sfScanStatus.textContent = said;
+    els.sfArrow.textContent = p ? p.arrow : '';
+    els.sfRing.style.strokeDashoffset = String(100 - Math.round((st.stepProgress || 0) * 100));
+    var pct = Math.round(st.progress || 0);
+    els.sfScanFill.style.width = pct + '%'; els.sfScanBar.setAttribute('aria-valuenow', String(pct));
+    // the status lines, typed out (all at once under reduced motion)
+    var t = Date.now(), lines = scanLines(st).map(function (l) { return '<li>' + escapeHtml(reduced ? l.text : RV.typed(l.text, t - l.at)) + '</li>'; }).join('');
+    if (els.sfLines.innerHTML !== lines) els.sfLines.innerHTML = lines;
+    SCAN.raf = requestAnimationFrame(scanPaint);
   }
   function flowSceneOff() { if (FLOW.scene) FLOW.scene.destroy(); FLOW.scene = null; FLOW.label = ''; }
   function flowCheck(key, ok, text) {   // a checklist row: a tick, and words that say the same
@@ -632,7 +735,7 @@
     li.querySelector('.sf-state').textContent = ok ? 'done: ' : 'not yet: ';
     var t = li.querySelector('.sf-text'); if (t.textContent !== text) t.textContent = text;
   }
-  var FLOW_ZONE = [{ x: 0.15, y: 0.1 }, { x: 0.85, y: 0.1 }, { x: 0.85, y: 0.9 }, { x: 0.15, y: 0.9 }];   // the paper's place, in the desk picture
+  var FLOW_ZONE = [{ x: 0.25, y: 0.15 }, { x: 0.75, y: 0.15 }, { x: 0.75, y: 0.85 }, { x: 0.25, y: 0.85 }];   // the paper's place, in the desk picture
   function flowAlignState(camOk, lid, m) {   // DeskVision.createAlign's state (#148), or the same shape from the start screen's checks
     var light = m ? { mean: m.mean, level: m.mean < 50 ? 'dim' : m.mean > 200 ? 'bright' : 'good' } : { mean: null, level: '' };
     if (FLOW.align) {
@@ -3743,7 +3846,7 @@
     if (desktop) desktop.getSettings().then(function (st) { state.source = st.capture || 'camera'; CAM.device = st.camera || ''; startSource(); }).catch(function () { startSource(); });
     else startSource();
     // Test hook: feed frames from a canvas or image when there is no Desk View (dev server in a browser).
-    window.__cs = { feed: function (src) { state.running = true; takeFrame(src); }, state: state, cam: CAM, setFit: setFit, SETUP: SETUP, HOME: HOME, LIVE: LIVE, GATE: GATE, TR: TR, PHASE: PHASE, HOMEK: HOMEK, openHome: openHome, closeHome: closeHome, renderFlow: renderFlow, FLOW: FLOW, flow: flowDispatch, openSetup: openSetup, closeSetup: closeSetup, status: function (s) { CAM.status = s; renderSetup(s); liveHints(s); }, scanNow: function () { return scan({ live: true, thumb: thumbOf() }); }, LV: LV, TR: TR, describe: describe, setWords: setWords, renderPng: function () { var d = Schematic.render(state.circuit); return svgToPng(d.svg, d.width, d.height, 2, state.description && els.descInPng.checked ? notesText() : ''); }, ask: function (t) { els.askInput.value = t; askAI(); }, richText: richText, plainMath: plainMath };
+    window.__cs = { feed: function (src) { state.running = true; takeFrame(src); }, state: state, cam: CAM, setFit: setFit, SETUP: SETUP, HOME: HOME, LIVE: LIVE, GATE: GATE, TR: TR, PHASE: PHASE, HOMEK: HOMEK, openHome: openHome, closeHome: closeHome, renderFlow: renderFlow, FLOW: FLOW, SCAN: SCAN, flow: flowDispatch, openSetup: openSetup, closeSetup: closeSetup, status: function (s) { CAM.status = s; renderSetup(s); liveHints(s); }, scanNow: function () { return scan({ live: true, thumb: thumbOf() }); }, LV: LV, TR: TR, describe: describe, setWords: setWords, renderPng: function () { var d = Schematic.render(state.circuit); return svgToPng(d.svg, d.width, d.height, 2, state.description && els.descInPng.checked ? notesText() : ''); }, ask: function (t) { els.askInput.value = t; askAI(); }, richText: richText, plainMath: plainMath };
   }
 
   document.addEventListener('DOMContentLoaded', init);

@@ -558,6 +558,27 @@ main.phase-scan .viewfinder.sflow-open { height: auto; min-height: 0; }   /* the
 .sflow { position: absolute; inset: 0; z-index: 6; display: flex; flex-direction: column; color: var(--text); --sf: #5FD4E8; --sf-rgb: 95,212,232;
   background: radial-gradient(ellipse 70% 70% at 50% 45%, #10232A, #070C0F); }
 .sflow[hidden] { display: none; }
+.sflow { isolation: isolate; }
+.sflow-title:focus, .sflow-title:focus-visible { outline: none; }   /* focus lands here on open (tabindex -1, not a Tab stop) */
+/* Room Scan (#150): the picture, darkened, under the mesh; the HUD at the left edge, the status lines at the bottom */
+.viewfinder .sflow-scan-canvas { position: absolute; inset: 0; z-index: -1; display: block; width: 100%; height: 100%; }   /* not one of the picture canvases */
+.sflow-scan-hud { position: absolute; left: 20px; top: calc(var(--chrome-h) + 12px); margin: 0; padding: 0; list-style: none; display: grid; gap: 3px; text-align: left;
+  font: 12px/1.35 ui-monospace, "SF Mono", Menlo, monospace; color: rgba(var(--sf-rgb),.95); font-variant-numeric: tabular-nums; text-shadow: 0 0 6px rgba(var(--sf-rgb),.45);
+  background: rgba(5,9,11,.62); padding: 8px 12px; border-radius: 8px; }
+.sflow-lines:empty { display: none; }
+.sflow-lines { position: absolute; left: 20px; bottom: 18px; margin: 0; padding: 0; list-style: none; display: grid; gap: 2px; text-align: left;
+  font: 12px/1.4 ui-monospace, "SF Mono", Menlo, monospace; color: rgba(var(--sf-rgb),.9);
+  background: rgba(5,9,11,.62); padding: 8px 12px; border-radius: 8px; min-width: 260px; }
+.sflow-prompt { position: relative; width: 64px; height: 64px; }
+.sflow-ring { display: block; transform: rotate(-90deg); }
+.sflow-ring circle { fill: none; stroke-width: 3; }
+.sflow-ring .ring-bg { stroke: rgba(var(--sf-rgb),.2); }
+.sflow-ring .ring-fg { stroke: var(--sf); stroke-linecap: round; stroke-dasharray: 100; stroke-dashoffset: 100; }
+.sflow-arrow { position: absolute; inset: 0; display: grid; place-items: center; font-size: 30px; color: var(--sf); }
+.sflow[data-phase="scan"] .sflow-status { font: 600 20px/1.3 inherit; font-family: inherit; color: var(--text); }
+.sflow.reduced .sflow-ring { display: none; }
+.sflow.reduced .sflow-scan-hud { text-shadow: none; }
+@media (max-width: 760px) { .sflow-scan-hud { display: none; } }
 .sflow[data-phase="align"], .sflow[data-phase="locked"] { --sf: var(--amber); --sf-rgb: var(--amber-rgb); background: radial-gradient(ellipse 70% 70% at 50% 45%, #2C231B, var(--espresso)); }
 .sflow-chrome { flex: none; height: var(--chrome-h); display: flex; align-items: center; justify-content: space-between; padding: 0 20px 0 max(20px, var(--chrome-left));
   -webkit-app-region: drag; -webkit-user-select: none; user-select: none; }

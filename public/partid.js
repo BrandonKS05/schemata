@@ -27,8 +27,7 @@
     ((circuit && circuit.wires) || []).forEach(function (w) {
       ['from', 'to'].forEach(function (k) {
         var e = split(w[k]); if (!e || e.id !== oldId) return;
-        var t = String(w[k]).trim();
-        w[k] = newId + t.slice(t.toLowerCase().indexOf(e.id.toLowerCase()) + e.id.length);
+        w[k] = newId + e.tail;   // the pin as written, from the splitter's own match ("ABC.1" names "A B C": no text search)
       });
     });
     ((circuit && circuit.components) || []).forEach(function (c) { if (c && c.id === oldId) c.id = newId; });

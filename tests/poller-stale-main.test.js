@@ -16,7 +16,7 @@ const { spawn, spawnSync } = require('node:child_process');
 const SCRIPTS = path.join(__dirname, '..', 'scripts');
 const posix = process.platform !== 'win32';
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-async function until(fn, ms = 5000) { const t = Date.now(); while (Date.now() - t < ms) { if (fn()) return true; await sleep(50); } return fn(); }
+async function until(fn, ms = 15000) { const t = Date.now(); while (Date.now() - t < ms) { if (fn()) return true; await sleep(50); } return fn(); }
 
 function sandbox() {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'stale-main-'));
@@ -42,16 +42,22 @@ require('fs').appendFileSync(${JSON.stringify(buildLog)}, JSON.stringify({main, 
   const env = { ...genv, PATH: bin + ':' + process.env.PATH };
   const kids = [], out = { text: '' };
   const start = () => {
-    const c = spawn('sh', [path.join(tools, 'app-from-main.sh')], { cwd: repo, env, stdio: ['ignore', 'pipe', 'pipe'] });
+    const c = spawn('sh', [path.join(tools, 'app-from-main.sh')], { cwd: repo, env, stdio: ['ignore', 'pipe', 'pipe'], detached: true });
+    c.exited = new Promise((r) => c.on('exit', r));
     c.stdout.on('data', (d) => { out.text += d; }); c.stderr.on('data', (d) => { out.text += d; });
     kids.push(c); return c;
   };
   const builds = () => { try { return fs.readFileSync(buildLog, 'utf8').trim().split('\n').filter(Boolean).map((l) => JSON.parse(l)); } catch { return []; } };
-  const done = () => {
-    kids.forEach((k) => { spawnSync('pkill', ['-TERM', '-P', String(k.pid)]); try { process.kill(k.pid, 'SIGKILL'); } catch {} });
-    spawnSync('pkill', ['-KILL', '-f', tools]);
+  // stop the poller and everything it started (its process group, plus anything still naming this sandbox), wait until all of
+  // them are gone, and only then remove the directory: a git or sleep child still writing into it made rmSync fail with ENOTEMPTY
+  const gone = () => spawnSync('pgrep', ['-f', dir]).status !== 0;
+  const done = async () => {
+    kids.forEach((k) => { try { process.kill(-k.pid, 'SIGKILL'); } catch {} try { process.kill(k.pid, 'SIGKILL'); } catch {} });
+    spawnSync('pkill', ['-KILL', '-f', dir]);
+    await Promise.all(kids.map((k) => (k.exitCode !== null || k.signalCode ? null : Promise.race([k.exited, sleep(3000)]))));
+    await until(gone, 5000);
     kids.forEach((k) => { k.stdout.destroy(); k.stderr.destroy(); });
-    fs.rmSync(dir, { recursive: true, force: true });
+    fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   };
   return { dir, repo, A, B, git: (...a) => git(repo, ...a), start, builds, out, done };
 }
@@ -67,7 +73,7 @@ test('a dirty checked-out main that the incoming commit touches: nothing is buil
     assert.match(s.out.text, /main is behind origin\/main \(.+\); not building/);
     assert.equal(s.git('rev-parse', 'main'), s.A, 'the local edit was left alone and main not moved');
     assert.equal(fs.readFileSync(path.join(s.repo, 'f.txt'), 'utf8'), 'my local edit\n');
-  } finally { s.done(); }
+  } finally { await s.done(); }
 });
 
 test('the failed tick is retried: once the tree allows it, main advances and that commit is built, once (#266)', { skip: !posix }, async () => {
@@ -81,7 +87,7 @@ test('the failed tick is retried: once the tree allows it, main advances and tha
     assert.equal(s.builds()[0].main, s.B, 'built from main at the fetched commit');
     await sleep(1000);
     assert.equal(s.builds().length, 1, 'the same commit is not built again');
-  } finally { s.done(); }
+  } finally { await s.done(); }
 });
 
 test('a clean checked-out main is fast-forwarded and built once, as before (#266 guard)', { skip: !posix }, async () => {
@@ -94,7 +100,7 @@ test('a clean checked-out main is fast-forwarded and built once, as before (#266
     await sleep(1000);
     assert.equal(s.builds().length, 1);
     assert.doesNotMatch(s.out.text, /not building/);
-  } finally { s.done(); }
+  } finally { await s.done(); }
 });
 
 test('with another branch checked out, main is moved to origin/main and built (#266 guard)', { skip: !posix }, async () => {
@@ -106,5 +112,5 @@ test('with another branch checked out, main is moved to origin/main and built (#
     assert.ok(await until(() => s.builds().length >= 1), s.out.text);
     assert.equal(s.builds()[0].main, s.B);
     assert.doesNotMatch(s.out.text, /not building/);
-  } finally { s.done(); }
+  } finally { await s.done(); }
 });

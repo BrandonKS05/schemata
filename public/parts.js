@@ -12,20 +12,8 @@
   var paper, wrap, card, ring = null, current = null, hovered = null, rendering = false, lastAt = null, byPointer = false;
   var wantFocus = false;   // a part has keyboard focus (kept across redraws)
 
-  function info(g) {   // { id, line, check } from the part's <title>, or null for parts that aren't worth a stop
-    var t = g.querySelector(':scope > title'); if (!t) return null;
-    var lines = t.textContent.split('\n'), head = lines[0].split(' · ');
-    var id = head[0] || g.getAttribute('data-id'), type = head[1] || '', value = head.slice(2).join(' · ');
-    if (/^junction/i.test(type)) return null;
-    if (/^[A-Z][a-z]/.test(type)) type = type.charAt(0).toLowerCase() + type.slice(1);   // "Resistor" -> "resistor"; "LED", "DC source" stay
-    var check = lines.filter(function (l) { return /^Check: /.test(l); })[0] || '';
-    var named = value && type && value.toLowerCase().indexOf(type.toLowerCase()) >= 0;   // "red LED", not "red LED LED"
-    var what = (value ? value + (named ? '' : ' ') : '') + (named ? '' : type);
-    return { id: id, what: what, line: id + ' · ' + what, check: check.replace(/^Check: /, '') };
-  }
-  // "390 Ω", never "390" at a line's end and "Ω" on the next: a number and its unit, joined by a no-break space
-  // (in the card only; the note itself is left as the model wrote it)
-  function glue(t) { return t.replace(/(\d)[ \t]+(?=[pnuµμmkKMG]?(?:Ω|ohms?\b|V\b|A\b|F\b|H\b|W\b|Hz\b|s\b)|%|°)/g, '$1 '); }
+  // { id, what, line, check } for a part, from the <title> app.js gives it (public/partinfo.js); null when not worth a stop
+  function cardInfo(g) { var t = g.querySelector(':scope > title'); return t ? PartInfo.parse(t.textContent, g.getAttribute('data-id')) : null; }
   function parts() { return [].slice.call(paper.querySelectorAll('svg g.comp')).filter(function (g) { return g.__pp; }); }
   function centre(g) { var r = g.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; }
   function byId(id) { return parts().filter(function (g) { return g.getAttribute('data-id') === id; })[0] || null; }
@@ -43,7 +31,7 @@
     var list = [].slice.call(svg.querySelectorAll('g.comp'));
     var stop = null;
     list.forEach(function (g) {
-      var i = info(g); g.__pp = i;
+      var i = cardInfo(g); g.__pp = i;
       if (!i) return;
       g.setAttribute('tabindex', '-1');
       g.setAttribute('role', 'img');
@@ -79,8 +67,8 @@
     ring.setAttribute('x', Math.min(p0.x, p1.x)); ring.setAttribute('y', Math.min(p0.y, p1.y));
     ring.setAttribute('width', Math.abs(p1.x - p0.x)); ring.setAttribute('height', Math.abs(p1.y - p0.y));
     ring.setAttribute('rx', 4 / Math.abs(m.a || 1));
-    card.querySelector('.pp-line').textContent = glue(i.line);
-    var chk = card.querySelector('.pp-check'); chk.textContent = i.check ? 'Check: ' + glue(i.check) : ''; chk.hidden = !i.check;
+    card.querySelector('.pp-line').textContent = PartInfo.glue(i.line);
+    var chk = card.querySelector('.pp-check'); chk.textContent = i.check ? 'Check: ' + PartInfo.glue(i.check) : ''; chk.hidden = !i.check;
     card.hidden = false;
     chk.style.webkitLineClamp = ''; chk.style.lineClamp = '';
     var more = card.querySelector('.pp-more'); more.hidden = true; more.hidden = !(i.check && chk.scrollHeight > chk.clientHeight + 1);   // clamped at 6 lines

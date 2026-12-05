@@ -127,6 +127,7 @@
   var UNIT = '(?:Ω|Ω|[oO]hms?|F|[fF]arads?|H|[hH]enr(?:y|ies))';
   var DOUBLED = new RegExp('^[~≈]?\\s*[\\d.,]+\\s*([pnuµμkKMG])\\1\\s*' + UNIT + '?(?![A-Za-z])');   // "47kk", "10nnF", "4.7kkΩ", "47kkohm"
   var CAP_CODE = /^\d{3}\s*[BCDFGJKMZ](?![A-Za-z])/;   // a capacitor's 3-digit code and tolerance letter: 104K is 100 nF ±10%
+  var CAP_CODE_RATED = /^\d{3}\s*[BCDFGJKMZ]?[\s,/]+\d+(?:\.\d+)?\s*V(?:DC)?$/i;   // the code with a voltage rating after it: "104 50V"
   var OWN = { resistor: 'ohm', capacitor: 'farad', inductor: 'henry', battery: 'volt', 'voltage source': 'volt', 'AC source': 'volt', 'current source': 'amp' };
   var NONE = /(?!)/;   // sources: any prefix can be right (5 mV, 20 mA, 10 kV)
   var BAD_PREFIX = { resistor: /^[pnuµμ]$/, capacitor: /^[kKG]$/, inductor: /^([kKMG]|meg)$/, battery: NONE, 'voltage source': NONE, 'AC source': NONE, 'current source': NONE };   // a capacitor's M is left alone: old drawings write MFD for µF
@@ -135,7 +136,7 @@
   function valueNote(type, value) {
     var kind = KIND[type], v = typeof value === 'string' ? value.trim() : '';
     if (!kind || !v || !/\d/.test(v)) return '';
-    if (kind === 'capacitor' && CAP_CODE.test(v)) return '';
+    if (kind === 'capacitor' && (CAP_CODE.test(v) || CAP_CODE_RATED.test(v))) return '';
     // dot grouping ("1.000.000", "2.200.000 Ω") is thousands, not decimals: read without the dots
     var w = v.replace(/^(\d{1,3})((?:\.\d{3})+)(?![\d.,])/, function (_, a, b) { return a + b.replace(/\./g, ''); });
     var source = OWN[kind] === 'volt' || OWN[kind] === 'amp';   // a source is checked for a wrong unit only

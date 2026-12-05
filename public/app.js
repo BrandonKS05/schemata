@@ -2547,7 +2547,10 @@
       .then(function (last) {
         state.model = last.model || state.model; state.readMs = last.ms || 0;
         if (opts.chat) {
-          turn.a = last.reply || turn.a || (last.changed ? 'Done.' : 'No reply.'); turn.changed = !!(last.changed && last.result); turn.pending = false;
+          var cutChat = CutOff.split(last.reply || turn.a, CutOff.read(last));   // the reply so far, marked as cut off, the note once (#258)
+          turn.a = cutChat.text || (cutChat.note ? '' : last.changed ? 'Done.' : 'No reply.'); turn.cut = cutChat.note;
+          turn.changed = !!(last.changed && last.result); turn.pending = false;
+          if (turn.cut) toast(turn.cut);   // announced once; the line under the reply stays
           state.incoming = null;
           if (turn.changed) { applyResult(last.result, shot, opts); hudLog('✓ schematic changed', 'ok'); toast('Schematic changed'); if (state.frozen && (autoNotes() || state.description)) describe(true); }   // the notes follow the change
           else hudLog('✓ replied · ' + ((last.ms || 0) / 1000).toFixed(1) + ' s', 'ok');
@@ -2561,6 +2564,8 @@
           if (opts.live) { if (careful) { liveFail('No circuit in this picture', 'The model found no circuit inside the box. Put a drawing under the camera and hold it still.'); GATE.blocked = GATE.held || GATE.box; release(); } hudLog('– nothing read in this frame'); if (!comps().length) { els.meta.textContent = 'No circuit in view yet'; keepMeta = true; } return; }
           throw new Error((r.summary && r.kind === 'unclear' ? r.summary + ' ' : '') + 'No circuit could be read from this frame. Lay the paper flat under the camera, zoom in on the drawing and try again.');
         }
+        var cutRead = CutOff.read(last);   // a read cut off keeps its whole parts and wires, with a note in the header (#258)
+        state.readCut = cutRead.truncated ? CutOff.circuitNote(cutRead.note, list.filter(function (x) { return x && !isNet(x); }).length) : '';
         var first = careful && PHASE.now === 'scan';
         if (first) {   // the answer is complete: once the live read has shown all of it, the schematic is drawn
           return liveFinish(r, last.ms).then(function () {
@@ -2583,6 +2588,7 @@
             });
           }).then(function () {
             if (PHASE.now !== 'locked') return;
+            if (state.readCut) toast(state.readCut);
             hudLog('✓ locked · <b>' + comps().filter(function (c) { return !isNet(c); }).length + '</b> parts · <b>' + wires().length + '</b> wires · ' + ((last.ms || 0) / 1000).toFixed(1) + ' s', 'ok');
           });
         }
@@ -2590,6 +2596,7 @@
         applyResult(r, shot, opts);
         hudLog('✓ locked · <b>' + comps().filter(function (c) { return !isNet(c); }).length + '</b> parts · <b>' + wires().length + '</b> wires · ' + ((last.ms || 0) / 1000).toFixed(1) + ' s', 'ok');
         if (opts.frozen) toast('Read in ' + Math.round((last.ms || 0) / 1000) + ' s');
+        if (state.readCut) toast(state.readCut);
       })
       .catch(function (err) {
         var msg = err && err.name === 'AbortError' ? 'The read timed out. Try again.' : (err && err.message) || 'Something went wrong.';
@@ -2768,7 +2775,8 @@
     // public/states.js: "1 part · 1 wire · read 2 min ago"; the "to check" button goes before " · editing", as it always has
     var html = escapeHtml(States.metaLine({ parts: n, wires: wires().length, readAgo: readAgo })) +
       (unsure ? ' · <button class="to-check" type="button" title="Show the next part to check">' + unsure + ' to check</button>' : '') +
-      (state.frozen ? ' · editing' : '');
+      (state.frozen ? ' · editing' : '') +
+      (state.readCut ? '<br><span class="cut-note">' + escapeHtml(state.readCut) + '</span>' : '');
     if (els.meta.innerHTML !== html) els.meta.innerHTML = html;   // unchanged, the button stays put under the pointer
     checksFollow();
   }
@@ -2853,7 +2861,7 @@
     if (state.frozen) retake();   // the frozen photo belongs to the drawing being replaced
     if (CAM.stillWait) { clearTimeout(CAM.stillWait.timer); CAM.stillWait = null; }   // a freeze still waiting for its picture is called off
     state.circuit = ScanMath.dropEmptyLabels(copy(item.circuit)); state.original = ScanMath.dropEmptyLabels(copy(item.circuit)); state.title = item.title; state.drawId = item.id; state.reopened = true;
-    state.sel = null; state.wiring = null; state.readAt = item.at; state.scans = 1; state.layout = null; state.src = {};
+    state.readCut = ''; state.sel = null; state.wiring = null; state.readAt = item.at; state.scans = 1; state.layout = null; state.src = {};
     state.chat = []; renderChat(); els.tags.innerHTML = ''; LV.scanned = null; clearDesc();
     if (item.notes) { state.description = item.notes.description || ''; state.question = item.notes.question || ''; state.answer = item.notes.answer || ''; }
     histReset();
@@ -2907,7 +2915,7 @@
 
   function clearAll() {
     clearTimeout(recentTimer); saveRecent(); state.drawId = null; state.reopened = false;   // the drawing so far stays in Recent
-    state.circuit = null; state.original = null; state.title = ''; state.sel = null; state.wiring = null; state.tags = null; state.scans = 0;
+    state.readCut = ''; state.circuit = null; state.original = null; state.title = ''; state.sel = null; state.wiring = null; state.tags = null; state.scans = 0;
     histReset();
     state.src = {}; state.layout = null; state.chat = []; renderChat();
     els.tags.innerHTML = '';
@@ -3071,7 +3079,7 @@
     if (!list.length) { log.innerHTML = ''; return; }
     log.innerHTML = list.map(function (t) {
       var ai = t.a ? (t.error ? escapeHtml(t.a) : richText(t.a)) : t.pending ? '<span class="spin"></span>Thinking…' : '';
-      return '<div class="msg user">' + escapeHtml(t.q) + '</div><div class="msg ai' + (t.error ? ' bad' : '') + (t.pending && !t.a ? ' busy' : '') + '">' + ai + (t.changed ? '<span class="chg">schematic changed</span>' : '') + '</div>';
+      return '<div class="msg user">' + escapeHtml(t.q) + '</div><div class="msg ai' + (t.error ? ' bad' : '') + (t.pending && !t.a ? ' busy' : '') + '">' + ai + (t.changed ? '<span class="chg">schematic changed</span>' : '') + (t.cut ? '<p class="cut-note">' + escapeHtml(t.cut) + '</p>' : '') + '</div>';
     }).join('');
     log.scrollTop = log.scrollHeight;
   }
@@ -3099,6 +3107,7 @@
     var ctrl = descCtrl = new AbortController(), timer = setTimeout(function () { ctrl.abort(); }, 240000);
     state.describing = true; state.descError = ''; state.descFresh = {}; state.descSig = circuitSig(); state.descStale = false;
     if (again !== true) { state.description = ''; state.question = ''; state.answer = ''; }
+    state.descCut = '';
     renderDesc(); renderHud();
     hudLog('… writing the notes');
     var body = { image: state.capture.dataUrl, mode: 'schematic', want: 'describe', hint: '', circuit: plainCircuit(state.capture.crop), words: state.words, stream: true };
@@ -3109,7 +3118,10 @@
       renderDesc();
     }).then(function (last) {
       if (ctrl !== descCtrl) return;
-      state.description = last.description || ''; state.question = last.question || ''; state.answer = last.answer || ''; saveRecentSoon();
+      var cutDesc = CutOff.read(last), descSplit = CutOff.split(last.description, cutDesc);   // the notes so far, the note once (#258)
+      state.description = descSplit.text; state.question = last.question || ''; state.answer = last.answer || ''; saveRecentSoon();
+      state.descCut = cutDesc.truncated ? cutDesc.note : '';
+      if (state.descCut) toast(state.descCut);
       hudLog(state.answer ? '✓ notes ready · question answered' : '✓ notes ready', 'ok');
     }).catch(function (err) { if (ctrl === descCtrl) state.descError = err && err.name === 'AbortError' ? 'The notes timed out. Try Refresh.' : (err && err.message) || 'Could not write the notes.'; })
       .then(function () { clearTimeout(timer); if (ctrl !== descCtrl) return; descCtrl = null; state.describing = false; state.descFresh = null; renderDesc(); renderHud(); });
@@ -3117,12 +3129,12 @@
   function notesText() { return plainMath(state.description) + (state.question ? '\n\nQuestion: ' + plainMath(state.question) : '') + (state.answer ? '\n\nAnswer: ' + plainMath(state.answer) : ''); }
   function clearDesc() {
     if (descCtrl) { descCtrl.abort(); descCtrl = null; }
-    state.description = ''; state.question = ''; state.answer = ''; state.descError = ''; state.describing = false; state.descFresh = null; state.descSig = ''; state.descStale = false;
+    state.descCut = ''; state.description = ''; state.question = ''; state.answer = ''; state.descError = ''; state.describing = false; state.descFresh = null; state.descSig = ''; state.descStale = false;
     renderDesc();
   }
   function renderDesc() {
-    var manual = state.frozen && !!state.capture && !autoNotes() && comps().length && !state.describing && !state.description && !state.descError;
-    var show = state.frozen && (state.describing || state.description || state.descError || manual);
+    var manual = state.frozen && !!state.capture && !autoNotes() && comps().length && !state.describing && !state.description && !state.descError && !state.descCut;
+    var show = state.frozen && (state.describing || state.description || state.descError || state.descCut || manual);
     els.descBox.hidden = !show; if (!show) return;
     els.descRefresh.textContent = manual ? 'Write' : 'Refresh';
     els.descRefresh.title = manual ? 'Have the AI explain this circuit and work out any question on the page' : 'Write the notes again for the current schematic';
@@ -3135,7 +3147,7 @@
     var writing = state.describing && !state.descError;
     els.descText.classList.toggle('busy', writing && !state.description);
     if (state.descError) els.descText.textContent = state.descError;
-    else if (!state.description) els.descText.innerHTML = '<span class="spin"></span>Describing the picture…';
+    else if (!state.description) els.descText.innerHTML = writing ? '<span class="spin"></span>Describing the picture…' : '';   // cut off before any text: only the note (#258)
     else els.descText.innerHTML = richText(state.description);
     var qa = !!(state.question || state.answer);
     els.descQa.hidden = !qa;
@@ -3146,6 +3158,7 @@
       else els.descA.innerHTML = writing ? '<span class="spin"></span>Working it out…' : '';
     }
     els.descRefresh.disabled = writing;
+    var cutEl = $('.desc .cut-note'); if (cutEl) { cutEl.textContent = state.descCut || ''; cutEl.hidden = !state.descCut || writing || !!state.descError; }
     state.descStale = descIsStale();   // also when the notes finish while the schematic was being edited
     var stale = state.descStale && !writing;
     els.descBox.classList.toggle('stale', stale); els.descStale.hidden = !stale;

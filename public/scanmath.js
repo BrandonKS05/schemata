@@ -88,12 +88,12 @@
   var NO_OPEN = /^(ground|supply|supply_bar|supply_circle|supply_arrow|terminal|node|junction|other)$/;
   var OPTIONAL = { opamp: { vp: true, vn: true }, potentiometer: { w: true } };
   function openPins(parts, connections, PINS) {
-    var wired = {};
+    var wired = Object.create(null);
     connections.forEach(function (c) { wired[c.from] = true; wired[c.to] = true; });
     var out = [];
     parts.forEach(function (p) {
-      if (!PINS[p.type] || NO_OPEN.test(p.type)) return;
-      var open = Object.keys(PINS[p.type]).filter(function (pin) { return !wired[p.id + '.' + pin] && !(OPTIONAL[p.type] && OPTIONAL[p.type][pin]); });
+      if (!Object.prototype.hasOwnProperty.call(PINS, p.type) || NO_OPEN.test(p.type)) return;
+      var open = Object.keys(PINS[p.type]).filter(function (pin) { return !wired[p.id + '.' + pin] && !(Object.prototype.hasOwnProperty.call(OPTIONAL, p.type) && OPTIONAL[p.type][pin]); });
       // a pot wired as a rheostat (the wiper and one end, the other end unused) is complete, either way round
       if (p.type === 'potentiometer' && wired[p.id + '.w'] && open.length === 1) return;
       if (open.length) out.push({ id: p.id, pins: open });
@@ -136,7 +136,7 @@
   function unitOf(u) { return !u ? '' : /^(Ω|Ω|ohms?)$/i.test(u) ? 'ohm' : /^(f|farads?)$/i.test(u) ? 'farad' : /^(v|volts?)$/i.test(u) ? 'volt' : /^(a|amps?)$/i.test(u) ? 'amp' : 'henry'; }
 
   function valueNote(type, value) {
-    var kind = KIND[type], v = typeof value === 'string' ? value.trim() : '';
+    var kind = Object.prototype.hasOwnProperty.call(KIND, type) ? KIND[type] : null, v = typeof value === 'string' ? value.trim() : '';
     if (!kind || !v || !/\d/.test(v)) return '';
     if (kind === 'capacitor' && (CAP_CODE.test(v) || CAP_CODE_RATED.test(v))) return '';
     // dot grouping ("1.000.000", "2.200.000 Ω") is thousands, not decimals: read without the dots
@@ -166,7 +166,7 @@
   function checksOf(c) { return c.unclear ? String(c.unclearBy || '').split(/\s+/).filter(Boolean) : []; }
   function isOurNote(c) { var t = checksOf(c); return t.length > 0 && t.every(function (k) { return k === 'value' || k === 'pins'; }); }
   function recheckNotes(parts, open) {
-    var openBy = {}, out = [];
+    var openBy = Object.create(null), out = [];
     open.forEach(function (o) { openBy[o.id] = o; });
     parts.forEach(function (c) {
       var had = c.unclear || '', by = had ? String(c.unclearBy || '') : '';
@@ -206,11 +206,11 @@
   var PIN_WORD = { b: 'base', c: 'collector', e: 'emitter', g: 'gate', d: 'drain', s: 'source', inn: '− input', inp: '+ input' };
   function andList(a) { return a.length < 2 ? a.join('') : a.slice(0, -1).join(', ') + ' and ' + a[a.length - 1]; }
   function simNotes(components, open, used) {
-    var typeOf = {};
+    var typeOf = Object.create(null);
     components.forEach(function (c) { typeOf[c.id] = c.type; });
     function pinsNot(table) {   // "Q1’s base and U1’s + input are not connected", or ''
       var n = 0, list = open.map(function (o) {
-        var re = table[typeOf[o.id]], pins = re ? o.pins.filter(function (p) { return re.test(p); }) : [];
+        var t = typeOf[o.id], re = Object.prototype.hasOwnProperty.call(table, t) ? table[t] : null, pins = re ? o.pins.filter(function (p) { return re.test(p); }) : [];
         n += pins.length;
         return pins.length ? o.id + '’s ' + andList(pins.map(function (p) { return PIN_WORD[p] || p; })) : '';
       }).filter(Boolean);

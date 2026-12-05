@@ -9,7 +9,7 @@ const Anthropic = require('@anthropic-ai/sdk');
 const { RESULT_SCHEMA, CIRCUIT_SCHEMA, FIRST_READ_SCHEMA, DESCRIBE_SCHEMA, CHAT_SCHEMA } = require('../lib/schema');
 const { SYSTEM_PROMPT, userPrompt } = require('../lib/prompt');
 const { cleanComponent } = require('../lib/values');
-const { normalize, extractJson, parseImage, readBody, asArray, asString } = require('../lib/normalize');
+const { normalize, extractJson, parseImage, readBody, asArray, asString, normComponent, isWire, isObject } = require('../lib/normalize');
 
 // Read per request so the desktop app's settings panel can change them while running.
 const model = () => process.env.CLAUDE_MODEL || 'claude-opus-5-5';
@@ -72,18 +72,29 @@ class JsonArrayTap {
       this.pos = k + this.key.length;                 // the word inside some string: keep looking
     }
     if (this.phase !== 'array') return out;
+    // Every element is read whole, whatever it is (object, array, string, number, null), so a stray `[]` or `"]"`
+    // cannot end the array early; the caller's entry checks decide which elements to send.
     const b = this.buf;
+    const take = (end) => { try { out.push(JSON.parse(b.slice(this.start, end))); } catch {} this.start = -1; };
     for (let i = this.pos; i < b.length; i++) {
       const ch = b[i];
       if (this.start < 0) {
-        if (ch === '{') { this.start = i; this.depth = 1; this.inStr = false; this.esc = false; }
-        else if (ch === ']') { this.phase = 'done'; this.pos = i + 1; return out; }
+        if (ch === ']') { this.phase = 'done'; this.pos = i + 1; return out; }
+        if (ch === ',' || /\s/.test(ch)) continue;
+        this.start = i; this.depth = 0; this.inStr = false; this.esc = false;
+      }
+      if (this.inStr) {
+        if (this.esc) this.esc = false;
+        else if (ch === '\\') this.esc = true;
+        else if (ch === '"') { this.inStr = false; if (this.depth === 0) take(i + 1); }   // a string element ends here
         continue;
       }
-      if (this.inStr) { if (this.esc) this.esc = false; else if (ch === '\\') this.esc = true; else if (ch === '"') this.inStr = false; continue; }
       if (ch === '"') this.inStr = true;
       else if (ch === '{' || ch === '[') this.depth++;
-      else if (ch === '}' || ch === ']') { if (--this.depth === 0) { try { out.push(JSON.parse(b.slice(this.start, i + 1))); } catch {} this.start = -1; } }
+      else if (ch === '}' || ch === ']') {
+        if (this.depth === 0) { take(i); this.phase = 'done'; this.pos = i + 1; return out; }   // "…, 7]": the last element was a bare value
+        if (--this.depth === 0) take(i + 1);
+      } else if (ch === ',' && this.depth === 0) take(i);   // a bare value (number, true, null) ends at the comma
     }
     this.pos = b.length;
     return out;
@@ -210,9 +221,10 @@ module.exports = async (req, res) => {
     if (!wroteStatus) { wroteStatus = true; emit({ type: 'status', phase: 'writing' }); }
     for (const f of taps.strings) { const t = f.tap.feed(delta); if (t) emit({ type: 'text', field: f.field, delta: t }); }
     if (!taps.components) return;
-    for (const c of taps.components.feed(delta)) emit({ type: 'component', component: cleanComponent(c) });
-    for (const w of taps.wires.feed(delta)) emit({ type: 'wire', wire: w });
-    for (const l of taps.labels.feed(delta)) emit({ type: 'label', label: l });
+    // the same entry rules as normalize(), so the live preview never gets what the final result would drop
+    for (const c of taps.components.feed(delta)) { const k = normComponent(c); if (k) emit({ type: 'component', component: k }); }
+    for (const w of taps.wires.feed(delta)) if (isWire(w)) emit({ type: 'wire', wire: w });
+    for (const l of taps.labels.feed(delta)) if (isObject(l)) emit({ type: 'label', label: l });
   };
   const request = (withSchema) => {
     // what to pull out of the text as it streams: the parts and wires of a drawing, the paragraphs of the notes or a reply

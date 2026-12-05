@@ -67,6 +67,7 @@
 html, body { margin: 0; background: var(--bg); color: var(--text); font: 14px/1.45 -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", Inter, Roboto, sans-serif; -webkit-text-size-adjust: 100%; -webkit-font-smoothing: antialiased; }
 body { min-height: 100vh; min-height: 100dvh; padding-bottom: calc(20px + var(--sab)); }
 button, input, select { font: inherit; color: inherit; }
+::placeholder { color: var(--muted); opacity: 1; }   /* the theme's muted text, 4.5:1 or more on any panel and fainter than typed text; Firefox would fade it (#304) */
 button { cursor: pointer; }
 :focus-visible { outline: 2px solid var(--accent-light); outline-offset: 2px; }
 ::selection { background: var(--accent); color: var(--on-accent); }

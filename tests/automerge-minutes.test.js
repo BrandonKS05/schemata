@@ -141,7 +141,10 @@ test('Automerge: hourly schedule, no run per push, and a check run starts it onl
   const on = s.split('\non:\n')[1].split('\npermissions:')[0];
   assert.match(on, /\n  schedule:\n    - cron: '0 \* \* \* \*'/);
   assert.doesNotMatch(on, /synchronize/, 'a push leaves checks running: their completion is the event that matters');
-  assert.match(on, /pull_request_target:\n    types: \[labeled, ready_for_review\]/);
+  // GitHub refuses pull_request_target on public repositories by default (every such run failed at startup once the
+  // repository went public), and a write-token workflow started by pull request events is best avoided there
+  assert.doesNotMatch(on, /pull_request_target/);
+  assert.match(s.split('\non:')[0], /gh workflow run Automerge/, 'the header says how to start it after labelling');
   const jobIf = /\n  merge:\n(?:    .*\n)*?    if: (.+)\n/.exec(s)?.[1] || '';
   assert.match(jobIf, /github\.event_name != 'workflow_run'/);
   assert.match(jobIf, /workflow_run\.conclusion == 'success'/, 'a green check on a branch can make it mergeable');

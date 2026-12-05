@@ -34,8 +34,7 @@ name: Automerge
 # got a runner (Actions refused to start them), or a startup failure. A pull request whose checks really failed is
 # left alone until its owner pushes.
 #
-# Which copy of this file runs: never the pull request's own. workflow_run, pull_request_target, schedule and
-# workflow_dispatch all run the copy on the default branch, so a pull request that edits this file cannot change the
+# Which copy of this file runs: never the pull request's own. workflow_run, schedule and workflow_dispatch all run the copy on the default branch, so a pull request that edits this file cannot change the
 # gate it is judged by. (No step checks out or runs the pull request's code: the job checks out main.)
 #
 # After each merge it dispatches the checks on main that apply to the merged files (a merge made with GITHUB_TOKEN
@@ -47,9 +46,11 @@ name: Automerge
 # What starts it, and what each start does (#307: every job is billed by the whole minute):
 #   - a check run finishing (workflow_run): on a branch only a green one can make a pull request mergeable, and on main
 #     only a red one matters (main-red); any other finished run starts no job (a skipped job costs nothing);
-#   - a pull request labelled automerge or marked ready (pull_request_target); a push is not an event here: it leaves
-#     checks running, and their finishing is;
 #   - every hour (schedule), and by hand (workflow_dispatch): main-red, and the queue in case an event was missed.
+#     Labelling a pull request starts nothing: run `gh workflow run Automerge` after adding the label, or its next check
+#     run (or the hour) picks it up. No pull_request_target: GitHub refuses it on public repositories by default, and
+#     a write-token workflow started by pull request events is best avoided there (#307). A push is not an event
+#     either: it leaves checks running, and their finishing is.
 # Each job is given only what it needs (permissions: {} for the workflow). The decisions are in
 # scripts/automerge-plan.js, run from a checkout of main (tests/automerge-gate*.test.js, automerge-minutes.test.js).
 
@@ -57,8 +58,6 @@ on:
   workflow_run:
     workflows: ['Tests', 'LaTeX exporter', 'Desk helper (macOS)', 'SPICE export']
     types: [completed]
-  pull_request_target:
-    types: [labeled, ready_for_review]
   workflow_dispatch:
   schedule:
     - cron: '0 * * * *'

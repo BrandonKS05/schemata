@@ -775,3 +775,63 @@ test('the SPICE export of the 741 amp is the same deck as with the named pins', 
   const deck = toSpice(render(inverting(PINS741)), 'T');
   assert.match(deck, /^XU1 \S+ \S+ \S+ \S+ \S+ IDEAL_OPAMP/m, 'the X line carries all five nodes');
 });
+
+// ---- a lamp written as volts and amps (#216) ----
+const lampVA = (value, volts) => {
+  const r = run({ components: [c('V1', 'battery', 10, 30, volts, 90), c('L1', 'lamp', 30, 10, value), c('G', 'ground', 30, 50)], wires: [w('V1.1', 'L1.1'), w('L1.2', 'G.1'), w('V1.2', 'G.1')] });
+  assert.ok(r.ok, value);
+  return { r, i: r.parts.L1.i, warns: r.warnings.filter(x => /^L1 /.test(x)), notes: r.assumptions.filter(a => /^L1:/.test(a)) };
+};
+
+test('a lamp "6V 0.3A" is 20 ohm: 300 mA on 6 V, with no 100 ohm fallback note (#216)', () => {
+  const { i, notes, warns } = lampVA('6V 0.3A', '6 V');
+  near(i, 0.3, 1e-9, 'current');
+  assert.deepEqual(notes, []);
+  assert.deepEqual(warns, []);
+});
+
+test('a lamp "2.5V 300mA" is about 8.33 ohm (#216)', () => {
+  const { i } = lampVA('2.5V 300mA', '2.5 V');
+  near(i, 0.3, 1e-9, 'current at its own voltage');
+  near(lampVA('2.5V 300mA', '5 V').i, 0.6, 1e-9, 'twice the voltage, twice the current');
+});
+
+test('other ways of writing V and A read the same (#216)', () => {
+  near(lampVA('6 V, 100 mA', '6 V').i, 0.1, 1e-9, '"6 V, 100 mA"');
+  near(lampVA('1.5V 0.15A', '1.5 V').i, 0.15, 1e-9, '"1.5V 0.15A"');
+  near(lampVA('0.3A 6V', '6 V').i, 0.3, 1e-9, 'amps first');
+});
+
+test('the rating of a V and A lamp is V x A, and the over-rating warning uses it (#216)', () => {
+  // 6 V 0.3 A is 1.8 W; on 12 V it is 20 ohm across 12 V = 7.2 W
+  const { r, warns } = lampVA('6V 0.3A', '12 V');
+  near(r.parts.L1.p, 7.2, 1e-6, 'power');
+  assert.equal(warns.length, 1, JSON.stringify(r.warnings));
+  assert.match(warns[0], /^L1 dissipates/);
+  assert.match(warns[0], /more than its 1\.8 W rating/);
+  const SimRows = require('../public/simrows.js');
+  const circ = [c('V1', 'battery', 10, 30, '12 V', 90), c('L1', 'lamp', 30, 10, '6V 0.3A'), c('G', 'ground', 30, 50)];
+  assert.equal(SimRows.rows(circ, r).find(x => x.id === 'L1').hot, true);
+  assert.deepEqual(lampVA('6V 0.3A', '6 V').warns, [], 'no warning at its own voltage');
+});
+
+test('a lamp with V, W and A that disagree uses W, as now (#216 guard)', () => {
+  // 6 V 5 W is 7.2 ohm, whatever the 0.3 A says
+  const { i } = lampVA('6V 5W 0.3A', '6 V');
+  near(i, 6 / 7.2, 1e-9, 'current');
+});
+
+test('the lamp V and W case is unchanged (#216 guard)', () => {
+  near(lampVA('6V 5W', '6 V').i, 5 / 6, 1e-9, '6V 5W');
+  near(lampVA('12V 5W', '12 V').i, 5 / 12, 1e-9, '12V 5W');
+  near(lampVA('100 Ω', '10 V').i, 0.1, 1e-9, '100 ohm');
+});
+
+test('a lamp with nothing usable keeps the 100 ohm fallback and its note (#216 guard)', () => {
+  for (const value of ['', 'bulb', '0.3A', '6V']) {
+    const { i, notes } = lampVA(value, '6 V');
+    near(i, 0.06, 1e-9, JSON.stringify(value));
+    assert.equal(notes.length, 1, JSON.stringify(value));
+    assert.match(notes[0], /100 Ω/);
+  }
+});

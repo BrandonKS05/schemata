@@ -3150,15 +3150,61 @@
     var e = TYPES.find(function (x) { return x.type === type; });
     return PartId.nextId(state.circuit, e ? e.id : 'X');   // public/partid.js: not an id another part has in any case
   }
-  function freeSpot() {   // an empty place in or under the drawing for a new part, clear of parts, writing and wires (public/freespot.js, #224)
+  // Boxes in drawing units, measured from a rendered schematic: each part's symbol together with its name and value text
+  // (g.comp and its g.lbl), and each line of words (g.free). The SVG draws 10 units to one drawing unit.
+  function svgBoxes(svg) {
+    var out = { parts: {}, words: {} }, screen = svg && svg.getScreenCTM && svg.getScreenCTM();
+    if (!screen) return out;
+    var inv = screen.inverse();
+    $$('g.comp, g.lbl, g.free', svg).forEach(function (g) {
+      var b, m; try { b = g.getBBox(); m = inv.multiply(g.getScreenCTM()); } catch (e) { return; }
+      if (!b || !(b.width || b.height)) return;
+      var xs = [], ys = [];
+      [[b.x, b.y], [b.x + b.width, b.y], [b.x, b.y + b.height], [b.x + b.width, b.y + b.height]].forEach(function (c) {
+        var q = svg.createSVGPoint(); q.x = c[0]; q.y = c[1]; q = q.matrixTransform(m); xs.push(q.x / 10); ys.push(q.y / 10);
+      });
+      var r = { x0: Math.min.apply(null, xs), y0: Math.min.apply(null, ys), x1: Math.max.apply(null, xs), y1: Math.max.apply(null, ys) };
+      var bag = g.classList.contains('free') ? out.words : out.parts, key = g.getAttribute(g.classList.contains('free') ? 'data-l' : 'data-id');
+      var o = bag[key];
+      bag[key] = o ? { x0: Math.min(o.x0, r.x0), y0: Math.min(o.y0, r.y0), x1: Math.max(o.x1, r.x1), y1: Math.max(o.y1, r.y1) } : r;
+    });
+    return out;
+  }
+  // The box a new part of this type takes with its labels, relative to its centre: drawn once off-screen, then kept.
+  var OWN_BOX = {};
+  function newPartBox(type, value, id) {
+    var key = type + '|' + value + '|' + String(id).length;
+    if (OWN_BOX[key]) return OWN_BOX[key];
+    var holder = document.createElement('div'), box = null;
+    holder.style.cssText = 'position:fixed;left:-10000px;top:0;visibility:hidden;pointer-events:none';
+    try {
+      holder.innerHTML = Schematic.render({ components: [{ id: id, type: type, value: value, x: 50, y: 50, rotation: 0, notes: '' }], wires: [], labels: [] }).svg;
+      document.body.appendChild(holder);
+      var r = svgBoxes($('svg', holder)).parts[id];
+      if (r) box = { x0: r.x0 - 50, y0: r.y0 - 50, x1: r.x1 - 50, y1: r.y1 - 50 };
+    } catch (e) { box = null; }
+    holder.remove();
+    if (box) OWN_BOX[key] = box;
+    return box;
+  }
+  // An empty place in or under the drawing for a new part, clear of the parts with their labels, the writing and the
+  // wires; the rows grow toward the paper's shape (public/freespot.js, #224). own: { type, value, id } of the new part.
+  function freeSpot(own) {
     var list = comps(); if (!list.length && !labels().length) return { x: 20, y: 20 };
-    var pts = list.map(function (c) { return { x: c.x, y: c.y }; }).concat(labels().map(function (l) { return { x: +l.x, y: +l.y }; })), segs = [];
+    var seen = svgBoxes($('svg', els.paper)), segs = [];
+    var pts = list.map(function (c) { return { x: c.x, y: c.y, box: seen.parts[c.id] }; })
+      .concat(labels().map(function (l, i) { return { x: +l.x, y: +l.y, box: seen.words[i] }; }));
     try {
       (Schematic.exportGeometry(state.circuit).wires || []).forEach(function (w) {
         for (var i = 1; i < (w.points || []).length; i++) segs.push({ x1: w.points[i - 1].x, y1: w.points[i - 1].y, x2: w.points[i].x, y2: w.points[i].y });
       });
     } catch (e) { segs = []; }   // a drawing the renderer refuses: keep clear of the parts at least
-    return FreeSpot.find(pts, segs, { width: 16 });
+    var pw = els.paper.clientWidth, ph = els.paper.clientHeight;
+    return FreeSpot.find(pts, segs, {
+      width: 16,
+      box: own ? newPartBox(own.type, own.value, own.id) : null,
+      aspect: pw > 0 && ph > 0 ? Math.max(1, Math.min(3, pw / ph)) : undefined,
+    });
   }
   function normRot(r) { var n = Math.round((Number(r) || 0) / 90) * 90; return ((n % 360) + 360) % 360; }
   function rotPt(p, r) {
@@ -3356,8 +3402,9 @@
     if (!state.circuit) state.circuit = { components: [], wires: [], labels: [] };
     if (type === 'wire') { state.wiring = { first: null }; state.sel = null; renderPaper(); return; }
     if (type === 'text') { var sp = freeSpot(); labels().push({ text: 'Text', x: sp.x, y: sp.y, size: 1 }); state.sel = { kind: 'label', i: labels().length - 1 }; changed(); els.popText.focus(); els.popText.select(); return; }
-    var e = TYPES.find(function (x) { return x.type === type; }), spot = freeSpot(), id = nextId(type);
-    comps().push({ id: id, type: type, value: e ? e.value : '', x: spot.x, y: spot.y, rotation: 0, notes: '' });
+    var e = TYPES.find(function (x) { return x.type === type; }), id = nextId(type), value = e ? e.value : '';
+    var spot = freeSpot({ type: type, value: value, id: id });
+    comps().push({ id: id, type: type, value: value, x: spot.x, y: spot.y, rotation: 0, notes: '' });
     state.sel = { kind: 'comp', id: id };
     changed();
   }

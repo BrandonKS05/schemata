@@ -9,6 +9,7 @@ const Anthropic = require('@anthropic-ai/sdk');
 const { RESULT_SCHEMA, CIRCUIT_SCHEMA, FIRST_READ_SCHEMA, DESCRIBE_SCHEMA, CHAT_SCHEMA } = require('../lib/schema');
 const { SYSTEM_PROMPT, userPrompt } = require('../lib/prompt');
 const { cleanComponent } = require('../lib/values');
+const { normalize, extractJson, parseImage, readBody, asArray, asString } = require('../lib/normalize');
 
 // Read per request so the desktop app's settings panel can change them while running.
 const model = () => process.env.CLAUDE_MODEL || 'claude-opus-5-5';
@@ -129,86 +130,6 @@ function send(res, status, body) {
   res.setHeader('Content-Type', 'application/json');
   res.setHeader('Cache-Control', 'no-store');
   res.end(JSON.stringify(body));
-}
-
-function parseImage(image) {
-  if (typeof image !== 'string') return null;
-  const m = image.match(/^data:(image\/(?:jpeg|png|webp|gif));base64,([A-Za-z0-9+/=\s]+)$/);
-  if (!m) return null;
-  return { media_type: m[1], data: m[2].replace(/\s+/g, '') };
-}
-
-function readBody(req) {
-  let body = req.body;
-  if (body === undefined) return null;
-  if (Buffer.isBuffer(body)) body = body.toString('utf8');
-  if (typeof body === 'string') {
-    try { body = JSON.parse(body); } catch { return null; }
-  }
-  return body && typeof body === 'object' ? body : null;
-}
-
-const asArray = (v) => (Array.isArray(v) ? v : []);
-const asString = (v) => (typeof v === 'string' ? v : v == null ? '' : String(v));
-function hasContent(o, keys) {
-  if (!o || typeof o !== 'object') return false;
-  return keys.some((k) => Array.isArray(o[k]) ? o[k].length > 0 : typeof o[k] === 'number' ? o[k] > 0 : !!o[k]);
-}
-// Pull the JSON object out of a text reply, tolerating code fences or stray prose.
-function extractJson(text) {
-  try { return JSON.parse(text); } catch {}
-  const start = text.indexOf('{'), end = text.lastIndexOf('}');
-  if (start === -1 || end <= start) return null;
-  try { return JSON.parse(text.slice(start, end + 1)); } catch { return null; }
-}
-
-// First present key among alternatives the model might have used instead of the documented one.
-const pick = (o, keys, fallback) => {
-  for (const k of keys) if (o && o[k] !== undefined && o[k] !== null && o[k] !== '') return o[k];
-  return fallback;
-};
-const normFact = (f) => (f && typeof f === 'object'
-  ? { label: asString(pick(f, ['label', 'name', 'quantity', 'title'], '')), value: asString(pick(f, ['value', 'result', 'answer'], '')), how: asString(pick(f, ['how', 'formula', 'working', 'derivation', 'explanation', 'method'], '')) }
-  : { label: asString(f), value: '', how: '' });
-const normPart = (p) => (p && typeof p === 'object'
-  ? { ref: asString(pick(p, ['ref', 'refs', 'designator', 'id'], '')), name: asString(pick(p, ['name', 'part', 'type', 'description'], '')), value: asString(pick(p, ['value', 'rating'], '')), qty: Number(pick(p, ['qty', 'quantity', 'count'], 1)) || 1, notes: asString(pick(p, ['notes', 'note'], '')) }
-  : { ref: '', name: asString(p), value: '', qty: 1, notes: '' });
-const normNode = (n) => (n && typeof n === 'object'
-  ? { name: asString(pick(n, ['name', 'net', 'label'], '')), pins: asArray(pick(n, ['pins', 'members', 'connections'], [])).map(asString) }
-  : { name: asString(n), pins: [] });
-function deriveTitle(out) {
-  const t = asString(out.title).trim();
-  if (t) return t;
-  const summary = asString(out.summary).trim();
-  if (summary) { const first = summary.split(/(?<=[.!?])\s/)[0]; return first.length > 70 ? first.slice(0, 67).trimEnd() + '…' : first; }
-  return { schematic: 'Circuit scan', resistor: 'Resistor scan', board: 'Board scan' }[out.kind] || 'Untitled scan';
-}
-
-// Fill in anything the model left out so the client can render without guards.
-function normalize(r) {
-  const out = r && typeof r === 'object' ? r : {};
-  const circuit = out.circuit && typeof out.circuit === 'object' ? out.circuit : {};
-  const analysis = out.analysis && typeof out.analysis === 'object' ? out.analysis : {};
-  return {
-    kind: ['schematic', 'resistor', 'board', 'unclear'].includes(out.kind) ? out.kind : 'unclear',
-    title: deriveTitle(out),
-    summary: asString(out.summary),
-    confidence: typeof out.confidence === 'number' ? Math.max(0, Math.min(1, out.confidence)) : 0,
-    circuit: {
-      components: asArray(circuit.components).map(cleanComponent),   // 'R1 68k' as R1's value: just '68k'
-      wires: asArray(circuit.wires),
-      labels: asArray(circuit.labels),
-    },
-    parts: asArray(out.parts).map(normPart),
-    analysis: {
-      facts: asArray(pick(analysis, ['facts', 'calculations', 'computed'], [])).map(normFact),
-      nodes: asArray(pick(analysis, ['nodes', 'nets'], [])).map(normNode),
-      observations: asArray(analysis.observations).map(asString),
-      warnings: asArray(analysis.warnings).map(asString),
-    },
-    resistor: hasContent(out.resistor, ['bands', 'value_text', 'value_ohms']) ? out.resistor : null,
-    board: hasContent(out.board, ['board_type', 'likely_function', 'identified']) ? out.board : null,
-  };
 }
 
 module.exports = async (req, res) => {

@@ -213,10 +213,15 @@
       var text = String(p.value == null ? '' : p.value).trim();
       var v = parseValue(text, 'V');
       if (v != null && isFinite(v)) return v;
-      var m = /^(?:(\d+)\s*[x×]\s*)?([a-z0-9]+)$/i.exec(text), cell = m && cellVolts(m[2]);
+      // a count is "2x", "2 ×" or "2 " before a cell that starts with a letter ("2 AA"), so "18650" alone is one cell
+      var m = /^(?:(\d+)\s*[x×]\s*|(\d+)\s+(?=[a-z]))?([a-z0-9]+)$/i.exec(text), cell = m && cellVolts(m[3]);
       if (cell != null) {
-        var n = m[1] ? parseInt(m[1], 10) : 1, total = n * cell;
-        assumptions.push(p.id + ': “' + text + '” read as ' + (n > 1 ? n + ' × ' : '') + m[2].toUpperCase() + ' cell' + (n > 1 ? 's' : '') + ' at ' + format(cell, 'V') +
+        var count = m[1] || m[2], n = count ? parseInt(count, 10) : 1, total = n * cell;
+        if (!(n >= 1)) {   // "0xAA": no cells is no battery, not 0 V
+          assumptions.push(p.id + ': “' + text + '” counts no cells, assumed ' + format(fallback, 'V'));
+          return fallback;
+        }
+        assumptions.push(p.id + ': “' + text + '” read as ' + (n > 1 ? n + ' × ' : '') + m[3].toUpperCase() + ' cell' + (n > 1 ? 's' : '') + ' at ' + format(cell, 'V') +
           (n > 1 ? ' each: ' + format(total, 'V') : ''));
         return total;
       }

@@ -324,6 +324,61 @@ test('toSpice writes a "22 PF" capacitor as 22p, not 1u', () => {
   assert.doesNotMatch(deck, /^C\S* \S+ \S+ 1u$/m);
 });
 
+// ---- a power rating written in the value replaces the 1/4 W default (#126) ----
+const powerWarns = (type, value, volts = '5 V') => run({
+  components: [c('V1', 'battery', 10, 30, volts, 90), c('R1', type === 'resistor' ? 'resistor' : 'potentiometer', 30, 10, value), c('G', 'ground', 30, 50)],
+  wires: [w('V1.1', 'R1.1'), w('R1.2', 'G.1'), w('V1.2', 'G.1')],
+}).warnings.filter(x => /^R1 dissipates/.test(x));
+
+test('a resistor with no rating keeps the 1/4 W wording (guard)', () => {
+  // 5 V across 10 ohm is 2.5 W
+  const ws = powerWarns('resistor', '10');
+  assert.equal(ws.length, 1);
+  assert.match(ws[0], /¼ W/);
+  assert.match(ws[0], /2\.50 W/);
+});
+
+test('a rating written before or after the resistance names that rating', () => {
+  // 2.5 W in a 1 W, 1/2 W or 2 W part: still too much, but the warning names the part rating
+  for (const [value, rating] of [['1W 10', /\b1 W rating/], ['10 1W', /\b1 W rating/], ['1/2W 10', /(0\.5|1\/2|½) W rating/], ['0.5 W 10', /(0\.5|1\/2|½) W rating/], ['2W 10', /\b2 W rating/]]) {
+    const ws = powerWarns('resistor', value);
+    assert.equal(ws.length, 1, value + ': ' + JSON.stringify(ws));
+    assert.match(ws[0], rating, value);
+    assert.doesNotMatch(ws[0], /¼ W/, value);
+  }
+});
+
+test('a resistor within its own rating gets no warning, even above 1/4 W', () => {
+  assert.deepEqual(powerWarns('resistor', '5W 10'), []);    // 2.5 W in a 5 W part
+  assert.deepEqual(powerWarns('resistor', '10 3W'), []);
+  assert.deepEqual(powerWarns('resistor', '0.5W 100'), []); // 5 V across 100 ohm is 0.25 W, within 0.5 W
+});
+
+test('a 1/8 W part at about 0.2 W is warned', () => {
+  // 6.6 V across 220 ohm: 6.6^2/220 = 0.198 W, above 1/8 W (and below the old 1/4 W)
+  const ws = powerWarns('resistor', '1/8W 220', '6.6 V');
+  assert.equal(ws.length, 1, JSON.stringify(ws));
+  assert.match(ws[0], /rating/);
+});
+
+test('a rating of zero or an unreadable one falls back to the 1/4 W default', () => {
+  for (const value of ['1/0W 10', '0W 10', 'W 10']) {
+    const ws = powerWarns('resistor', value);
+    assert.equal(ws.length, 1, value + ': ' + JSON.stringify(ws));
+    assert.match(ws[0], /¼ W/, value);
+  }
+});
+
+test('a potentiometer uses its written rating the same way', () => {
+  // 5 V across a 10 ohm pot at mid-travel: each half 5 ohm with 0.5 A, 1.25 W
+  assert.deepEqual(powerWarns('pot', '5W 10'), []);
+  const rated = powerWarns('pot', '1W 10');
+  assert.ok(rated.length >= 1, 'warned');
+  rated.forEach(x => assert.match(x, /\b1 W rating/));
+  const plain = powerWarns('pot', '10');
+  assert.ok(plain.length >= 1 && plain.every(x => /small potentiometer/.test(x)), JSON.stringify(plain));
+});
+
 // ---- format: three significant digits, rounding carries to the next prefix (#125) ----
 test('format rounds first, then picks the digits and the prefix', () => {
   const table = [

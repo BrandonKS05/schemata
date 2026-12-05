@@ -27,7 +27,7 @@
       .replace(/(^|[^\d.,])(\d{1,3})((?:([.,])\d{3})(?:\4\d{3})+)(?![\d.,])/g, function (all, pre, head, groups) { return pre + head + groups.replace(/[.,]/g, ''); })
       .replace(/,/g, '.');
     // sign; a fraction (numerator, denominator) or a number with an optional exponent; prefix; RKM digits; unit
-    var re = new RegExp('([+-]?)\\s*(?:(\\d+)\\s*/\\s*(\\d+)|(\\d*\\.?\\d+(?:[eE][+-]?\\d+)?))\\s*(meg|Meg|MEG|[fpnuµμmkKMGRr])?(\\d+)?\\s*' +
+    var re = new RegExp('([+-]?)\\s*(?:(\\d+)\\s*/\\s*(\\d+)|(\\d*\\.?\\d+(?:[eE][+-]?\\d+)?))\\s*(?:(meg|Meg|MEG|[fpnuµμmkKMGRr])(\\d+)?)?\\s*' +
       (unit ? '(?:' + unit + ')' : ''), unit ? 'gi' : 'g');
     var m, rating = null;
     while ((m = re.exec(s))) {
@@ -133,12 +133,14 @@
       if (v === 0 || (what !== 'V' && v < 0)) { assumptions.push(p.id + ': “' + String(p.value).trim() + '” is not a usable value, assumed ' + format(fallback, what)); return fallback; }
       return v;
     }
+    // a power rating written with the value ("1W 10", "10 1/2W", "250mW 1k"): watts, or null when none is readable
+    function rating(p) { var w = parseValue(p.value, 'W'); return w > 0 ? w : null; }
     parts.forEach(function (p) {
       var t = p.type, a, b, first = els.length;
       switch (t) {
         case 'resistor':
           a = pin(p, '1'); b = pin(p, '2');
-          els.push({ kind: 'R', id: p.id, nodes: [a, b], r: Math.max(1e-3, Math.abs(val(p, null, 1000, 'Ω'))), pins: ['1', '2'] });
+          els.push({ kind: 'R', id: p.id, nodes: [a, b], r: Math.max(1e-3, Math.abs(val(p, null, 1000, 'Ω'))), pins: ['1', '2'], rating: rating(p) });
           break;
         case 'potentiometer': {
           a = pin(p, '1'); b = pin(p, '2'); var w = pin(p, 'w');
@@ -146,7 +148,7 @@
           var pos = opts.wipers && opts.wipers[p.id] != null ? opts.wipers[p.id] : 0.5;
           pos = Math.min(0.999, Math.max(0.001, pos));
           els.push({ kind: 'R', id: p.id, part: 'a', nodes: [a, w], r: total * pos, pins: ['1', 'w'] });
-          els.push({ kind: 'R', id: p.id, part: 'b', nodes: [w, b], r: total * (1 - pos), pins: ['w', '2'] });
+          els.push({ kind: 'R', id: p.id, part: 'b', nodes: [w, b], r: total * (1 - pos), pins: ['w', '2'], rating: rating(p) });
           break;
         }
         case 'lamp': {
@@ -520,9 +522,15 @@
         if (e.open) r.open = true;
       }
     });
+    // power above the part's own rating when one is written ("… more than its 1 W rating"), else above ¼ W
+    function overRating(e, r, plain) {
+      var limit = e.rating || 0.25, p = Math.abs(r.p);
+      if (p <= limit) return;
+      warnings.push(e.id + ' dissipates ' + format(p, 'W') + ', ' + (e.rating ? 'more than its ' + Number(e.rating.toPrecision(3)) + ' W rating' : plain));
+    }
     net.els.forEach(function (e) {
       var r = parts[e.id];
-      if (e.kind === 'R' && !e.part && Math.abs(r.p) > 0.25) warnings.push(e.id + ' dissipates ' + format(Math.abs(r.p), 'W') + ', more than a ¼ W resistor can take');
+      if (e.kind === 'R' && !e.part) overRating(e, r, 'more than a ¼ W resistor can take');
       if (e.kind === 'D' && e.led) {
         if (r.i > 0.03) warnings.push(e.id + ' carries ' + format(r.i, 'A') + ': most LEDs are rated for 20–30 mA');
         if (r.v < -5) warnings.push(e.id + ' is reverse biased by ' + format(-r.v, 'V') + ': LEDs only stand about 5 V in reverse');
@@ -531,7 +539,7 @@
       // an answer through the tiny leak to ground, at an absurd voltage
       if (e.kind === 'I' && e.i && !dcPath(net, e.nodes[0], e.nodes[1], e)) warnings.push(e.id + ' has nowhere to send its current: its loop is open (an unconnected pin or an open switch), so its voltage is meaningless');
       if (e.kind === 'V' && e.source && Math.abs(e._i) > 2) warnings.push(e.id + ' delivers ' + format(Math.abs(e._i), 'A') + ': is it shorted?');
-      if (e.kind === 'R' && e.part === 'b' && Math.abs(r.p) > 0.25) warnings.push(e.id + ' dissipates ' + format(Math.abs(r.p), 'W') + ', more than a small potentiometer can take');
+      if (e.kind === 'R' && e.part === 'b') overRating(e, r, 'more than a small potentiometer can take');
     });
     warnings = warnings.filter(Boolean);
 

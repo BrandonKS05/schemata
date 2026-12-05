@@ -46,6 +46,13 @@ test('an unambiguous code gets no note', () => {
   for (const value of ['104', '473', '104K', '222', '681']) assert.deepEqual(capOn(value).notes, [], value);
 });
 
+test('a tolerance letter marks a printed code: "100K" and "470J" get no note', () => {
+  for (const [value, f] of [['100K', 10e-12], ['470J', 47e-12]]) {
+    close(farads(value), f, value);
+    assert.deepEqual(capOn(value).notes, [], value);
+  }
+});
+
 test('third digit 8 is x0.01 pF and 9 is x0.1 pF', () => {
   close(farads('109'), 1.0e-12, '109');
   close(farads('108'), 0.1e-12, '108');

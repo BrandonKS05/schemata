@@ -230,3 +230,42 @@ test('a resistor valued only "5%" gets the not-a-number assumption, not 5 ohms',
   assert.ok(r.assumptions.some(x => /R1/.test(x)), 'R1 has an assumption: ' + JSON.stringify(r.assumptions));
   assert.ok(Math.abs(r.parts.R1.i) < 0.5, 'R1 is not simulated as 5 ohms (1.8 A): ' + r.parts.R1.i);
 });
+
+// ---- unreadable capacitor, inductor and AC values are noted (#110) ----
+const partCircuit = (type, value) => ({
+  components: [c('V1', 'battery', 10, 30, '5 V', 90), c('R1', 'resistor', 30, 10, '1k'), c('X1', type, 50, 30, value, 90), c('G', 'ground', 30, 50)],
+  wires: [w('V1.1', 'R1.1'), w('R1.2', 'X1.1'), w('X1.2', 'G.1'), w('V1.2', 'G.1')],
+});
+const noteFor = (r) => r.assumptions.filter(a => /^X1:/.test(a));
+
+for (const [type, shown] of [['capacitor', '1.00 µF'], ['inductor', '1.00 mH'], ['ac_source', '1.00 V']]) {
+  for (const value of ['', 'big']) {
+    test(`${type} valued ${JSON.stringify(value)} adds an assumption naming the part and the value assumed`, () => {
+      const r = run(partCircuit(type, value));
+      const notes = noteFor(r).filter(a => !/AC source is 0 V at DC/.test(a));
+      assert.equal(notes.length, 1, 'assumptions: ' + JSON.stringify(r.assumptions));
+      // e.g. "C1: no value, assumed 1.00 µF"; the value assumed is 1 µF / 1 mH / 1 V
+      assert.match(notes[0], /assumed/);
+      assert.ok(notes[0].includes(shown) || notes[0].includes(shown.replace(' ', '')), `names ${shown}: ${notes[0]}`);
+    });
+  }
+}
+
+test('every such assumption is also listed under "* Assumed:" in the SPICE deck', () => {
+  for (const [type, value] of [['capacitor', ''], ['inductor', 'big'], ['ac_source', '']]) {
+    const circuit = partCircuit(type, value);
+    const r = run(circuit);
+    const note = noteFor(r).find(a => /assumed/.test(a) && !/AC source is 0 V/.test(a));
+    assert.ok(note, `${type} has an assumption`);
+    const deck = toSpice(render(circuit));
+    assert.match(deck, /^\* Assumed:$/m);
+    assert.ok(deck.includes('*   ' + note), `deck lists "${note}"`);
+  }
+});
+
+test('a readable capacitor, inductor or AC value adds no assumed-value note', () => {
+  for (const [type, value] of [['capacitor', '100n'], ['inductor', '10 mH'], ['ac_source', '5 V']]) {
+    const r = run(partCircuit(type, value));
+    assert.deepEqual(noteFor(r).filter(a => !/AC source is 0 V at DC/.test(a)), [], type);
+  }
+});

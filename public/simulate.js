@@ -95,15 +95,16 @@
     return v == null || !isFinite(v) ? null : v;
   }
 
-  function gainOf(text) {
+  function gainGiven(text) {   // the gain written on the part, or null
     // an SI k after the number is thousands ("hFE=1k" is 1000) when it ends the word ("1kHz" is not a gain suffix).
     // Digits after the k make it the decimal point, as in a resistor's 4k7: "1k5" is 1500. A number that already has
     // a point ("1.5k3") is not a gain, so the default stands.
     var m = /(?:β|beta|hfe)\s*[=:]?\s*([+-]?\d*\.?\d+(?:e[+-]?\d+)?)(?:(k)(\d*)(?![a-z]))?/i.exec(String(text == null ? '' : text));
     var b = !m ? NaN : !m[2] ? parseFloat(m[1]) : !m[3] ? parseFloat(m[1]) * 1000
       : /^[+-]?\d+$/.test(m[1]) ? parseFloat(m[1] + '.' + m[3]) * 1000 : NaN;
-    return isFinite(b) && b > 0 ? b : 100;
+    return isFinite(b) && b > 0 ? b : null;
   }
+  function gainOf(text) { var b = gainGiven(text); return b == null ? 100 : b; }
 
   // A capacitor's label in the forms parseValue reads -> { text, note }. A printed 3-digit code (the whole label, with
   // an optional tolerance letter and an optional voltage rating before or after it, "104 50V") is two digits times a
@@ -321,7 +322,9 @@
           break;
         }
         case 'npn': case 'pnp':
-          if (!assumptions.some(function (s) { return /^Transistors/.test(s); })) assumptions.push('Transistors: β = 100, I_S = 10 fA');
+          var given = gainGiven(p.value);
+          var note = given == null ? 'Transistors with no gain written (β, beta or hFE): β = 100, I_S = 10 fA' : 'Transistors: I_S = 10 fA';
+          if (assumptions.indexOf(note) < 0) assumptions.push(note);
           els.push({ kind: 'Q', id: p.id, pnp: t === 'pnp', nodes: [pin(p, 'c'), pin(p, 'b'), pin(p, 'e')], pins: ['c', 'b', 'e'], beta: gainOf(p.value), is: 1e-14 });
           break;
         case 'nmos': case 'pmos': {
@@ -657,6 +660,25 @@
       if (e.kind === 'V' && e.source && Math.abs(e._i) > 2) warnings.push(e.id + ' delivers ' + format(Math.abs(e._i), 'A') + ': is it shorted?');
       if (e.kind === 'R' && e.part === 'b') overRating(e, r, 'more than a small potentiometer can take');
     });
+    // current sources in series: a node (not the reference) whose only DC connections are two or more current sources
+    // must take what each one pushes in; if they disagree there is no answer, and the solver finds one only through the
+    // tiny leak, at an absurd voltage. Name them with their values (#213).
+    var NO_DC = { C: true, meter: true, open: true, label: true, rail: true };
+    var at = net.nets.map(function () { return []; });
+    net.els.forEach(function (e) { if (!NO_DC[e.kind]) e.nodes.forEach(function (k) { if (at[k].indexOf(e) < 0) at[k].push(e); }); });
+    var said = {};
+    at.forEach(function (list, k) {
+      if (k === 0 || k === net.refNet || list.length < 2 || !list.every(function (e) { return e.kind === 'I'; })) return;
+      var sum = 0, big = 0;
+      list.forEach(function (e) { var into = (e.nodes[1] === k ? e.i : 0) - (e.nodes[0] === k ? e.i : 0); sum += into; big = Math.max(big, Math.abs(e.i)); });
+      if (Math.abs(sum) <= 1e-9 * big) return;
+      var names = list.map(function (e) { return e.id + ' (' + format(e.i, 'A').replace(/\.(\d*?)0+(?=\s)/, '.$1').replace(/\.(?=\s)/, '') + ')'; }), key = names.join();
+      if (said[key]) return;
+      said[key] = true;
+      warnings.push(names.slice(0, -1).join(', ') + ' and ' + names[names.length - 1] + ' are in series: they can’t both be right, so the voltages around them are meaningless');
+    });
+    // whatever the cause, a node at a gigavolt or more is never shown without a word
+    if (!warnings.filter(Boolean).length && V.some(function (v) { return Math.abs(v) >= 1e9; })) warnings.push('Some nodes read ' + format(Math.max.apply(null, V.map(Math.abs)), 'V') + ': the circuit forces a current where it has no path, so those voltages are meaningless');
     warnings = warnings.filter(Boolean);
 
     // current along each drawn wire: per group of wires that touch, a spanning tree carries what each pin puts in
@@ -725,6 +747,19 @@
     }
     // the title is a comment line: a line break in it would start a line of its own in the deck
     var lines = ['* ' + (String(title || 'Schemata circuit').replace(/\s*[\r\n]+\s*/g, ' ').trim() || 'Schemata circuit'), '* Netlist exported by Schemata from a hand-drawn schematic', ''], models = Object.create(null), sub = Object.create(null);
+    // one .model per distinct parameter set: parts with the same parameters share it, and the first set under a name keeps
+    // the plain name (QNPN, DLED18); another set that would take that name gets a suffix saying what differs (QNPN_B300,
+    // DLED19_194), so no part is simulated with another's gain or Is
+    function tag(x) { return String(+(+x).toPrecision(6)).replace('.', 'p').replace(/-/g, 'm').replace('+', ''); }
+    function modelName(base, suffix, body) {
+      var text = body(), name = base, k = 2;
+      if (models[name] && models[name] !== '.model ' + name + ' ' + text) {
+        name = base + suffix;
+        while (models[name] && models[name] !== '.model ' + name + ' ' + text) name = base + suffix + '_' + (k++);
+      }
+      models[name] = '.model ' + name + ' ' + text;
+      return name;
+    }
     net.els.forEach(function (e) {
       var n = e.nodes;
       switch (e.kind) {
@@ -742,13 +777,12 @@
           else lines.push(ref('V', e.id) + ' ' + nn(n[0]) + ' ' + nn(n[1]) + ' DC ' + spiceNum(e.v));
           break;
         case 'D': {
-          var model = e.led ? 'DLED' + String(Math.round(e.vf * 10)) : e.bv ? 'DZ' + String(e.bv).replace('.', 'V') : 'DSI';
-          models[model] = '.model ' + model + ' D(Is=' + e.is.toExponential(3) + ' N=' + e.n + (e.bv ? ' BV=' + e.bv + ' IBV=1m' : '') + ')';
+          var model = modelName(e.led ? 'DLED' + String(Math.round(e.vf * 10)) : e.bv ? 'DZ' + String(e.bv).replace('.', 'V') : 'DSI',
+            e.led ? '_' + tag(e.vf * 100) : e.bv ? '_' + tag(e.bv) : '_' + tag(e.is), function (m) { return 'D(Is=' + e.is.toExponential(3) + ' N=' + e.n + (e.bv ? ' BV=' + e.bv + ' IBV=1m' : '') + ')'; });
           lines.push(ref('D', e.id) + ' ' + nn(n[0]) + ' ' + nn(n[1]) + ' ' + model); break;
         }
         case 'Q': {
-          var qm = e.pnp ? 'QPNP' : 'QNPN';
-          models[qm] = '.model ' + qm + ' ' + (e.pnp ? 'PNP' : 'NPN') + '(Is=1e-14 Bf=' + e.beta + ')';
+          var qm = modelName(e.pnp ? 'QPNP' : 'QNPN', '_B' + tag(e.beta), function () { return (e.pnp ? 'PNP' : 'NPN') + '(Is=1e-14 Bf=' + e.beta + ')'; });
           lines.push(ref('Q', e.id) + ' ' + nn(n[0]) + ' ' + nn(n[1]) + ' ' + nn(n[2]) + ' ' + qm); break;
         }
         case 'M': {

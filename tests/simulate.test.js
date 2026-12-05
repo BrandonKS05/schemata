@@ -636,6 +636,135 @@ test('resistors warn exactly as before (guard)', () => {
   assert.deepEqual(ws('5W 10'), []);
 });
 
+// ---- potentiometer pin names A / B / CCW / CW (#194) ----
+// A and CCW are pin 1, B and CW are pin 2, W / wiper / tap is the wiper (any case): the usual A-W-B and CCW-W-CW labels.
+const potDrawing = (end1, end2, wiper) => ({
+  components: [c('V1', 'battery', 10, 30, '9 V', 90), c('P1', 'potentiometer', 30, 10, '10k'), c('R1', 'resistor', 50, 30, '1k', 90), c('G', 'ground', 30, 50)],
+  wires: [w('V1.1', 'P1.' + end1), w('P1.' + end2, 'R1.1'), w('R1.2', 'G.1'), w('V1.2', 'G.1')].concat(wiper ? [w('P1.' + wiper, 'G.1')] : []),
+});
+
+test('on a potentiometer, a and ccw are pin 1, b and cw are pin 2, in any case', () => {
+  for (const [one, two] of [['A', 'B'], ['a', 'b'], ['ccw', 'cw'], ['CCW', 'CW'], ['Ccw', 'Cw'], ['1', '2'], ['A', 'cw'], ['ccw', 'B']]) {
+    const drawn = render(potDrawing(one, two));
+    assert.deepEqual(drawn.problems, [], `${one}/${two}: ${drawn.problems}`);
+    assert.equal(drawn.wireCount, 4, `${one}/${two}`);
+    const r = solve(drawn);
+    assert.equal(r.pinNet['P1.1'], r.pinNet['V1.1'], `${one} is pin 1`);
+    assert.equal(r.pinNet['P1.2'], r.pinNet['R1.1'], `${two} is pin 2`);
+  }
+});
+
+test('a wire to P1.B is drawn and enters the net: the current runs through the pot and the resistor', () => {
+  const r = solve(render(potDrawing('A', 'B')));
+  assert.ok(r.ok);
+  // 10 k pot end to end (the wiper is unconnected) in series with 1 k on 9 V: 9 / 11 k
+  near(r.parts.R1.i, 9 / 11000, 1e-6, 'series current');
+});
+
+test('the wiper names stay the wiper, in any case (guard)', () => {
+  for (const name of ['w', 'W', 'wiper', 'Wiper', 'tap', 'TAP', '3']) {
+    const drawn = render(potDrawing('1', '2', name));
+    assert.deepEqual(drawn.problems, [], name);
+    const r = solve(drawn);
+    assert.equal(r.pinNet['P1.w'], r.pinNet['G.1'], name + ' is the wiper');
+  }
+});
+
+test('other part types keep their aliases: a resistor\'s and a battery\'s (guard)', () => {
+  const nets = (type, a, b) => {
+    const circuit = { components: [c('V1', 'battery', 10, 30, '9 V', 90), c('X1', type, 30, 10, type === 'battery' ? '5 V' : '1k'), c('G', 'ground', 30, 50)], wires: [w('V1.1', 'X1.' + a), w('X1.' + b, 'G.1'), w('V1.2', 'G.1')] };
+    const drawn = render(circuit);
+    return { problems: drawn.problems, r: solve(drawn) };
+  };
+  for (const [a, b] of [['a', 'k'], ['A', 'K'], ['+', '-'], ['pos', 'neg'], ['positive', 'negative'], ['left', 'right'], ['in', 'out'], ['p', 'n'], ['anode', 'cathode']]) {
+    const x = nets('resistor', a, b);
+    assert.deepEqual(x.problems, [], `resistor ${a}/${b}`);
+    assert.equal(x.r.pinNet['X1.1'], x.r.pinNet['V1.1'], `resistor ${a} is pin 1`);
+    const y = nets('battery', a, b);
+    assert.deepEqual(y.problems, [], `battery ${a}/${b}`);   // (two sources in a loop have no DC solution, so only the wiring is checked)
+  }
+});
+
+test('b, cw and ccw are not pins of a resistor or a battery (guard)', () => {
+  for (const type of ['resistor', 'battery']) for (const bad of ['b', 'cw', 'ccw']) {
+    const circuit = { components: [c('V1', 'battery', 10, 30, '9 V', 90), c('X1', type, 30, 10, '1k')], wires: [w('V1.1', 'X1.' + bad)] };
+    assert.ok(render(circuit).problems.some(p => p.includes('unknown pin "X1.' + bad + '"')), `${type} ${bad}`);
+  }
+});
+
+// ---- a wire listed twice is one wire (#195) ----
+const dots = (r) => (r.svg.match(/<circle/g) || []).length;
+const loopWith = (wires) => ({ components: [c('V1', 'battery', 10, 30, '9 V', 90), c('R1', 'resistor', 30, 10, '1k'), c('G', 'ground', 30, 50)], wires });
+const CLEAN = [w('V1.1', 'R1.1'), w('R1.2', 'G.1'), w('V1.2', 'G.1')];
+
+test('the clean loop has 3 wires, and one dot where V1.2 meets the ground (reference)', () => {
+  const r = render(loopWith(CLEAN));
+  assert.equal(r.wireCount, 3);
+  assert.equal(r.connections.length, 3);
+  assert.equal(dots(r), 1);
+});
+
+test('a wire listed in both directions is drawn and counted once, with no false junction dots', () => {
+  const r = render(loopWith([w('V1.1', 'R1.1'), w('R1.1', 'V1.1'), w('R1.2', 'G.1'), w('V1.2', 'G.1')]));
+  assert.equal(r.wireCount, 3);
+  assert.equal(r.connections.length, 3);
+  assert.equal(dots(r), 1, 'only V1.2 with the ground');
+  assert.deepEqual(r.problems, []);
+});
+
+test('the same wire listed twice in the same direction is counted once too', () => {
+  const r = render(loopWith([w('V1.1', 'R1.1'), w('V1.1', 'R1.1'), w('V1.1', 'R1.1'), w('R1.2', 'G.1'), w('V1.2', 'G.1')]));
+  assert.equal(r.wireCount, 3);
+  assert.equal(r.connections.length, 3);
+  assert.equal(dots(r), 1);
+});
+
+test('pin aliases are resolved before wires are compared: V1.1 to R1.1 and R1.a to V1.+ are the same wire', () => {
+  const r = render(loopWith([w('V1.1', 'R1.1'), w('R1.a', 'V1.+'), w('R1.2', 'G.1'), w('V1.2', 'G.1')]));
+  assert.equal(r.wireCount, 3);
+  assert.equal(dots(r), 1);
+});
+
+test('every duplicated wire is collapsed, and connections keep the first wire\'s ends', () => {
+  const r = render(loopWith([w('V1.1', 'R1.1'), w('R1.2', 'G.1'), w('G.1', 'R1.2'), w('V1.2', 'G.1'), w('G.1', 'V1.2')]));
+  assert.equal(r.wireCount, 3);
+  assert.equal(r.connections.length, 3);
+  assert.equal(dots(r), 1);
+  const ends = r.connections.map(k => [k.from, k.to].sort().join('|')).sort();
+  assert.equal(new Set(ends).size, 3, 'three different pin pairs: ' + ends);
+});
+
+test('simulation is unchanged by the duplicates (guard)', () => {
+  const clean = solve(render(loopWith(CLEAN))), dup = solve(render(loopWith([w('V1.1', 'R1.1'), w('R1.1', 'V1.1'), w('R1.2', 'G.1'), w('V1.2', 'G.1')])));
+  assert.ok(clean.ok && dup.ok);
+  near(dup.parts.R1.i, clean.parts.R1.i, 1e-12, 'R1 current');
+});
+
+test('a genuine T, three distinct wires meeting at one pin, still gets its dot (guard)', () => {
+  const circuit = {
+    components: [c('V1', 'battery', 10, 30, '9 V', 90), c('R1', 'resistor', 30, 10, '1k'), c('R2', 'resistor', 50, 10, '2k'), c('R3', 'resistor', 70, 10, '3k'), c('G', 'ground', 30, 60)],
+    wires: [w('V1.1', 'R1.1'), w('V1.1', 'R2.1'), w('V1.1', 'R3.1'), w('R1.2', 'G.1'), w('R2.2', 'G.1'), w('R3.2', 'G.1'), w('V1.2', 'G.1')],
+  };
+  const r = render(circuit);
+  assert.equal(r.wireCount, 7);
+  assert.equal(dots(r), 2, 'a dot at V1.1 (three wires) and at the ground (four)');
+});
+
+test('a wire repeated at a pin that has no other wire adds neither a wire nor a dot', () => {
+  const circuit = {
+    components: [c('V1', 'battery', 10, 30, '9 V', 90), c('R1', 'resistor', 30, 10, '1k'), c('R2', 'resistor', 50, 10, '2k'), c('G', 'ground', 30, 60)],
+    wires: [w('V1.1', 'R1.1'), w('R1.2', 'G.1'), w('R2.2', 'G.1'), w('V1.2', 'G.1')],
+  };
+  const twice = render(Object.assign({}, circuit, { wires: circuit.wires.concat([w('R1.1', 'V1.1')]) }));
+  assert.equal(twice.wireCount, 4);
+  assert.equal(dots(twice), 1, 'only the ground, where four wires meet; V1.1 has one wire, listed twice');
+});
+
+test('two different wires between the same two parts are not duplicates (guard)', () => {
+  const circuit = { components: [c('R1', 'resistor', 30, 10, '1k'), c('R2', 'resistor', 60, 10, '1k')], wires: [w('R1.2', 'R2.1'), w('R1.1', 'R2.2')] };
+  assert.equal(render(circuit).wireCount, 2);
+});
+
 // ---- a switch drawn open starts open (#192) ----
 const switched = (value, notes = '') => ({
   components: [c('V1', 'battery', 10, 30, '9 V', 90), Object.assign(c('S1', 'switch', 30, 10, value), { notes }), c('R1', 'resistor', 50, 10, '330'), c('G', 'ground', 30, 50)],
@@ -861,4 +990,62 @@ test('numeric rails are unchanged: +5V, 3.3V, -12 V, and an unnamed rail (guard)
 test('a battery with a ground symbol is unchanged (guard)', () => {
   const r = run({ components: [c('V1', 'battery', 10, 30, '9 V', 90), c('R1', 'resistor', 30, 10, '1k'), c('G', 'ground', 30, 50)], wires: [w('V1.1', 'R1.1'), w('R1.2', 'G.1'), w('V1.2', 'G.1')] });
   near(r.parts.R1.i, 9e-3, 1e-9, 'current');
+});
+
+// ---- current sources in series that disagree (#213) ----
+// I1 and I2 share one node and nothing else touches it; their other ends go to ground
+const seriesSources = (a, b, extra = [], extraWires = []) => run({
+  components: [c('I1', 'current_source', 10, 30, a, 90), c('I2', 'current_source', 30, 30, b, 90), c('G', 'ground', 30, 60), ...extra],
+  wires: [w('I1.1', 'I2.2'), w('I1.2', 'G.1'), w('I2.1', 'G.1'), ...extraWires],
+});
+const huge = (r) => r.ok && r.nets.some(n => Math.abs(n.v) >= 1e9);
+const explained = (r) => !r.ok ? /I1/.test(r.error) && /I2/.test(r.error) : r.warnings.some(x => /I1/.test(x) && /I2/.test(x) && /series|can.t both|disagree/i.test(x));
+
+test('two current sources in series that disagree give a named warning, or ok:false with the explanation (#213)', () => {
+  const r = seriesSources('1mA', '2mA');
+  assert.ok(explained(r), JSON.stringify({ ok: r.ok, error: r.error, warnings: r.warnings }));
+});
+
+test('the warning gives both values (#213)', () => {
+  const r = seriesSources('1mA', '2mA');
+  const text = r.ok ? r.warnings.join(' ') : r.error;
+  assert.match(text, /1 mA/);
+  assert.match(text, /2 mA/);
+});
+
+test('no node voltage of 1 GV or more reaches the result without a warning (#213)', () => {
+  for (const [a, b] of [['1mA', '2mA'], ['1mA', '-1mA'], ['5uA', '1mA'], ['10mA', '1mA']]) {
+    const r = seriesSources(a, b);
+    assert.ok(!huge(r) || explained(r) || r.warnings.length > 0, `${a} ${b}: ` + JSON.stringify({ v: r.ok && r.nets.map(n => n.v), w: r.warnings }));
+  }
+});
+
+test('a chain of three disagreeing sources is also warned about (#213)', () => {
+  const r = run({
+    components: [c('I1', 'current_source', 10, 30, '1mA', 90), c('I2', 'current_source', 30, 30, '2mA', 90), c('I3', 'current_source', 50, 30, '3mA', 90), c('G', 'ground', 30, 60)],
+    wires: [w('I1.1', 'I2.2'), w('I2.1', 'I3.2'), w('I1.2', 'G.1'), w('I3.1', 'G.1')],
+  });
+  assert.ok(!r.ok || r.warnings.some(x => /I\d/.test(x) && /series|can.t both|disagree/i.test(x)), JSON.stringify(r.warnings));
+  assert.ok(!huge(r) || r.warnings.length > 0);
+});
+
+test('equal series sources, and a source in a loop with a resistor, give no warning (#213 guard)', () => {
+  const eq = seriesSources('1mA', '1mA');
+  assert.ok(eq.ok);
+  assert.deepEqual(eq.warnings, []);
+  assert.ok(!huge(eq));
+  const loop = isrc([c('R1', 'resistor', 30, 10, '1k')], [w('I1.1', 'R1.1'), w('R1.2', 'G.1')]);
+  assert.ok(loop.ok);
+  assert.deepEqual(loop.warnings, []);
+  near(Math.abs(netV(loop, 'I1.1')), 1, 1e-6, '1 mA into 1 k');
+});
+
+test('two sources in parallel into a resistor still add up, without a warning (#213 guard)', () => {
+  const r = run({
+    components: [c('I1', 'current_source', 10, 30, '1mA', 90), c('I2', 'current_source', 30, 30, '2mA', 90), c('R1', 'resistor', 50, 10, '1k'), c('G', 'ground', 30, 60)],
+    wires: [w('I1.1', 'R1.1'), w('I2.1', 'R1.1'), w('R1.2', 'G.1'), w('I1.2', 'G.1'), w('I2.2', 'G.1')],
+  });
+  assert.ok(r.ok);
+  assert.deepEqual(r.warnings, []);
+  near(Math.abs(netV(r, 'R1.1')), 3, 1e-6, '3 mA into 1 k');
 });

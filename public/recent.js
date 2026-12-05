@@ -56,5 +56,16 @@
     return { title: typeof item.title === 'string' && item.title ? item.title : 'Schematic', parts: parts, when: when };
   }
 
-  global.Recent = { KEY: KEY, MAX: MAX, read: read, write: write, put: put, unchanged: unchanged, entry: entry, summary: summary };
+  // The Open button's name: "Open <title>", the title the row shows, so each row's button says which drawing (#226).
+  function openLabel(item) { return 'Open ' + summary(item).title; }
+  // After row `index` of `count` is removed, what takes focus: the Remove button of the row now at that place (the one
+  // before, when the last went), or the dialog's close button when no row is left (#226).
+  function focusAfterRemove(count, index) {
+    var left = (Number(count) || 0) - 1;
+    if (left <= 0) return { to: 'close' };
+    var i = Math.max(0, Math.min(Number(index) || 0, left - 1));
+    return { to: 'remove', index: i };
+  }
+  global.Recent = { KEY: KEY, MAX: MAX, read: read, write: write, put: put, unchanged: unchanged, entry: entry, summary: summary,
+    openLabel: openLabel, focusAfterRemove: focusAfterRemove };
 })(typeof window !== 'undefined' ? window : globalThis);

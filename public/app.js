@@ -3169,19 +3169,18 @@
     els.paper.addEventListener('pointerup', endDrag); els.paper.addEventListener('pointercancel', endDrag);
 
     document.addEventListener('keydown', function (e) {
-      if (!state.frozen || els.latexDialog.open) return;
-      var tag = (e.target.tagName || '').toLowerCase();
-      if (tag === 'input' || tag === 'select' || tag === 'textarea') return;
-      if (e.key === 'Escape') { if (state.wiring) { state.wiring = null; renderPaper(); } else select(null); return; }
-      if ((e.metaKey || e.ctrlKey) && (e.key === 'z' || e.key === 'Z')) { e.preventDefault(); histStep(e.shiftKey ? 1 : -1); return; }
-      if ((e.metaKey || e.ctrlKey) && (e.key === 'y' || e.key === 'Y')) { e.preventDefault(); histStep(1); return; }
-      if (!state.sel) return;
-      if (e.key === 'Delete' || e.key === 'Backspace') { e.preventDefault(); deleteSelection(); }
-      else if (e.key === 'r' || e.key === 'R') rotateSelected();
-      else if (e.key === 'ArrowLeft') { e.preventDefault(); moveSelected(-2, 0); }
-      else if (e.key === 'ArrowRight') { e.preventDefault(); moveSelected(2, 0); }
-      else if (e.key === 'ArrowUp') { e.preventDefault(); moveSelected(0, -2); }
-      else if (e.key === 'ArrowDown') { e.preventDefault(); moveSelected(0, 2); }
+      var settingsEl = document.getElementById('settingsSheet');
+      var act = EditKeys.editKeyFor(e, {   // public/editkeys.js: nothing behind a dialog or sheet, in a field, or with ⌘R / ⌘⌫
+        frozen: state.frozen, hasSel: !!state.sel, wiring: !!state.wiring,
+        dialogOpen: !!(els.latexDialog.open || els.recentDialog.open), settingsOpen: !!(settingsEl && !settingsEl.hidden), setupOpen: !!SETUP.open });
+      if (!act) return;
+      if (act === 'escape') { if (state.wiring) { state.wiring = null; renderPaper(); } else select(null); return; }
+      e.preventDefault();
+      if (act === 'undo') histStep(-1);
+      else if (act === 'redo') histStep(1);
+      else if (act === 'delete') deleteSelection();
+      else if (act === 'rotate') rotateSelected();
+      else { var d = act.slice(5).split(','); moveSelected(+d[0], +d[1]); }
     });
   }
   // ---------- simulation: the DC operating point drawn on the schematic, and a SPICE netlist

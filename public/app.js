@@ -636,7 +636,7 @@
     li.querySelector('.sf-state').textContent = ok ? 'done: ' : 'not yet: ';
     var t = li.querySelector('.sf-text'); if (t.textContent !== text) t.textContent = text;
   }
-  var FLOW_ZONE = [{ x: 0.25, y: 0.15 }, { x: 0.75, y: 0.15 }, { x: 0.75, y: 0.85 }, { x: 0.25, y: 0.85 }];   // the paper's place in the desk picture; createAlign wants 80% of it covered   // the paper's place, in the desk picture
+  var FLOW_ZONE = [{ x: 0.25, y: 0.15 }, { x: 0.75, y: 0.15 }, { x: 0.75, y: 0.85 }, { x: 0.25, y: 0.85 }];   // the paper's place in the desk picture; createAlign wants 80% of it covered
   function flowAlignState(camOk, lid, m) {   // DeskVision.createAlign's state (#148), or the same shape from the start screen's checks
     var light = m ? { mean: m.mean, level: m.mean < 50 ? 'dim' : m.mean > 200 ? 'bright' : 'good' } : { mean: null, level: '' };
     if (FLOW.align) {

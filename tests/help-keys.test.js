@@ -47,6 +47,8 @@ const REQUIRED = {
   tabIn: { dt: /Tab/, dd: /drawing/i },
   homeEnd: { dt: /Home/, dd: /first|start|beginning|last|end/i },
   homeEndBoth: { dt: /End/ },
+  // Return and Esc inside a part's Value, Id or Text field (#139)
+  fieldKeys: { dt: /Return.*Esc.*field|Esc.*Return.*field/i, dd: /Value/i },
 };
 const hasRow = (rows, spec) => rows.some(r => spec.dt.test(r.dt) && (!spec.dd || spec.dd.test(r.dd)) && (!spec.not || !spec.not.test(r.dd)) && r.dd.length > 0);
 
@@ -54,6 +56,7 @@ test('the help lists every key it did before (guard)', () => {
   const rows = helpRows();
   for (const k of ['space', 'sim', 'rotate', 'backspace', 'undo', 'redo', 'escape', 'savePng', 'savePdf', 'recent', 'settings', 'startScan', 'tuning']) assert.ok(hasRow(rows, REQUIRED[k]), 'a row for ' + k);
   assert.ok(rows.length >= 13, '13 rows today: ' + rows.length);
+  assert.ok(hasRow(rows, REQUIRED.fieldKeys), 'a row naming both Return and Esc in a field');
 });
 
 test('the help lists [ and ] for the previous and next part', () => {
@@ -87,7 +90,7 @@ test('every row has a key and a non-empty description', () => {
 // every key literal the handlers look for has a row in REQUIRED above
 const HANDLED = {
   ' ': 'space', s: 'sim', S: 'sim', KeyS: 'savePng', KeyP: 'savePdf', KeyO: 'recent',
-  Escape: 'escape', z: 'undo', Z: 'undo', y: 'redo', Y: 'redo', Delete: 'delete', Backspace: 'backspace', r: 'rotate', R: 'rotate',
+  Enter: 'fieldKeys', Escape: 'escape', z: 'undo', Z: 'undo', y: 'redo', Y: 'redo', Delete: 'delete', Backspace: 'backspace', r: 'rotate', R: 'rotate',
   ArrowLeft: 'arrows', ArrowRight: 'arrows', ArrowUp: 'arrows', ArrowDown: 'arrows',
 };
 test('a key handled by shortcuts.js or editkeys.js has an entry in the help (and in this test\'s list)', () => {

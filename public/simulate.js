@@ -64,16 +64,18 @@
   function format(v, unit) {
     if (v == null || !isFinite(v)) return '—';
     var a = Math.abs(v);
-    if (a < 1e-12) return '0 ' + unit;
+    if (a < 1e-12) return '0 ' + unit;   // also every tiny negative: never "-0.00"
+    // round to three significant digits first, then choose the prefix, so 999.96 V is "1.00 kV", not "1000 V"
+    var r = Number(a.toPrecision(3)), sign = v < 0 ? '-' : '';
     for (var i = 0; i < SI.length; i++) {
-      if (a >= SI[i][0] * 0.9995 || i === SI.length - 1) {
-        var x = v / SI[i][0], ax = Math.abs(x);
-        return (ax >= 100 ? x.toFixed(0) : ax >= 10 ? x.toFixed(1) : x.toFixed(2)) + ' ' + SI[i][1] + unit;
+      if (r >= SI[i][0] * (1 - 1e-9) || i === SI.length - 1) {
+        var x = r / SI[i][0];
+        if (x >= 1000) return sign + r.toPrecision(3) + ' ' + unit;   // past 999 G: an exponent, not "1000000 GV"
+        return sign + (x >= 99.95 ? x.toFixed(0) : x >= 9.995 ? x.toFixed(1) : x.toFixed(2)) + ' ' + SI[i][1] + unit;
       }
     }
   }
 
-  // An exponential that turns into a straight line past e^40, so a wild Newton step cannot overflow.
   // exp that turns linear past `lim` (default 40) so Newton steps cannot overflow. A device with a tiny saturation
   // current (a 3 V LED: Is ~ 1e-53 A) needs its own limit, or it would go linear long before it conducts.
   function sexp(x, lim) { lim = lim || 40; return x > lim ? Math.exp(lim) * (1 + x - lim) : Math.exp(x); }

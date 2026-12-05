@@ -60,6 +60,16 @@
     }
   }
 
+  // A capacitor's label in the forms parseValue reads. A printed 3-digit code, the whole label with an optional
+  // tolerance letter, is two digits times 10^third pF ("104K" is 100 nF, "473J" 47 nF, "681" 680 pF); "MMFD" is pF
+  // and "MFD" µF, the old way of writing them ("470 MFD" is 470 µF, not 470 MF). Anything else is left as it is.
+  function capText(text) {
+    var s = String(text == null ? '' : text);
+    var code = /^\s*(\d\d)(\d)\s*[BCDFGJKMZ]?\s*$/i.exec(s);
+    if (code) return +code[1] * Math.pow(10, +code[2]) + ' pF';
+    return s.replace(/(\d)\s*MMFD\b/gi, '$1 pF').replace(/(\d)\s*MFD\b/gi, '$1 µF');
+  }
+
   var SI = [[1e9, 'G'], [1e6, 'M'], [1e3, 'k'], [1, ''], [1e-3, 'm'], [1e-6, 'µ'], [1e-9, 'n'], [1e-12, 'p']];
   function format(v, unit) {
     if (v == null || !isFinite(v)) return '—';
@@ -165,7 +175,7 @@
           break;
         case 'capacitor': case 'capacitor_polarized':
           a = pin(p, '1'); b = pin(p, '2');
-          els.push({ kind: 'C', id: p.id, nodes: [a, b], c: usable(p, 'F|$', 1e-6, 'F'), pins: ['1', '2'] });   // open at DC
+          els.push({ kind: 'C', id: p.id, nodes: [a, b], c: usable(Object.assign({}, p, { value: capText(p.value) }), 'F|$', 1e-6, 'F'), pins: ['1', '2'] });   // open at DC
           break;
         case 'switch': {
           a = pin(p, '1'); b = pin(p, '2');

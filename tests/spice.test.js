@@ -5,7 +5,7 @@ const { test } = require('node:test');
 require('../public/schematic');
 require('../public/simulate');
 const { render } = globalThis.Schematic;
-const { toSpice } = globalThis.Simulate;
+const { toSpice, solve } = globalThis.Simulate;
 
 const c = (id, type, x, y, value = '', rotation = 0) => ({ id, type, x, y, rotation, value, notes: '' });
 const w = (from, to) => ({ from, to, via: [] });
@@ -154,4 +154,55 @@ test('the deck still has the usual parts around an op-amp with rails', () => {
   assert.match(deck, /^\.end$/m);
   assert.match(deck, /^VP \S+ 0 DC 12$/m);
   assert.match(deck, /^VN \S+ 0 DC -12$/m);
+});
+
+// ---- printed capacitor codes and MFD (#171) ----
+// The value on a capacitor's SPICE line, as a number (the deck writes it with an SI suffix: 100n, 47n, 470u, 100Meg ...).
+const SI = { f: 1e-15, p: 1e-12, n: 1e-9, u: 1e-6, m: 1e-3, k: 1e3, K: 1e3, Meg: 1e6, G: 1e9, T: 1e12 };
+const spiceNumber = (s) => { const m = /^([+-]?[\d.]+(?:e[+-]?\d+)?)(Meg|[fpnumkKGT])?$/i.exec(s); assert.ok(m, 'a SPICE number: ' + s); return parseFloat(m[1]) * (m[2] ? SI[m[2] === 'MEG' || m[2].toLowerCase() === 'meg' ? 'Meg' : m[2]] : 1); };
+const partLine = (type, value, id) => {
+  const deck = toSpice(render({
+    components: [c('V1', 'battery', 10, 30, '9 V', 90), c(id, type, 30, 10, value), c('G', 'ground', 30, 50)],
+    wires: [w('V1.1', id + '.1'), w(id + '.2', 'G.1'), w('V1.2', 'G.1')],
+  }), 'T');
+  const line = deck.split('\n').find(l => new RegExp('^' + id[0] + '\\S* ').test(l));
+  assert.ok(line, 'a line for ' + id + ' in ' + deck);
+  return line.split(/\s+/);
+};
+const capF = (value, type = 'capacitor') => spiceNumber(partLine(type, value, 'C1')[3]);
+const closeTo = (got, want, label) => assert.ok(Math.abs(got - want) <= 1e-6 * want, `${label}: ${got} F is not ${want} F`);
+
+test('a 3-digit capacitor code is two digits times 10^third pF: 104 is 100 nF, 473J is 47 nF', () => {
+  for (const [label, farads] of [['104K', 100e-9], ['473J', 47e-9], ['104', 100e-9], ['222', 2.2e-9], ['102', 1e-9], ['224K', 220e-9], ['474K', 470e-9], ['104M', 100e-9], ['103Z', 10e-9], ['104J', 100e-9], ['681', 680e-12], ['473 J', 47e-9]]) {
+    closeTo(capF(label), farads, label);
+  }
+  closeTo(capF('107', 'capacitor_polarized'), 100e-6, 'polarized 107');
+});
+
+test('MFD means microfarad and MMFD means picofarad on a capacitor', () => {
+  for (const [label, farads] of [['470 MFD', 470e-6], ['470MFD', 470e-6], ['10 mfd', 10e-6], ['4.7 MFD', 4.7e-6], ['100 MMFD', 100e-12], ['100MMFD', 100e-12], ['22 mmfd', 22e-12]]) closeTo(capF(label), farads, label);
+});
+
+test('capacitor values that already parsed correctly are unchanged (guard)', () => {
+  for (const [label, farads] of [['100n', 100e-9], ['100 nF', 100e-9], ['4.7µF', 4.7e-6], ['10uF', 10e-6], ['10 µF', 10e-6], ['2u2', 2.2e-6], ['4n7', 4.7e-9], ['1mF', 1e-3], ['220p', 220e-12], ['0.1µF', 0.1e-6], ['47 pF', 47e-12], ['1000µF', 1e-3], ['0.1', 0.1]]) closeTo(capF(label), farads, label);
+});
+
+test('a resistor valued "104" stays 104 ohm, and the RKM forms still read (guard)', () => {
+  assert.equal(partLine('resistor', '104', 'R1')[3], '104');
+  assert.equal(partLine('resistor', '473', 'R1')[3], '473');
+  assert.equal(partLine('resistor', '4k7', 'R1')[3], '4.7k');
+  assert.equal(partLine('resistor', '4R7', 'R1')[3], '4.7');
+  assert.equal(partLine('resistor', '1M5', 'R1')[3], '1.5Meg');
+});
+
+test('a capacitor code solves like any capacitor: it is open at DC, with its voltage across it', () => {
+  for (const value of ['104K', '473J', '470 MFD']) {
+    const r = solve(render({
+      components: [c('V1', 'battery', 10, 30, '9 V', 90), c('R1', 'resistor', 30, 10, '1k'), c('C1', 'capacitor', 50, 30, value, 90), c('G', 'ground', 30, 50)],
+      wires: [w('V1.1', 'R1.1'), w('R1.2', 'C1.1'), w('C1.2', 'G.1'), w('V1.2', 'G.1')],
+    }));
+    assert.ok(r.ok, value);
+    assert.ok(Math.abs(r.parts.C1.v - 9) < 1e-3, value);
+    assert.ok(!r.assumptions.some(a => /^C1:/.test(a)), 'no assumption for a readable code: ' + JSON.stringify(r.assumptions));
+  }
 });

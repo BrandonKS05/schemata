@@ -3071,13 +3071,10 @@
   function touches(w, id) { return String(w.from).split('.')[0] === id || String(w.to).split('.')[0] === id; }
   function renameComp(comp, newId) {
     newId = String(newId || '').trim();
-    if (!newId || newId === comp.id) return;
-    if (findComp(newId)) { toast(newId + ' is already used'); els.popId.value = comp.id; return; }
-    var old = comp.id;
-    comp.id = newId;
-    wires().forEach(function (w) {
-      ['from', 'to'].forEach(function (k) { var parts = String(w[k]).split('.'); if (parts[0] === old) { parts[0] = newId; w[k] = parts.join('.'); } });
-    });
+    if (newId === comp.id) return;
+    var ok = PartId.checkId(state.circuit, comp.id, newId);   // public/partid.js: no ".", no spaces, no clash in any case
+    if (!ok.ok) { toast(ok.why); els.popId.value = comp.id; return; }
+    PartId.renameId(state.circuit, comp.id, newId);   // the part and every wire end that was on it
     state.sel = { kind: 'comp', id: newId };
     changed();
   }

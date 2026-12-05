@@ -40,7 +40,9 @@
     pnp: { '1': 'b', '2': 'c', '3': 'e', base: 'b', collector: 'c', emitter: 'e' },
     nmos: { '1': 'g', '2': 'd', '3': 's', gate: 'g', drain: 'd', source: 's' },
     pmos: { '1': 'g', '2': 'd', '3': 's', gate: 'g', drain: 'd', source: 's' },
-    potentiometer: { '3': 'w', wiper: 'w', tap: 'w' },
+    // a pot's ends as printed: A / CCW is pin 1 (the end the wiper reaches turned fully counter-clockwise), B / CW is
+    // pin 2, W / wiper / tap the wiper (the usual A-W-B and CCW-W-CW labels)
+    potentiometer: { '3': 'w', wiper: 'w', tap: 'w', a: '1', ccw: '1', b: '2', cw: '2' },
   };
   var GENERIC_ALIASES = { '+': '1', '-': '2', '−': '2', a: '1', k: '2', anode: '1', cathode: '2', pos: '1', neg: '2', positive: '1', negative: '2', left: '1', right: '2', in: '1', out: '2', p: '1', n: '2' };
 

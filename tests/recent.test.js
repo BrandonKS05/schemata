@@ -107,8 +107,21 @@ test('write: removing drawings one by one, down to none, stays removed on reopen
   assert.deepEqual(read(s), []);
 });
 
-test('read: entries that are not drawings are left out, so the list can still be shown', { todo: 'bug: a null or circuit-less entry makes renderRecent throw' }, () => {
+// Issue #34: a broken stored entry must not break the whole list. renderRecent shows what Recent.read() returns.
+test('read: entries that are not drawings are left out, so the list can still be shown', () => {
   const s = store();
   s.setItem(KEY, JSON.stringify([d('a'), null, { id: 'b' }, 7]));
   assert.deepEqual(ids(read(s)), ['a']);
+});
+
+test('read: every valid entry is kept, in order, around the broken ones', () => {
+  const s = store();
+  s.setItem(KEY, JSON.stringify([null, d('a'), { id: 'x', title: 'no circuit' }, d('b'), 'str', d('c'), { id: 'y', circuit: null }]));
+  assert.deepEqual(ids(read(s)), ['a', 'b', 'c']);
+});
+
+test('read: with only broken entries the list is empty, so the normal empty state shows', () => {
+  const s = store();
+  s.setItem(KEY, JSON.stringify([null, { id: 'b' }, 7, {}]));
+  assert.deepEqual(read(s), []);
 });

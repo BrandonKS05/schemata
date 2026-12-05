@@ -250,6 +250,14 @@ main { max-width: 1400px; margin: 0 auto; padding: 16px 18px 0; display: grid; g
 .paper { background: #fff; border-radius: 8px; padding: 8px; overflow: auto; max-height: 64vh; min-height: 220px; display: grid; }
 .paper svg { display: block; width: 100%; height: auto; max-height: 60vh; user-select: none; -webkit-user-select: none; touch-action: none; }
 .paper .empty { color: #82776c; text-align: center; align-self: center; font-size: 13px; }
+/* The empty drawing area: a small drawing in the set-up scene's lines (a laptop, its view, and the sheet in front),
+   one line saying why it's empty, and the one action that helps. The paper is white in both themes. */
+.paper .empty { display: grid; justify-items: center; gap: 10px; padding: 18px 12px; }
+.paper .empty p { margin: 0; max-width: 34ch; color: #5a4c40; font-size: 14px; line-height: 1.4; }
+.paper .empty .empty-pic { width: 132px; height: 88px; background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 132 88' fill='none' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cg stroke='%2382776c'%3E%3Crect x='36' y='6' width='60' height='40' rx='3'/%3E%3Cpath d='M28 52h76l-6-6H34z'/%3E%3C/g%3E%3Cg stroke='%23A8701A'%3E%3Cpath d='M40 4h-6v6M92 4h6v6M40 48h-6v-6M92 48h6v-6' opacity='.55'/%3E%3Cpath d='M38 60l52-3 9 25-56 3z' fill='%23fff'/%3E%3Cpath d='M48 73h9l3-5 4 9 4-9 4 9 3-5h10'/%3E%3C/g%3E%3C/svg%3E") center / contain no-repeat; }
+.paper .empty .btn { color: #3a2e24; background: #f6f1ea; border-color: #d9cdbf; }
+.paper .empty .btn:hover { background: #efe6da; }
+@media (max-height: 560px) { .paper .empty .empty-pic { display: none; } }
 .paper.editable g.comp, .paper.editable g.lbl { cursor: grab; }
 .paper.editable polyline.wire-hit { cursor: pointer; }
 .paper g.comp.sel line, .paper g.comp.sel path, .paper g.comp.sel polyline, .paper g.comp.sel circle, .paper g.comp.sel rect:not(.hit) { stroke: var(--accent-ink) !important; }
@@ -299,6 +307,14 @@ main { max-width: 1400px; margin: 0 auto; padding: 16px 18px 0; display: grid; g
 .askbar input:focus { outline: none; border-color: var(--accent-light); }
 .askbar.busy input, .askbar.busy button { opacity: .6; }
 .error { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 0 12px 12px; padding: 10px 12px; border-radius: 8px; background: rgba(var(--danger-rgb),.1); border: 1px solid rgba(var(--danger-rgb),.35); font-size: 13px; }
+/* What went wrong, said plainly, with the action that helps: Open settings for a key or network trouble, Try again always. */
+.error .err-ic { flex: none; width: 22px; height: 22px; border-radius: 50%; display: grid; place-items: center; background: rgba(var(--danger-rgb),.18); color: var(--danger); font-weight: 700; font-size: 13px; line-height: 1; }
+.error .err-ic::before { content: '!'; }
+.error .err-body { flex: 1; min-width: 0; display: grid; gap: 2px; overflow-wrap: anywhere; }
+.error .err-h { font-weight: 600; }
+.error .err-text { color: var(--muted); font-size: 12.5px; }
+.error .err-acts { flex: none; display: flex; gap: 8px; }
+@media (max-width: 520px) { .error { flex-wrap: wrap; } .error .err-acts { width: 100%; justify-content: flex-end; } }
 .problems { padding: 0 14px 12px; color: var(--danger); font-size: 12.5px; }
 
 /* simulation overlay and panel */
@@ -363,8 +379,6 @@ main { max-width: 1400px; margin: 0 auto; padding: 16px 18px 0; display: grid; g
 .key-hint { margin: -4px 0 10px; font-size: 12.5px; color: #8A5A12; }   /* 5.3:1 on the light panel; dark uses --warn, 7.8:1 */
 @media (prefers-color-scheme: dark) { .key-hint { color: var(--warn); } }
 .theme-dark .key-hint { color: var(--warn); }
-.paper .key-empty { display: grid; justify-items: center; gap: 10px; color: #5a4c40; font-size: 14px; }
-.paper .key-empty p { margin: 0; }
 .toggle { display: flex; gap: 10px; align-items: flex-start; margin-bottom: 12px; cursor: pointer; }
 .toggle input { margin: 2px 0 0; accent-color: var(--accent); width: 15px; height: 15px; flex: none; }
 .toggle b { display: block; font-size: 13px; font-weight: 500; }

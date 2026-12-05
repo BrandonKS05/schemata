@@ -183,9 +183,8 @@ ipcMain.handle('settings:save', (event, patch) => {
   patch = patch && typeof patch === 'object' ? patch : {};
   const cfg = readConfig();
   if (typeof patch.key === 'string') {
-    const key = KeyShape.clean(patch.key);   // all whitespace, not only at the ends
+    const key = KeyShape.check(patch.key);   // all whitespace removed; a bad shape throws here, before anything changes
     if (key) {
-      if (!KeyShape.ok(key)) throw new Error('That does not look like an Anthropic API key (they start with sk-ant-).');
       cfg.ANTHROPIC_API_KEY = key;
     } else {
       delete cfg.ANTHROPIC_API_KEY;

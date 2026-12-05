@@ -2512,7 +2512,19 @@
     if (els.meta.innerHTML !== html) els.meta.innerHTML = html;   // unchanged, the button stays put under the pointer
     checksFollow();
   }
-  function showError(msg) { els.errorBox.hidden = !msg; $('.err-text', els.errorBox).textContent = msg || ''; }
+  function showError(msg) {
+    var box = els.errorBox, v = States.errorView(msg), text = $('.err-text', box);
+    if (!v) { box.hidden = true; text.textContent = ''; return; }
+    if (!box.hidden && text.textContent === msg) return;   // the same error again: no second announcement
+    box.hidden = true;   // role=alert: write heading and message while hidden, then show once, so it's announced once and whole
+    $('.err-h', box).textContent = v.heading; text.textContent = msg;
+    $('#errSettings').hidden = !v.settings || !desktop;   // key or network trouble: settings is where it's fixed
+    box.hidden = false;
+  }
+  // The empty drawing area: a small drawing (style.css), one line saying why, and the one action that helps.
+  function emptyState(msg, act) {
+    return '<div class="empty"><div class="empty-pic" aria-hidden="true"></div><p>' + msg + '</p>' + (act ? '<button class="btn small" type="button" data-empty-act="' + act + '">' + { add: 'Add a part', settings: 'Open settings' }[act] + '</button>' : '') + '</div>';
+  }
 
   // ---------- freeze → edit, back to live
   function freeze(o) {
@@ -2927,8 +2939,7 @@
       });
     }
     else if (state.busy && TR.tracer && TR.tracer.count) { els.paper.innerHTML = ''; els.paper.appendChild(TR.paperGhost); TR.pctx.putImageData(TR.tracer.image([120, 88, 62], 1, null), 0, 0); }   // the ink skeleton while the first read is in flight
-    else if (state.noKey && !state.circuit && !state.busy) els.paper.innerHTML = '<div class="empty key-empty"><p>Add your Anthropic API key to start reading circuits.</p><button class="btn small primary" type="button" data-open-settings>Open settings</button></div>';
-    else els.paper.innerHTML = '<div class="empty">' + (state.busy ? 'Reading the drawing…' : state.circuit ? 'Nothing to draw. Add a part to start.' : state.live ? 'Waiting for the first read.' : 'Live reading is paused.') + '</div>';
+    else { var es = States.emptyFor({ busy: state.busy, circuit: !!state.circuit, live: state.live, noKey: state.noKey, canEdit: state.frozen || !!state.frames }); els.paper.innerHTML = emptyState(es.msg, es.act); }
     if (d && inc) {
       var cls = function (t) { var age = now - t; return age < GHOST_MS ? 'ghost' : age < GHOST_MS + 700 ? 'settle' : ''; };
       shown.components.forEach(function (c) {
@@ -3486,7 +3497,7 @@
     $('#setKey').placeholder = st.hasKey ? 'Leave blank to keep the saved key' : 'sk-ant-…';
     $('#keyStatus').textContent = st.hasKey ? 'Saved key ending in ' + st.keyHint.slice(-4) + (st.keyFromConfig ? '' : ' (from the environment)') : 'No key saved yet';
     $('#setRemove').hidden = !st.keyFromConfig;
-    $('#keySteps').hidden = !!st.hasKey; $('#keyHint').hidden = true; $('#setSave').disabled = false;
+    $('#keySteps').hidden = !!st.hasKey; $('#keyHint').hidden = true;
     if (state.noKey !== !st.hasKey) { state.noKey = !st.hasKey; renderPaper(); }
     $('#setFast').checked = st.fastFirst !== false;
     $('#setThinking').checked = st.showThinking !== false;
@@ -3514,12 +3525,11 @@
     if (wordsOn !== !!state.words) setWords(wordsOn);
     else if (notesOn && state.frozen && comps().length && !state.description && !state.describing) describe();
     renderDesc();
-    var key = KeyShape.clean($('#setKey').value);
-    if (key && !KeyShape.ok(key)) { $('#keyHint').hidden = false; $('#setKey').focus(); return; }   // Enter while the key can't be saved
-    if (key) patch.key = key;
+    var k = KeyShape.forSave($('#setKey').value), keyOdd = k.odd;   // the other settings still save; the key waits until it looks like one
+    if (k.key) patch.key = k.key;
     desktop.saveSettings(patch).then(function (st) {
-      renderSettings(st, null); closeSettings(); showError(null);
-      toast(st.hasKey ? 'Settings saved' : 'Saved, but no API key yet');
+      if (keyOdd) { $('#keyHint').hidden = false; $('#setKey').focus(); toast('Other settings saved. The key wasn’t: it doesn’t look like an Anthropic key' + (st.hasKey ? '. Your saved key is still in use.' : '.')); }
+      else { renderSettings(st, null); closeSettings(); showError(null); toast(st.hasKey ? 'Settings saved' : 'Saved, but no API key yet'); }
       if (st.hasKey && !state.live) setLive(true);
       if (st.capture !== state.source || (st.camera || '') !== CAM.device) {   // a new picture source: switch over now
         state.source = st.capture; CAM.device = st.camera || '';
@@ -3550,8 +3560,7 @@
     $('#setSave').addEventListener('click', saveSettings);
     $('#setTest').addEventListener('click', testKey);
     $('#setReveal').addEventListener('click', function () { desktop.revealConfig(); });
-    $('#setKey').addEventListener('input', function () { showKeyTest(null); var v = KeyShape.clean(this.value), bad = !!v && !KeyShape.ok(v); $('#keyHint').hidden = !bad; $('#setSave').disabled = bad; });   // the main process saves only this shape
-    els.paper.addEventListener('click', function (e) { if (e.target.closest('[data-open-settings]')) openSettings(null); });
+    $('#setKey').addEventListener('input', function () { showKeyTest(null); var v = KeyShape.clean(this.value), bad = !!v && !KeyShape.ok(v); $('#keyHint').hidden = !bad; });   // the main process saves only this shape
     $('#setKey').addEventListener('keydown', function (e) { if (e.key === 'Enter') saveSettings(); });
     els.privacyBtn.addEventListener('click', function () { desktop.openPrivacy(state.source === 'camera' ? 'camera' : 'screen'); });
     $('#setRemove').addEventListener('click', function () {
@@ -3581,6 +3590,8 @@
     initSetup();
     els.shutterBtn.addEventListener('click', freeze);
     els.retakeBtn.addEventListener('click', retake);
+    $('#errSettings').addEventListener('click', function () { openSettings(null); });
+    els.paper.addEventListener('click', function (e) { var b = e.target.closest('[data-empty-act]'), a = b && b.getAttribute('data-empty-act'); if (a === 'add') { if (!state.frozen) freeze(); if (state.frozen) els.addType.focus(); } else if (a === 'settings') openSettings(null); });
     els.errRetry.addEventListener('click', function () { if (state.frozen) scan({ frozen: true, thumb: thumbOf() }).then(function () { if (state.frozen && comps().length) autoDescribe(); }); else { LV.failedAt = 0; LV.scanned = null; } showError(null); });
     els.descRefresh.addEventListener('click', function () { describe(true); });
     try { state.words = localStorage.getItem(WORDS_KEY) === '1'; els.descInPng.checked = localStorage.getItem(DESC_PNG_KEY) !== '0'; } catch (e) {}

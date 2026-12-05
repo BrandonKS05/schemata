@@ -132,3 +132,49 @@ test('other failures keep the generic message', () => {
   assert.equal(r.ok, false);
   assert.match(r.error, /could not find a DC operating point/);
 });
+
+// ---- a rating or tolerance written first is not the value (#95) ----
+test('a rating or tolerance written before the value is skipped (no unit given)', () => {
+  assert.equal(parseValue('0.25W 10k'), 10000);   // quarter-watt rating, then 10 k
+  assert.equal(parseValue('1W 100'), 100);
+  assert.equal(parseValue('5% 10k'), 10000);
+  assert.equal(parseValue('±5% 10k'), 10000);
+  near(parseValue('50V 100µ'), 1e-4, 1e-12, '100 µ');
+  assert.equal(parseValue('250mW 1k'), 1000);
+  assert.equal(parseValue('2A 47'), 47);
+});
+
+test('with a unit argument a rating is never read as the value (the caller then retries with no unit)', () => {
+  // with unit Ω these inputs have no Ω-number, so null (caller falls back to the plain read) or the value are both fine
+  const ok = (got, want) => assert.ok(got === null || got === want, `got ${got}, wanted ${want} or null`);
+  ok(parseValue('0.25W 10k', 'Ω|ohm|r'), 10000);
+  ok(parseValue('5% 10k', 'Ω|ohm|r'), 10000);
+  ok(parseValue('±5% 10k', 'Ω|ohm|r'), 10000);
+  ok(parseValue('50V 100µ', 'F'), 1e-4);
+  assert.equal(parseValue('0.25W 10 kΩ', 'Ω'), 10000);
+  assert.equal(parseValue('5% 10 kΩ', 'Ω'), 10000);
+  near(parseValue('50V 100 µF', 'F'), 1e-4, 1e-12, '100 µF');
+});
+
+test('a number is still read when its own unit is asked for, and plain values are unchanged', () => {
+  assert.equal(parseValue('5 V', 'V'), 5);
+  assert.equal(parseValue('1W', 'W'), 1);
+  assert.equal(parseValue('10k'), 10000);
+  assert.equal(parseValue('4.7k'), 4700);
+  assert.equal(parseValue('1/4W 10k'), 10000);
+  assert.equal(parseValue('10 kΩ'), 10000);
+});
+
+test('"1.000.000" reads as one million, as valueNote accepts it', () => {
+  assert.equal(parseValue('1.000.000'), 1e6);
+});
+
+test('a resistor valued only "5%" gets the not-a-number assumption, not 5 ohms', () => {
+  const r = run({
+    components: [c('V1', 'battery', 10, 30, '9 V', 90), c('R1', 'resistor', 30, 10, '5%'), c('G', 'ground', 30, 50)],
+    wires: [w('V1.1', 'R1.1'), w('R1.2', 'G.1'), w('V1.2', 'G.1')],
+  });
+  assert.equal(parseValue('5%'), null);
+  assert.ok(r.assumptions.some(x => /R1/.test(x)), 'R1 has an assumption: ' + JSON.stringify(r.assumptions));
+  assert.ok(Math.abs(r.parts.R1.i) < 0.5, 'R1 is not simulated as 5 ohms (1.8 A): ' + r.parts.R1.i);
+});

@@ -2890,9 +2890,8 @@
   function findComp(id) { return comps().find(function (c) { return c.id === id; }) || null; }
   function typeLabel(t) { var e = TYPES.find(function (x) { return x.type === t; }); return e ? e.label : (EXTRA_TYPES[t] || t); }
   function nextId(type) {
-    var e = TYPES.find(function (x) { return x.type === type; }), prefix = e ? e.id : 'X', n = 1;
-    while (comps().some(function (c) { return c.id === prefix + n; })) n++;
-    return prefix + n;
+    var e = TYPES.find(function (x) { return x.type === type; });
+    return PartId.nextId(state.circuit, e ? e.id : 'X');   // public/partid.js: not an id another part has in any case
   }
   function freeSpot() {   // an empty place near the drawing for a new part
     var list = comps(); if (!list.length) return { x: 20, y: 20 };

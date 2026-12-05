@@ -630,6 +630,25 @@
       if (e.kind === 'V' && e.source && Math.abs(e._i) > 2) warnings.push(e.id + ' delivers ' + format(Math.abs(e._i), 'A') + ': is it shorted?');
       if (e.kind === 'R' && e.part === 'b') overRating(e, r, 'more than a small potentiometer can take');
     });
+    // current sources in series: a node (not the reference) whose only DC connections are two or more current sources
+    // must take what each one pushes in; if they disagree there is no answer, and the solver finds one only through the
+    // tiny leak, at an absurd voltage. Name them with their values (#213).
+    var NO_DC = { C: true, meter: true, open: true, label: true, rail: true };
+    var at = net.nets.map(function () { return []; });
+    net.els.forEach(function (e) { if (!NO_DC[e.kind]) e.nodes.forEach(function (k) { if (at[k].indexOf(e) < 0) at[k].push(e); }); });
+    var said = {};
+    at.forEach(function (list, k) {
+      if (k === 0 || k === net.refNet || list.length < 2 || !list.every(function (e) { return e.kind === 'I'; })) return;
+      var sum = 0, big = 0;
+      list.forEach(function (e) { var into = (e.nodes[1] === k ? e.i : 0) - (e.nodes[0] === k ? e.i : 0); sum += into; big = Math.max(big, Math.abs(e.i)); });
+      if (Math.abs(sum) <= 1e-9 * big) return;
+      var names = list.map(function (e) { return e.id + ' (' + format(e.i, 'A').replace(/\.(\d*?)0+(?=\s)/, '.$1').replace(/\.(?=\s)/, '') + ')'; }), key = names.join();
+      if (said[key]) return;
+      said[key] = true;
+      warnings.push(names.slice(0, -1).join(', ') + ' and ' + names[names.length - 1] + ' are in series: they can’t both be right, so the voltages around them are meaningless');
+    });
+    // whatever the cause, a node at a gigavolt or more is never shown without a word
+    if (!warnings.filter(Boolean).length && V.some(function (v) { return Math.abs(v) >= 1e9; })) warnings.push('Some nodes read ' + format(Math.max.apply(null, V.map(Math.abs)), 'V') + ': the circuit forces a current where it has no path, so those voltages are meaningless');
     warnings = warnings.filter(Boolean);
 
     // current along each drawn wire: per group of wires that touch, a spanning tree carries what each pin puts in

@@ -11,8 +11,11 @@
   var KEY = 'cs.recent', MAX = 20;
 
   function read(storage) {
-    try { var l = JSON.parse(storage.getItem(KEY) || '[]'); return Array.isArray(l) ? l : []; } catch (e) { return []; }
+    try { var l = JSON.parse(storage.getItem(KEY) || '[]'); return Array.isArray(l) ? l.filter(drawing) : []; } catch (e) { return []; }
   }
+  // A stored entry worth showing: an object with a circuit. Anything else (null, a number, a circuit-less entry left
+  // by an old version or a broken write) is left out, so one bad entry can't break the whole list.
+  function drawing(x) { return !!x && typeof x === 'object' && !Array.isArray(x) && !!x.circuit && typeof x.circuit === 'object'; }
   function write(storage, list) {
     for (var n = list.length; n > 0; n--) {   // when storage is full, drop the oldest until it fits
       try { storage.setItem(KEY, JSON.stringify(list.slice(0, n))); return; } catch (e) {}

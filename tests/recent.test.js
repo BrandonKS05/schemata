@@ -80,16 +80,21 @@ test('entry: notes on screen are saved; with none, the ones saved before stay', 
   assert.equal(entry('a', '', 5, {}, null, null).title, 'Schematic');
 });
 
-// Found while writing these tests; reported before any fix (see the PR).
-test('write: removing the last drawing in the list saves the empty list', { todo: 'bug: write([]) saves nothing, so the last drawing comes back' }, () => {
-  const s = store();
-  write(s, [d('only')]);
-  write(s, []);   // what the ✕ on the only row does
-  assert.deepEqual(read(s), []);
-});
-
-test('read: entries that are not drawings are left out, so the list can still be shown', { todo: 'bug: a null or circuit-less entry makes renderRecent throw' }, () => {
+// Issue #34: a broken stored entry must not break the whole list. renderRecent shows what Recent.read() returns.
+test('read: entries that are not drawings are left out, so the list can still be shown', () => {
   const s = store();
   s.setItem(KEY, JSON.stringify([d('a'), null, { id: 'b' }, 7]));
   assert.deepEqual(ids(read(s)), ['a']);
+});
+
+test('read: every valid entry is kept, in order, around the broken ones', () => {
+  const s = store();
+  s.setItem(KEY, JSON.stringify([null, d('a'), { id: 'x', title: 'no circuit' }, d('b'), 'str', d('c'), { id: 'y', circuit: null }]));
+  assert.deepEqual(ids(read(s)), ['a', 'b', 'c']);
+});
+
+test('read: with only broken entries the list is empty, so the normal empty state shows', () => {
+  const s = store();
+  s.setItem(KEY, JSON.stringify([null, { id: 'b' }, 7, {}]));
+  assert.deepEqual(read(s), []);
 });

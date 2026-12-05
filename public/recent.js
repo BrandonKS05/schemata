@@ -14,9 +14,10 @@
     try { var l = JSON.parse(storage.getItem(KEY) || '[]'); return Array.isArray(l) ? l : []; } catch (e) { return []; }
   }
   function write(storage, list) {
-    for (var n = list.length; n > 0; n--) {   // when storage is full, drop the oldest until it fits
+    for (var n = list.length; n >= 0; n--) {   // when storage is full, drop the oldest until it fits; an empty list is saved too
       try { storage.setItem(KEY, JSON.stringify(list.slice(0, n))); return; } catch (e) {}
     }
+    try { storage.removeItem(KEY); } catch (e) {}   // not even "[]" fits: no list at all, never the old one
   }
   function put(list, item, max) {
     list = list.filter(function (x) { return x && x.id !== item.id; });

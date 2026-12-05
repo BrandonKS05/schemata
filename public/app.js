@@ -727,7 +727,7 @@
   // the scan's cyan to amber at full strength (AlignView.morphFrame has the phases). SetupFlow.morphMs: 800 ms, or a
   // 150 ms cross-fade under reduced motion. A timer backs up the animation frames, so a hidden window still gets to
   // Desk Alignment.
-  var MORPH = { raf: 0, timer: 0, from: null, to: null, t0: 0, ms: 0, reduced: false };
+  var MORPH = { raf: 0, timer: 0, from: null, to: null, clip: null, t0: 0, ms: 0, reduced: false };
   function meshEdges(tris) {   // a triangle list's edges, each once
     var seen = {}, out = [];
     (tris || []).forEach(function (T) {
@@ -753,6 +753,7 @@
   function morphTargets() {   // the desk scene's wireframe, in the set-up screen's pixels
     if (!FLOW.scene || !FLOW.scene.wireframe) return { points: [], edges: [] };
     var b = els.setupFlow.getBoundingClientRect(), c = els.sfScene.getBoundingClientRect(), w = FLOW.scene.wireframe();
+    MORPH.clip = { x: c.left - b.left, y: c.top - b.top, w: c.width, h: c.height };   // the scene's card: where the wireframe ends up
     return { points: w.points.map(function (p) { return { x: p.x + c.left - b.left, y: p.y + c.top - b.top }; }), edges: w.edges };
   }
   function morphFrame(now) {
@@ -764,6 +765,8 @@
     if (cv.width !== Math.round(W * dpr) || cv.height !== Math.round(H * dpr)) { cv.width = Math.round(W * dpr); cv.height = Math.round(H * dpr); }
     var g = cv.getContext('2d'); g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, W, H);
     var f = AlignView.morphFrame(t, MORPH.from, MORPH.to, { reducedMotion: MORPH.reduced });
+    g.save();
+    if (MORPH.clip && t >= 0.35) { g.beginPath(); g.rect(MORPH.clip.x, MORPH.clip.y, MORPH.clip.w, MORPH.clip.h); g.clip(); }   // collapsed: from here on it all happens in the card
     g.strokeStyle = f.color; g.fillStyle = f.color; g.shadowColor = f.color; g.shadowBlur = f.glow; g.lineCap = 'round';
     if (f.edges.length) {   // the scan's mesh, fading as it collapses
       g.globalAlpha = 0.7 * f.edgeAlpha; g.lineWidth = 0.9; g.beginPath();
@@ -776,7 +779,7 @@
       g.stroke();
     }
     f.points.forEach(function (p) { if (p.alpha > 0.01) { g.globalAlpha = p.alpha; g.fillRect(p.x - 1.2, p.y - 1.2, 2.4, 2.4); } });
-    g.globalAlpha = 1; g.shadowBlur = 0;
+    g.restore();
     els.sfAlign.style.opacity = String(MORPH.reduced ? t : clamp((t - 0.8) / 0.2, 0, 1));   // the real scene takes over as the wireframe completes
     if (t < 1) MORPH.raf = requestAnimationFrame(morphFrame); else morphDone();
   }
@@ -785,7 +788,7 @@
     clearTimeout(MORPH.timer); MORPH.timer = 0;
     els.sfAlign.style.opacity = '';
     els.sfMorph.width = 0; els.sfMorph.height = 0;
-    MORPH.from = null; MORPH.to = null;
+    MORPH.from = null; MORPH.to = null; MORPH.clip = null;
   }
   function morphDone() {   // the morph has landed: Desk Alignment, with the focus on its heading
     if (!HOME.open || !FLOW.f || FLOW.f.state().phase !== 'morph') return;

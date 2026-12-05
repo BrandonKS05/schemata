@@ -1,0 +1,146 @@
+/* Schemata - Desk Alignment (#151): the words and numbers for the screen, and the 3D desk scene.
+   AlignView.model(alignState) -> { angleText, hint, meter: {now, text}, checklist: [{key, label, ok, text}],
+     outline: 'dashed' | 'solid', badge: '' | 'Locked', hud: [{key, label, text}], ariaLabel }
+   alignState is DeskVision.createAlign's state() (#148) with paper: {accepted, conf} and light: {mean, level}.
+   AlignView.createScene(canvas, { reducedMotion }) -> { set({ angle, locked }), destroy() }: the desk, the laptop on it
+   with its screen at the real angle (eased, unless reduced motion), the camera on top of the screen, its view cone onto
+   the desk, and the dashed place for the paper (solid once locked), as an amber wireframe with a soft glow. To scale in
+   cm: a 30 x 21 cm base, 19.5 cm from the hinge to the camera (as distanceCm in #148). Nothing here reads the camera. */
+(function (global) {
+  'use strict';
+  function clamp(v, a, b) { return Math.max(a, Math.min(b, v)); }
+  function pct(v) { return Math.round(clamp(+v || 0, 0, 1) * 100) + '%'; }
+
+  function model(s) {
+    s = s || {};
+    var checks = s.checks || {}, has = s.angle != null && isFinite(s.angle);
+    var angleText = has ? (s.angleText || Math.round(s.angle) + '°') : '–';
+    var now = Math.round(clamp(+s.angleProgress || 0, 0, 1) * 100);
+    var hint = s.hint || '';
+    var paper = s.paper || {}, light = s.light || {}, cov = clamp(+s.coverage || 0, 0, 1);
+    var meterText = has ? angleText + ', ' + (now >= 100 ? 'in the best range' : now >= 60 ? 'close' : now >= 30 ? 'off' : 'far off')
+      : 'Screen angle not known';
+    var checklist = [
+      { key: 'camera', label: 'Camera', ok: !!checks.camera, text: checks.camera ? 'On, and it can see' : 'Waiting for a picture' },
+      { key: 'angle', label: 'Screen angle', ok: !!checks.angle,
+        text: checks.angle ? (has ? 'Good: ' + angleText : 'Angle unavailable; carry on') : (hint || 'Adjust the screen') + (has ? ' (' + angleText + ')' : '') },
+      { key: 'paper', label: 'Paper placed', ok: !!checks.paper,
+        text: checks.paper ? 'In the outline' : paper.accepted ? 'Slide it into the outline (' + pct(cov) + ' inside)' : 'Lay a white sheet in the outline' },
+    ];
+    var hud = [
+      { key: 'angle', label: 'ANGLE', text: has ? angleText : 'n/a' },
+      { key: 'distance', label: 'DIST', text: s.distanceCm != null && isFinite(s.distanceCm) ? Math.round(s.distanceCm) + ' cm' : 'n/a' },
+      { key: 'paper', label: 'PAPER', text: paper.accepted ? 'yes ' + pct(paper.conf) : 'no' },
+      { key: 'coverage', label: 'COVER', text: pct(cov) },
+      { key: 'light', label: 'LUX', text: light.mean != null ? Math.round(light.mean) + ' ' + (light.level || '') : 'n/a' },
+    ];
+    var aria = (has ? 'Laptop on the desk with its screen at ' + angleText + '.' : 'Laptop on the desk; the screen angle is not known.')
+      + ' The camera looks at the desk in front of it.'
+      + (checks.paper ? ' The paper is in the outline.' : paper.accepted ? ' The paper is partly in the outline.' : ' No paper in the outline yet.')
+      + (s.locked ? ' Locked.' : '');
+    return { angleText: angleText, hint: hint, meter: { now: now, text: meterText }, checklist: checklist,
+             outline: s.locked ? 'solid' : 'dashed', badge: s.locked ? 'Locked' : '', hud: hud, ariaLabel: aria };
+  }
+
+  // ---- the scene. Desk coordinates in cm: x to the right, y up, z toward the person; the hinge runs along z = 0.
+  var BASE_W = 30, BASE_D = 21, LID = 19.5, LID_H = 21;
+  var CONE_NEAR = 19, CONE_FAR = 39, CONE_X = 52;   // the view cone's edges, degrees down from the screen's normal, and across
+  var A4 = [21, 29.7];
+  function lidVec(deg) { var t = deg * Math.PI / 180; return [0, Math.sin(t), Math.cos(t)]; }   // 90°: straight up
+  function deskHit(c, d) {   // where a ray from the camera meets the desk, no further than 90 cm out
+    if (d[1] > -0.05) d = [d[0], -0.05, d[2]];
+    var k = -c[1] / d[1], p = [c[0] + d[0] * k, 0, c[2] + d[2] * k], r = Math.hypot(p[0], p[2] - c[2]);
+    return r > 90 ? [p[0] * 90 / r, 0, c[2] + (p[2] - c[2]) * 90 / r] : p;
+  }
+  function geometry(deg) {   // the camera, the patch of desk it sees, the paper's place
+    var u = lidVec(deg), cam = [0, u[1] * LID, u[2] * LID];
+    var n = [0, -u[2], u[1]];   // the screen's normal, toward the person
+    function ray(down, across) {   // turn the normal down about x, then across about y
+      var a = down * Math.PI / 180, b = across * Math.PI / 180;
+      var y = n[1] * Math.cos(a) - n[2] * Math.sin(a), z = n[1] * Math.sin(a) + n[2] * Math.cos(a);
+      return [z * Math.sin(b), y, z * Math.cos(b)];
+    }
+    var near = [-1, 1].map(function (s) { return deskHit(cam, ray(CONE_FAR, s * CONE_X / 2)); });
+    var far = [-1, 1].map(function (s) { return deskHit(cam, ray(CONE_NEAR, s * CONE_X / 2)); });
+    var patch = [far[0], far[1], near[1], near[0]];   // far-left, far-right, near-right, near-left
+    var zc = (Math.min(far[0][2], 140) + near[0][2]) / 2, depth = Math.min(A4[1], Math.max(8, Math.abs(near[0][2] - Math.min(far[0][2], 140)) * 0.7));
+    var wide = Math.min(A4[0], (Math.abs(near[1][0] - near[0][0]) + Math.min(Math.abs(far[1][0] - far[0][0]), 80)) / 2 * 0.8), zone = [[-wide / 2, 0, zc - depth / 2], [wide / 2, 0, zc - depth / 2], [wide / 2, 0, zc + depth / 2], [-wide / 2, 0, zc + depth / 2]];
+    return { cam: cam, u: u, patch: patch, zone: zone };
+  }
+  function createScene(canvas, opts) {
+    opts = opts || {};
+    var ctx = canvas.getContext('2d'), want = { angle: 90, locked: false }, shown = 90, raf = 0, dead = false, t0 = 0;
+    var reduced = !!opts.reducedMotion, eye = [62, 96, 138], at = [0, 0, 34];
+    function project(p, W, H) {   // a look-at camera from the person's side, above and to the right
+      var f = [at[0] - eye[0], at[1] - eye[1], at[2] - eye[2]], fl = Math.hypot(f[0], f[1], f[2]); f = f.map(function (v) { return v / fl; });
+      var r = [f[2], 0, -f[0]], rl = Math.hypot(r[0], r[2]); r = [r[0] / rl, 0, r[2] / rl];
+      r = [-r[0], 0, -r[2]];
+      var up = [r[1] * f[2] - r[2] * f[1], r[2] * f[0] - r[0] * f[2], r[0] * f[1] - r[1] * f[0]];
+      var d = [p[0] - eye[0], p[1] - eye[1], p[2] - eye[2]];
+      var x = d[0] * r[0] + d[1] * r[1] + d[2] * r[2], y = d[0] * up[0] + d[1] * up[1] + d[2] * up[2], z = d[0] * f[0] + d[1] * f[1] + d[2] * f[2];
+      var s = Math.min(W, H) * 1.9 / Math.max(z, 1);
+      return [W / 2 + x * s, H * 0.5 - y * s];
+    }
+    function draw(now) {
+      raf = 0; if (dead) return;
+      var dpr = (global.devicePixelRatio || 1), W = canvas.clientWidth || canvas.width, H = canvas.clientHeight || canvas.height;
+      if (canvas.width !== Math.round(W * dpr) || canvas.height !== Math.round(H * dpr)) { canvas.width = Math.round(W * dpr); canvas.height = Math.round(H * dpr); }
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0); ctx.clearRect(0, 0, W, H);
+      var moving = false;
+      if (reduced) shown = want.angle;
+      else { var d = want.angle - shown; if (Math.abs(d) > 0.05) { shown += d * 0.12; moving = true; } else shown = want.angle; }
+      var g = geometry(shown), P = function (p) { return project(p, W, H); };
+      var glow = reduced ? 0.6 : 0.5 + 0.25 * Math.sin((now - t0) / 600);
+      function line(pts, close, alpha, width, dash) {
+        ctx.beginPath(); pts.forEach(function (p, i) { var q = P(p); if (i) ctx.lineTo(q[0], q[1]); else ctx.moveTo(q[0], q[1]); });
+        if (close) ctx.closePath();
+        ctx.setLineDash(dash || []); ctx.lineWidth = width || 1; ctx.strokeStyle = 'rgba(227,174,85,' + alpha + ')'; ctx.stroke();
+      }
+      ctx.lineJoin = 'round'; ctx.lineCap = 'round';
+      ctx.shadowColor = 'rgba(227,174,85,' + (0.55 * glow) + ')'; ctx.shadowBlur = 8;
+      for (var i = -60; i <= 60; i += 10) { line([[i, 0, -30], [i, 0, 90]], false, 0.08); }   // the desk
+      for (var k = -30; k <= 90; k += 10) { line([[-60, 0, k], [60, 0, k]], false, 0.08); }
+      // the patch of desk the camera sees, and the cone to it
+      ctx.beginPath(); g.patch.forEach(function (p, i) { var q = P(p); if (i) ctx.lineTo(q[0], q[1]); else ctx.moveTo(q[0], q[1]); }); ctx.closePath();
+      ctx.fillStyle = 'rgba(227,174,85,0.06)'; ctx.fill();
+      line(g.patch, true, 0.35);
+      g.patch.forEach(function (p) { line([g.cam, p], false, 0.22); });
+      // the laptop: the base, the keyboard, the screen at its angle, the camera
+      var b = [[-BASE_W / 2, 0, 0], [BASE_W / 2, 0, 0], [BASE_W / 2, 0, BASE_D], [-BASE_W / 2, 0, BASE_D]];
+      line(b, true, 0.9, 1.6);
+      line([[-12, 0.2, 3], [12, 0.2, 3], [12, 0.2, 11], [-12, 0.2, 11]], true, 0.35);
+      line([[-5, 0.2, 13.5], [5, 0.2, 13.5], [5, 0.2, 19], [-5, 0.2, 19]], true, 0.35);
+      var top = [g.u[0] * LID_H, g.u[1] * LID_H, g.u[2] * LID_H];
+      var s = [[-BASE_W / 2, 0, 0], [BASE_W / 2, 0, 0], [BASE_W / 2, top[1], top[2]], [-BASE_W / 2, top[1], top[2]]];
+      ctx.beginPath(); s.forEach(function (p, i) { var q = P(p); if (i) ctx.lineTo(q[0], q[1]); else ctx.moveTo(q[0], q[1]); }); ctx.closePath();
+      ctx.fillStyle = 'rgba(30,25,20,0.55)'; ctx.fill();
+      line(s, true, 0.95, 1.8);
+      var c = P(g.cam); ctx.beginPath(); ctx.arc(c[0], c[1], 3.2, 0, 7); ctx.fillStyle = 'rgba(227,174,85,1)'; ctx.fill();
+      // where the paper goes
+      var solid = want.locked;
+      line(g.zone, true, solid ? 1 : 0.85, solid ? 2.4 : 1.6, solid ? [] : [7, 6]);
+      if (solid) {
+        ctx.beginPath(); g.zone.forEach(function (p, i) { var q = P(p); if (i) ctx.lineTo(q[0], q[1]); else ctx.moveTo(q[0], q[1]); }); ctx.closePath();
+        ctx.fillStyle = 'rgba(156,194,122,0.14)'; ctx.fill();
+      }
+      ctx.shadowBlur = 0; ctx.setLineDash([]);
+      if (!reduced || moving) raf = global.requestAnimationFrame(draw);
+    }
+    function kick() { if (!raf && !dead) raf = global.requestAnimationFrame(draw); }
+    t0 = (global.performance && performance.now()) || 0;
+    kick();
+    return {
+      set: function (o) {
+        o = o || {};
+        if (o.angle != null && isFinite(o.angle)) want.angle = clamp(o.angle, 40, 160);
+        if (o.locked != null) want.locked = !!o.locked;
+        kick();
+      },
+      destroy: function () { dead = true; if (raf) global.cancelAnimationFrame(raf); raf = 0; },
+    };
+  }
+
+  var AlignView = { model: model, createScene: createScene, geometry: geometry };
+  if (typeof module !== 'undefined' && module.exports) module.exports = AlignView;
+  else global.AlignView = AlignView;
+})(typeof window !== 'undefined' ? window : globalThis);

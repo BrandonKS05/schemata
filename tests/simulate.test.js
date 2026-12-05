@@ -151,6 +151,40 @@ for (const [value, vf] of [['blue', 3.0], ['white', 3.0], ['3.3V', 3.3], ['red',
   });
 }
 
+// ---- a current source with no return path is reported (#96) ----
+const isrc = (extra, wires) => run({
+  components: [c('I1', 'current_source', 10, 30, '1mA', 90), c('G', 'ground', 10, 50), ...extra],
+  wires: [w('I1.2', 'G.1'), ...wires],
+});
+
+test('a current source with pin 1 open is reported by name', () => {
+  const r = isrc([c('J1', 'junction', 10, 10)], [w('I1.1', 'J1.1')]);
+  assert.ok(!r.ok || r.warnings.some(x => /I1/.test(x)), 'no warning or error names I1: ' + JSON.stringify(r.warnings));
+});
+
+test('a current source in a loop broken by an open switch is reported by name', () => {
+  const r = run({
+    components: [c('I1', 'current_source', 10, 30, '1mA', 90), c('S1', 'switch', 30, 10, 'SPST'), c('R1', 'resistor', 50, 30, '1k', 90), c('G', 'ground', 30, 50)],
+    wires: [w('I1.1', 'S1.1'), w('S1.2', 'R1.1'), w('R1.2', 'G.1'), w('I1.2', 'G.1')],
+  }, { switches: { S1: true } });
+  assert.ok(!r.ok || r.warnings.some(x => /I1/.test(x)), 'no warning or error names I1: ' + JSON.stringify(r.warnings));
+});
+
+test('a current source into a resistor gets no warning', () => {
+  const r = isrc([c('R1', 'resistor', 30, 10, '1k')], [w('I1.1', 'R1.1'), w('R1.2', 'G.1')]);
+  assert.ok(r.ok);
+  near(Math.abs(netV(r, 'R1.1')), 1, 1e-3, '1 mA through 1 k is 1 V in magnitude');
+  assert.deepEqual(r.warnings, []);
+});
+
+test('a current source with a parallel resistor gets no warning', () => {
+  const r = isrc([c('R1', 'resistor', 30, 10, '1k'), c('R2', 'resistor', 30, 20, '1k')],
+    [w('I1.1', 'R1.1'), w('I1.1', 'R2.1'), w('R1.2', 'G.1'), w('R2.2', 'G.1')]);
+  assert.ok(r.ok);
+  near(Math.abs(netV(r, 'R1.1')), 0.5, 1e-3, '1 mA through 500 ohm is 0.5 V in magnitude');
+  assert.deepEqual(r.warnings, []);
+});
+
 // ---- a rating or tolerance written first is not the value (#95) ----
 test('a rating or tolerance written before the value is skipped (no unit given)', () => {
   assert.equal(parseValue('0.25W 10k'), 10000);   // quarter-watt rating, then 10 k

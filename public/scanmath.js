@@ -222,6 +222,15 @@
     };
   }
 
-  global.ScanMath = { nudgeText: nudgeText, labelSpots: labelSpots, circuitSig: circuitSig, fitLayout: fitLayout, openPins: openPins, openPinNote: openPinNote, valueNote: valueNote, recheckNotes: recheckNotes, carryNotes: carryNotes, isOurNote: isOurNote, simNotes: simNotes };
+  // A label with no text, or only spaces, draws nothing to click (or a box around nothing): it is dropped (#137).
+  // Returns a new circuit with the same components, wires and other labels; the input is left as it is.
+  function dropEmptyLabels(circuit) {
+    if (circuit == null) return circuit;
+    var out = Object.assign({}, circuit);
+    out.labels = (circuit.labels || []).filter(function (l) { return l && String(l.text == null ? '' : l.text).trim() !== ''; });
+    return out;
+  }
+
+  global.ScanMath = { dropEmptyLabels: dropEmptyLabels, nudgeText: nudgeText, labelSpots: labelSpots, circuitSig: circuitSig, fitLayout: fitLayout, openPins: openPins, openPinNote: openPinNote, valueNote: valueNote, recheckNotes: recheckNotes, carryNotes: carryNotes, isOurNote: isOurNote, simNotes: simNotes };
   if (typeof module !== 'undefined' && module.exports) module.exports = global.ScanMath;
 })(typeof window !== 'undefined' ? window : globalThis);

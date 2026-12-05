@@ -3190,7 +3190,23 @@
     else if (s.kind === 'label') $$('g.free', els.paper).forEach(function (g) { if (Number(g.getAttribute('data-l')) === s.i) g.classList.add('sel'); });
     else $$('polyline.wire', els.paper).forEach(function (p) { if (Number(p.getAttribute('data-w')) === s.i) p.classList.add('sel'); });
   }
-  function select(sel) { state.sel = sel; applySelection(); renderInspector(); paperLabel(); }
+  function select(sel) {
+    var was = state.sel; state.sel = sel;
+    if (was && was.kind === 'label' && !(sel && sel.kind === 'label' && sel.i === was.i)) dropEmptyLabelsNow();   // leaving a label
+    applySelection(); renderInspector(); paperLabel();
+  }
+  // A label whose text was cleared can't be seen or clicked again, so it goes when you leave it (#137). Its last
+  // text is what one undo brings back: while the text is empty no history entry is made (popText's input handler).
+  function dropEmptyLabelsNow() {
+    if (!state.circuit) return false;
+    var had = labels(), next = ScanMath.dropEmptyLabels(state.circuit).labels;
+    if (next.length === had.length) return false;
+    var cur = state.sel && state.sel.kind === 'label' ? had[state.sel.i] : null, j = cur ? next.indexOf(cur) : -1;
+    state.circuit.labels = next;
+    if (cur) state.sel = j >= 0 ? { kind: 'label', i: j } : null;   // the selection follows its label, or goes with it
+    changed('label-drop');
+    return true;
+  }
   // ---------- choosing parts from the keyboard (public/partnav.js)
   // On a frozen drawing, [ and ] select the part before or after the selected one in reading order, and Enter selects
   // the part that has focus (parts.js lets Tab and the arrows reach them). The selected part also takes focus, so its
@@ -3342,7 +3358,15 @@
     els.popRotate.addEventListener('click', rotateSelected);
     els.popDelete.addEventListener('click', deleteSelection);
     els.wireDelete.addEventListener('click', deleteSelection);
-    els.popText.addEventListener('input', function () { var l = state.sel && state.sel.kind === 'label' && labels()[state.sel.i]; if (l) { l.text = els.popText.value; changed('label:' + state.sel.i); } });
+    els.popText.addEventListener('input', function () {
+      var l = state.sel && state.sel.kind === 'label' && labels()[state.sel.i]; if (!l) return;
+      l.text = els.popText.value;
+      if (l.text.trim()) changed('label:' + state.sel.i);
+      else { renderPaper(); renderMeta(); }   // empty for now: no history entry, so undo after it is dropped brings its text back
+    });
+    function leaveText() { if (dropEmptyLabelsNow()) { applySelection(); renderInspector(); paperLabel(); } }
+    els.popText.addEventListener('change', leaveText);
+    els.popText.addEventListener('blur', leaveText);
     els.popText.addEventListener('keydown', function (e) { if (e.key === 'Enter') { e.preventDefault(); els.popText.blur(); } });
     els.popSize.addEventListener('change', function () { var l = state.sel && state.sel.kind === 'label' && labels()[state.sel.i]; if (l) { l.size = Number(els.popSize.value) || 1; changed(); } });
     els.labelDelete.addEventListener('click', deleteSelection);

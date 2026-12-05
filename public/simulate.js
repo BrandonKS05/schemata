@@ -256,10 +256,11 @@
     function acSource(p) {
       var text = String(p.value == null ? '' : p.value).trim(), amp = 1, freq = 1e3;
       var f = new RegExp(NUM_AC + '\\s*(meg|[kKMG])?\\s*hz\\b', 'i').exec(text);
-      var fv = f && +f[1] * (f[2] ? (/^meg$/i.test(f[2]) ? 1e6 : PREFIX[f[2]] != null ? PREFIX[f[2]] : PREFIX[f[2].toLowerCase()]) : 1);
+      // any m before Hz is mega ("2 mhz" is 2 MHz): a millihertz source is not plausible
+      var fv = f && +f[1] * (f[2] ? (/^(meg|m)$/i.test(f[2]) ? 1e6 : PREFIX[f[2]] != null ? PREFIX[f[2]] : PREFIX[f[2].toLowerCase()]) : 1);
       var hasF = fv > 0 && isFinite(fv);
       if (hasF) freq = fv;
-      var v = new RegExp(NUM_AC + '\\s*([mkKuµμ])?\\s*v(?:\\s*(pp|p-p|rms|pk|peak|p|ac))?(?![a-z])', 'i').exec(text);
+      var v = new RegExp(NUM_AC + '\\s*([mkKuµμ])?\\s*v(?:\\s*(pp|p-p|rms|pk|peak|p|ac|dc))?(?![a-z])', 'i').exec(text);
       var vv = v && +v[1] * (v[2] ? PREFIX[v[2]] != null ? PREFIX[v[2]] : PREFIX[v[2].toLowerCase()] : 1), kind = v && (v[3] || '').toLowerCase();
       var hasV = vv > 0 && isFinite(vv), at = format(1, 'V') + ' at ' + format(1e3, 'Hz');
       // one note for what is missing: both together, or each on its own
@@ -270,6 +271,7 @@
       if (kind === 'rms' || kind === 'ac') { amp = vv * Math.SQRT2;   // "230 VAC" is a mains rating: rms
         assumptions.push(p.id + ': ' + format(vv, 'V') + ' rms is a ' + format(amp, 'V') + ' peak'); }
       else if (kind === 'pp' || kind === 'p-p') { amp = vv / 2; assumptions.push(p.id + ': ' + format(vv, 'V') + ' peak-to-peak is a ' + format(amp, 'V') + ' amplitude'); }
+      else if (kind === 'dc') { amp = vv; assumptions.push(p.id + ': “DC” on an AC source is ignored: ' + format(vv, 'V') + ' is read as its amplitude'); }
       else amp = vv;
       return { amp: amp, freq: freq, freqGiven: hasF };
     }
@@ -879,7 +881,11 @@
       lines.push('.subckt ' + k + ' inp inn out' + (r.vp ? ' vp' : '') + (r.vn ? ' vn' : ''), 'B1 out 0 V=' + v, '.ends ' + k);
     });
     lines.push('', '.op');
-    if (net.els.some(function (e) { return e.ac != null; })) lines.push('.ac dec 20 10 1Meg');
+    var acs = net.els.filter(function (e) { return e.ac != null; });
+    if (acs.length) {
+      var top = Math.max(1e6, 10 * Math.max.apply(null, acs.map(function (e) { return e.freq || 1e3; })));
+      lines.push('.ac dec 20 10 ' + spiceNum(top));
+    }
     lines.push('.end', '');
     // a line break inside a value, an id or a note must not start a line of its own (ngspice reads it as a card): every
     // line is flattened, CR and LF to a space, so a comment stays one comment

@@ -3150,15 +3150,15 @@
     var e = TYPES.find(function (x) { return x.type === type; });
     return PartId.nextId(state.circuit, e ? e.id : 'X');   // public/partid.js: not an id another part has in any case
   }
-  function freeSpot() {   // an empty place near the drawing for a new part
-    var list = comps(); if (!list.length) return { x: 20, y: 20 };
-    var minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
-    list.forEach(function (c) { minX = Math.min(minX, c.x); maxX = Math.max(maxX, c.x); minY = Math.min(minY, c.y); maxY = Math.max(maxY, c.y); });
-    for (var y = Math.max(8, snap(minY)); y <= maxY + 40; y += 16) for (var x = Math.max(8, snap(minX)); x <= maxX + 40; x += 16) {
-      var ok = list.every(function (c) { return Math.hypot(c.x - x, c.y - y) >= 14; });
-      if (ok) return { x: x, y: y };
-    }
-    return { x: snap(maxX) + 20, y: snap(minY) };
+  function freeSpot() {   // an empty place in or under the drawing for a new part, clear of parts, writing and wires (public/freespot.js, #224)
+    var list = comps(); if (!list.length && !labels().length) return { x: 20, y: 20 };
+    var pts = list.map(function (c) { return { x: c.x, y: c.y }; }).concat(labels().map(function (l) { return { x: +l.x, y: +l.y }; })), segs = [];
+    try {
+      (Schematic.exportGeometry(state.circuit).wires || []).forEach(function (w) {
+        for (var i = 1; i < (w.points || []).length; i++) segs.push({ x1: w.points[i - 1].x, y1: w.points[i - 1].y, x2: w.points[i].x, y2: w.points[i].y });
+      });
+    } catch (e) { segs = []; }   // a drawing the renderer refuses: keep clear of the parts at least
+    return FreeSpot.find(pts, segs, { width: 16 });
   }
   function normRot(r) { var n = Math.round((Number(r) || 0) / 90) * 90; return ((n % 360) + 360) % 360; }
   function rotPt(p, r) {

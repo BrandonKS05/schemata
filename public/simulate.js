@@ -621,7 +621,7 @@
       return t;
     }
     // the title is a comment line: a line break in it would start a line of its own in the deck
-    var lines = ['* ' + (String(title || 'Schemata circuit').replace(/\s*[\r\n]+\s*/g, ' ').trim() || 'Schemata circuit'), '* Netlist exported by Schemata from a hand-drawn schematic', ''], models = {}, sub = false;
+    var lines = ['* ' + (String(title || 'Schemata circuit').replace(/\s*[\r\n]+\s*/g, ' ').trim() || 'Schemata circuit'), '* Netlist exported by Schemata from a hand-drawn schematic', ''], models = {}, sub = {};
     net.els.forEach(function (e) {
       var n = e.nodes;
       switch (e.kind) {
@@ -652,15 +652,27 @@
           models[mm] = '.model ' + mm + ' ' + (e.pmos ? 'PMOS' : 'NMOS') + '(Level=1 Vto=' + (e.pmos ? -e.vt : e.vt) + ' Kp=200u)';
           lines.push(ref('M', e.id) + ' ' + nn(n[0]) + ' ' + nn(n[1]) + ' ' + nn(n[2]) + ' ' + nn(n[2]) + ' ' + mm + ' W=' + e.wl + 'u L=1u'); break;
         }
-        case 'E':
-          sub = true;
-          lines.push(ref('X', e.id) + ' ' + nn(n[1]) + ' ' + nn(n[2]) + ' ' + nn(n[0]) + ' IDEAL_OPAMP'); break;
+        case 'E': {
+          // the supply pins, when wired, go to the subcircuit so the output clips at them as it does in the app
+          var hasP = e.vp != null, hasN = e.vn != null, kind = 'IDEAL_OPAMP' + (hasP && hasN ? '_RAILS' : hasP ? '_VP' : hasN ? '_VN' : '');
+          sub[kind] = { vp: hasP, vn: hasN };
+          if (hasP || hasN) lines.push('* ' + e.id + ': output limited to its supply rails' + (hasP ? ', + rail ' + nn(e.vp) : '') + (hasN ? ', - rail ' + nn(e.vn) : ''));
+          lines.push(ref('X', e.id) + ' ' + nn(n[1]) + ' ' + nn(n[2]) + ' ' + nn(n[0]) + (hasP ? ' ' + nn(e.vp) : '') + (hasN ? ' ' + nn(e.vn) : '') + ' ' + kind); break;
+        }
       }
     });
     lines.push('');
     if (net.assumptions.length) { lines.push('* Assumed:'); net.assumptions.forEach(function (a) { lines.push('*   ' + a); }); lines.push(''); }
     Object.keys(models).forEach(function (k) { lines.push(models[k]); });
-    if (sub) lines.push('.subckt IDEAL_OPAMP inp inn out', 'E1 out 0 inp inn 1e6', '.ends IDEAL_OPAMP');
+    Object.keys(sub).forEach(function (k) {
+      var r = sub[k];
+      if (!r.vp && !r.vn) { lines.push('.subckt ' + k + ' inp inn out', 'E1 out 0 inp inn 1e6', '.ends ' + k); return; }
+      // gain 1e6, clamped by a behavioural source to the rail(s) that are wired
+      var v = '1e6*(V(inp)-V(inn))';
+      if (r.vn) v = 'max(' + v + ',V(vn))';
+      if (r.vp) v = 'min(' + v + ',V(vp))';
+      lines.push('.subckt ' + k + ' inp inn out' + (r.vp ? ' vp' : '') + (r.vn ? ' vn' : ''), 'B1 out 0 V=' + v, '.ends ' + k);
+    });
     lines.push('', '.op');
     if (net.els.some(function (e) { return e.ac != null; })) lines.push('.ac dec 20 10 1Meg');
     lines.push('.end', '');

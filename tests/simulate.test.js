@@ -636,6 +636,62 @@ test('resistors warn exactly as before (guard)', () => {
   assert.deepEqual(ws('5W 10'), []);
 });
 
+// ---- potentiometer pin names A / B / CCW / CW (#194) ----
+// A and CCW are pin 1, B and CW are pin 2, W / wiper / tap is the wiper (any case): the usual A-W-B and CCW-W-CW labels.
+const potDrawing = (end1, end2, wiper) => ({
+  components: [c('V1', 'battery', 10, 30, '9 V', 90), c('P1', 'potentiometer', 30, 10, '10k'), c('R1', 'resistor', 50, 30, '1k', 90), c('G', 'ground', 30, 50)],
+  wires: [w('V1.1', 'P1.' + end1), w('P1.' + end2, 'R1.1'), w('R1.2', 'G.1'), w('V1.2', 'G.1')].concat(wiper ? [w('P1.' + wiper, 'G.1')] : []),
+});
+
+test('on a potentiometer, a and ccw are pin 1, b and cw are pin 2, in any case', () => {
+  for (const [one, two] of [['A', 'B'], ['a', 'b'], ['ccw', 'cw'], ['CCW', 'CW'], ['Ccw', 'Cw'], ['1', '2'], ['A', 'cw'], ['ccw', 'B']]) {
+    const drawn = render(potDrawing(one, two));
+    assert.deepEqual(drawn.problems, [], `${one}/${two}: ${drawn.problems}`);
+    assert.equal(drawn.wireCount, 4, `${one}/${two}`);
+    const r = solve(drawn);
+    assert.equal(r.pinNet['P1.1'], r.pinNet['V1.1'], `${one} is pin 1`);
+    assert.equal(r.pinNet['P1.2'], r.pinNet['R1.1'], `${two} is pin 2`);
+  }
+});
+
+test('a wire to P1.B is drawn and enters the net: the current runs through the pot and the resistor', () => {
+  const r = solve(render(potDrawing('A', 'B')));
+  assert.ok(r.ok);
+  // 10 k pot end to end (the wiper is unconnected) in series with 1 k on 9 V: 9 / 11 k
+  near(r.parts.R1.i, 9 / 11000, 1e-6, 'series current');
+});
+
+test('the wiper names stay the wiper, in any case (guard)', () => {
+  for (const name of ['w', 'W', 'wiper', 'Wiper', 'tap', 'TAP', '3']) {
+    const drawn = render(potDrawing('1', '2', name));
+    assert.deepEqual(drawn.problems, [], name);
+    const r = solve(drawn);
+    assert.equal(r.pinNet['P1.w'], r.pinNet['G.1'], name + ' is the wiper');
+  }
+});
+
+test('other part types keep their aliases: a resistor\'s and a battery\'s (guard)', () => {
+  const nets = (type, a, b) => {
+    const circuit = { components: [c('V1', 'battery', 10, 30, '9 V', 90), c('X1', type, 30, 10, type === 'battery' ? '5 V' : '1k'), c('G', 'ground', 30, 50)], wires: [w('V1.1', 'X1.' + a), w('X1.' + b, 'G.1'), w('V1.2', 'G.1')] };
+    const drawn = render(circuit);
+    return { problems: drawn.problems, r: solve(drawn) };
+  };
+  for (const [a, b] of [['a', 'k'], ['A', 'K'], ['+', '-'], ['pos', 'neg'], ['positive', 'negative'], ['left', 'right'], ['in', 'out'], ['p', 'n'], ['anode', 'cathode']]) {
+    const x = nets('resistor', a, b);
+    assert.deepEqual(x.problems, [], `resistor ${a}/${b}`);
+    assert.equal(x.r.pinNet['X1.1'], x.r.pinNet['V1.1'], `resistor ${a} is pin 1`);
+    const y = nets('battery', a, b);
+    assert.deepEqual(y.problems, [], `battery ${a}/${b}`);   // (two sources in a loop have no DC solution, so only the wiring is checked)
+  }
+});
+
+test('b, cw and ccw are not pins of a resistor or a battery (guard)', () => {
+  for (const type of ['resistor', 'battery']) for (const bad of ['b', 'cw', 'ccw']) {
+    const circuit = { components: [c('V1', 'battery', 10, 30, '9 V', 90), c('X1', type, 30, 10, '1k')], wires: [w('V1.1', 'X1.' + bad)] };
+    assert.ok(render(circuit).problems.some(p => p.includes('unknown pin "X1.' + bad + '"')), `${type} ${bad}`);
+  }
+});
+
 // ---- a wire listed twice is one wire (#195) ----
 const dots = (r) => (r.svg.match(/<circle/g) || []).length;
 const loopWith = (wires) => ({ components: [c('V1', 'battery', 10, 30, '9 V', 90), c('R1', 'resistor', 30, 10, '1k'), c('G', 'ground', 30, 50)], wires });

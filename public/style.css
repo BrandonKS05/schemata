@@ -88,6 +88,7 @@ html.mac-chrome .topbar { height: calc(var(--chrome-h) + var(--sat)); padding-le
 .chip.on .dot { background: var(--ok); box-shadow: 0 0 0 3px rgba(var(--ok-rgb),.18); }
 .chip.busy .dot { background: var(--accent); box-shadow: 0 0 0 3px rgba(var(--accent-rgb),.18); animation: pulse 1s ease-in-out infinite; }
 @keyframes pulse { 50% { opacity: .35; } }
+@media (prefers-reduced-motion: reduce) { .chip.busy .dot { animation: none; } }   /* busy: a steady dot instead of a pulse */
 
 /* layout */
 main { max-width: 1400px; margin: 0 auto; padding: 16px 18px 0; display: grid; gap: 16px; grid-template-columns: minmax(0, 1fr); align-items: start; }
@@ -114,6 +115,7 @@ main { max-width: 1400px; margin: 0 auto; padding: 16px 18px 0; display: grid; g
 .tag.new .ret { animation: lockOn .5s cubic-bezier(.2,.9,.3,1) both; }
 .tag.ghost .ret { animation: lockOn .5s cubic-bezier(.2,.9,.3,1) both, retBlink .5s ease-in-out .5s infinite alternate; }
 @keyframes lockOn { from { transform: scale(2.6) rotate(90deg); opacity: 0; } 55% { opacity: 1; } to { transform: scale(1) rotate(0); } }
+@media (prefers-reduced-motion: reduce) { .tag.ghost .ret { animation: none; } }
 @keyframes retBlink { from { opacity: .35; } to { opacity: 1; } }
 /* HUD frame furniture: corner marks, the status readout (top left) and the event log (top right) */
 .hud-corners { position: absolute; inset: 9px; pointer-events: none; }
@@ -127,6 +129,7 @@ main { max-width: 1400px; margin: 0 auto; padding: 16px 18px 0; display: grid; g
 .hud-l1 { display: flex; align-items: center; gap: 8px; color: var(--text); font-weight: 700; font-size: 11px; }
 .hud-dot { width: 6px; height: 6px; border-radius: 999px; background: var(--accent-glow); box-shadow: 0 0 8px var(--accent-glow); flex: none; }
 .hud-status.busy .hud-dot { animation: pulse .7s ease-in-out infinite; }
+@media (prefers-reduced-motion: reduce) { .hud-status.busy .hud-dot { animation: none; } }
 .hud-status.stale .hud-dot { background: var(--warn); box-shadow: 0 0 8px var(--warn); }
 .hud-status.frozen .hud-dot { background: var(--text); box-shadow: 0 0 8px var(--text); }
 .hud-bar { display: none; flex: 1; height: 4px; min-width: 60px; margin-left: 6px; background: rgba(var(--glow-rgb),.18); position: relative; overflow: hidden; }
@@ -147,6 +150,7 @@ main { max-width: 1400px; margin: 0 auto; padding: 16px 18px 0; display: grid; g
 .vf-msg { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); width: min(86%, 440px); text-align: center; padding: 14px 16px; border-radius: 10px; background: rgba(var(--scrim-rgb),.9); border: 1px solid var(--line2); color: var(--text); font-weight: 500; line-height: 1.45; display: flex; flex-direction: column; gap: 10px; align-items: center; }
 .spin { width: 10px; height: 10px; border-radius: 999px; border: 2px solid rgba(var(--text-rgb),.25); border-top-color: var(--accent); animation: spin .8s linear infinite; }
 @keyframes spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .spin { animation: none; } }   /* a still ring; the text next to it says what is happening */
 .vf-zoom { position: absolute; left: 50%; bottom: 10px; transform: translateX(-50%); display: flex; align-items: center; gap: 8px; padding: 5px 9px; border-radius: 999px; background: rgba(var(--scrim-rgb),.75); border: 1px solid rgba(var(--text-rgb),.14); backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px); }
 .vf-zoom button { width: 24px; height: 24px; border-radius: 999px; border: 1px solid rgba(var(--text-rgb),.2); background: rgba(var(--text-rgb),.06); color: var(--text); font-weight: 600; display: grid; place-items: center; padding: 0; }
 .vf-zoom button#zoomReset { width: auto; padding: 0 9px; font-size: 11.5px; }
@@ -271,7 +275,10 @@ main { max-width: 1400px; margin: 0 auto; padding: 16px 18px 0; display: grid; g
 .paper-ghost { width: 100%; height: auto; display: block; animation: ghostPulse 1s ease-in-out infinite alternate; }
 @keyframes ghostPulse { from { opacity: .2; } to { opacity: .65; } }
 @keyframes ghostFlash { from { opacity: .3; } to { opacity: 1; } }
+/* reduced motion: the ghost photo holds still, half-faded, so it still reads as not yet final */
+@media (prefers-reduced-motion: reduce) { .paper-ghost { animation: none; opacity: .45; } }
 .paper g.comp.ghost, .paper g.lbl.ghost, .paper polyline.wire.ghost { animation: ghostFlash .55s ease-in-out infinite alternate; }
+@media (prefers-reduced-motion: reduce) { .paper g.comp.ghost, .paper g.lbl.ghost, .paper polyline.wire.ghost { animation: none; opacity: .55; } }   /* still, as the later rule has them anyway */
 .paper g.comp.ghost line, .paper g.comp.ghost path, .paper g.comp.ghost polyline, .paper g.comp.ghost circle, .paper g.comp.ghost rect:not(.hit) { stroke: var(--accent-ink) !important; stroke-dasharray: 4 3; }
 .paper g.comp.ghost polygon { fill: none !important; stroke: var(--accent-ink) !important; stroke-dasharray: 4 3; }
 .paper g.comp.ghost circle[fill] { fill: var(--accent-ink) !important; }
@@ -416,6 +423,7 @@ main { max-width: 1400px; margin: 0 auto; padding: 16px 18px 0; display: grid; g
 .paper g.free.sel text { fill: var(--accent-ink) !important; }
 .paper g.free.ghost text { fill: var(--accent-ink) !important; }
 .paper g.free.ghost { animation: ghostFlash .55s ease-in-out infinite alternate; }
+@media (prefers-reduced-motion: reduce) { .paper g.free.ghost { animation: none; opacity: .65; } }
 .paper g.free.settle text { animation: settleFill .6s ease-out; }
 .insp-tools input.wide { width: 240px; }
 .insp-role { font: 500 10.5px/1.3 ui-monospace, "SF Mono", Menlo, monospace; letter-spacing: .04em; text-transform: uppercase; color: var(--accent-glow); max-width: 260px; }

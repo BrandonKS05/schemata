@@ -19,14 +19,30 @@
   // the value ("1/4W 10k" is a 10 kΩ quarter-watt resistor) and is passed over, not read as its 1 or its 4.
   function parseValue(text, unit) {
     if (text == null) return null;
-    var s = String(text).replace(/[−–]/g, '-').replace(/,/g, '.');
+    var s = String(text).replace(/[−–]/g, '-')
+      // thousands written with dots or commas in two or more groups ("1.000.000", "1,000,000"); one group stays a decimal
+      .replace(/(^|[^\d.,])(\d{1,3})((?:([.,])\d{3})(?:\4\d{3})+)(?![\d.,])/g, function (all, pre, head, groups) { return pre + head + groups.replace(/[.,]/g, ''); })
+      .replace(/,/g, '.');
     // sign; a fraction (numerator, denominator) or a number with an optional exponent; prefix; RKM digits; unit
     var re = new RegExp('([+-]?)\\s*(?:(\\d+)\\s*/\\s*(\\d+)|(\\d*\\.?\\d+(?:[eE][+-]?\\d+)?))\\s*(meg|Meg|MEG|[fpnuµμmkKMGRr])?(\\d+)?\\s*' +
       (unit ? '(?:' + unit + ')' : ''), unit ? 'gi' : 'g');
-    var m;
+    var m, rating = null;
     while ((m = re.exec(s))) {
       var frac = m[2] != null;
       if (frac && !unit) continue;   // a rating beside the value
+      if (!unit) {
+        // with no unit asked for, a tolerance ("5%") is never the value, and a rating ("0.25W", "50V", "2A") is the value
+        // only when nothing else is written
+        var after = s.slice(re.lastIndex);
+        if (/^\s*%/.test(after)) continue;
+        if (/^\s*[WVA](?![A-Za-z])/.test(after)) { if (rating == null) rating = readNumber(m); continue; }
+      }
+      return readNumber(m);
+    }
+    return rating;
+
+    function readNumber(m) {
+      var frac = m[2] != null;
       var n = frac ? +m[2] / +m[3] : parseFloat(m[4]), p = m[5] || '';
       if (frac && +m[3] === 0) return null;
       if (/^meg$/i.test(p)) n *= 1e6;
@@ -36,7 +52,6 @@
       }
       return m[1] === '-' ? -n : n;
     }
-    return null;
   }
 
   var SI = [[1e9, 'G'], [1e6, 'M'], [1e3, 'k'], [1, ''], [1e-3, 'm'], [1e-6, 'µ'], [1e-9, 'n'], [1e-12, 'p']];
@@ -53,7 +68,11 @@
   }
 
   // An exponential that turns into a straight line past e^40, so a wild Newton step cannot overflow.
-  function sexp(x) { return x > 40 ? Math.exp(40) * (1 + x - 40) : Math.exp(x); }
+  // exp that turns linear past `lim` (default 40) so Newton steps cannot overflow. A device with a tiny saturation
+  // current (a 3 V LED: Is ~ 1e-53 A) needs its own limit, or it would go linear long before it conducts.
+  function sexp(x, lim) { lim = lim || 40; return x > lim ? Math.exp(lim) * (1 + x - lim) : Math.exp(x); }
+  // the exponent at which a junction with saturation current `is` carries about 1 A, and at least 40
+  function expLimit(is) { return Math.max(40, Math.log(1 / is)); }
 
   var LED_VF = [[/\b(blue|white|uv|violet|purple)\b/i, 3.0], [/\bgreen\b/i, 2.1], [/\b(yellow|amber|orange)\b/i, 2.0], [/\b(red|ir|infra)/i, 1.8]];
 
@@ -68,13 +87,16 @@
     function find(k) { if (parent[k] == null) parent[k] = k; while (parent[k] !== k) { parent[k] = parent[parent[k]]; k = parent[k]; } return k; }
     function union(a, b) { parent[find(a)] = find(b); }
     conns.forEach(function (c) { union(c.from, c.to); });
-    // named points with the same name are the same net, as on any schematic
+    // named points with the same name are the same net, as on any schematic: net labels, terminals and supplies of any
+    // symbol, spacing and case aside (Schematic.render's net list joins them the same way)
     var byName = {};
     parts.forEach(function (p) {
-      if (p.type !== 'node' || !p.value) return;
-      var k = p.id + '.1', n = String(p.value).trim().toLowerCase();
+      if (!/^(node|terminal|supply|supply_bar|supply_circle|supply_arrow)$/.test(p.type)) return;
+      var k = p.id + '.1', n = String(p.value == null ? '' : p.value).trim().toLowerCase();
+      if (!n) return;
       if (byName[n]) union(k, byName[n]); else byName[n] = k;
     });
+    var railOn = {};   // net -> the rail that drives it
     var groundRoots = {};
     parts.forEach(function (p) { if (p.type === 'ground') groundRoots[find(p.id + '.1')] = true; });
 
@@ -158,6 +180,17 @@
             v = /\b(vee|vss|v-|vneg)\b|^-/i.test(String(p.value).trim()) ? -5 : 5;
             assumptions.push(p.id + ': rail “' + (p.value || p.id) + '” taken as ' + format(v, 'V'));
           }
+          // one rail drives a net: more symbols of the same rail are the same point, not sources in parallel
+          var first = railOn[a];
+          if (first && a !== 0) {
+            if (Math.abs(first.v - v) > 1e-9 * Math.max(1, Math.abs(v))) {
+              assumptions.push(p.id + ': rail “' + String(p.value).trim() + '” shares a net with ' + first.id + ' (“' + first.name + '”) but its value differs (' +
+                format(v, 'V') + ' vs ' + format(first.v, 'V') + '); ' + first.id + '’s ' + format(first.v, 'V') + ' is used');
+            }
+            els.push({ kind: 'rail', id: p.id, nodes: [a, 0], pins: ['1'], of: first.id });
+            break;
+          }
+          railOn[a] = { id: p.id, v: v, name: String(p.value).trim() };
           els.push({ kind: 'V', id: p.id, nodes: [a, 0], v: v, pins: ['1'], source: true, rail: true });
           break;
         }
@@ -231,7 +264,7 @@
 
   // ---- nonlinear device currents. Each returns the current INTO each terminal (same order as nodes).
   function diodeI(d, v) {   // v = V(anode) - V(cathode)
-    var nvt = d.n * VT, i = d.is * (sexp(v / nvt) - 1);
+    var nvt = d.n * VT, i = d.is * (sexp(v / nvt, expLimit(d.is)) - 1);
     if (d.bv) i -= d.is * sexp((-v - d.bv) / VT);
     return i + GMIN * v;
   }
@@ -359,6 +392,21 @@
     return seen;
   }
 
+  // Is there a DC path from net `a` to net `b` through anything but open parts, leaving out the element `skip`?
+  function dcPath(net, a, b, skip) {
+    var adj = net.nets.map(function () { return []; });
+    net.els.forEach(function (e) {
+      if (e === skip || e.kind === 'C' || e.kind === 'meter' || e.kind === 'open') return;
+      var n = e.nodes.slice();
+      if (e.kind === 'E') n = [n[0], 0];
+      if (e.kind === 'M') n = [n[0], n[2]];
+      for (var i = 1; i < n.length; i++) { adj[n[0]].push(n[i]); adj[n[i]].push(n[0]); }
+    });
+    var seen = {}, stack = [a];
+    while (stack.length) { var k = stack.pop(); if (k === b) return true; if (seen[k]) continue; seen[k] = true; adj[k].forEach(function (m) { stack.push(m); }); }
+    return false;
+  }
+
   // When there is no DC solution, the two common reasons by name: a voltage source (a battery, a supply, or a part
   // treated as 0 V such as an ammeter or a closed switch) whose two ends are on the same net, or two of them across
   // the same pair of nets. Either leaves the equations with no single answer. '' when neither is the cause.
@@ -463,6 +511,9 @@
         if (r.i > 0.03) warnings.push(e.id + ' carries ' + format(r.i, 'A') + ': most LEDs are rated for 20–30 mA');
         if (r.v < -5) warnings.push(e.id + ' is reverse biased by ' + format(-r.v, 'V') + ': LEDs only stand about 5 V in reverse');
       }
+      // a current source whose current has no way back (an open pin, an open switch in its loop): the solver only finds
+      // an answer through the tiny leak to ground, at an absurd voltage
+      if (e.kind === 'I' && e.i && !dcPath(net, e.nodes[0], e.nodes[1], e)) warnings.push(e.id + ' has nowhere to send its current: its loop is open (an unconnected pin or an open switch), so its voltage is meaningless');
       if (e.kind === 'V' && e.source && Math.abs(e._i) > 2) warnings.push(e.id + ' delivers ' + format(Math.abs(e._i), 'A') + ': is it shorted?');
       if (e.kind === 'R' && e.part === 'b' && Math.abs(r.p) > 0.25) warnings.push(e.id + ' dissipates ' + format(Math.abs(r.p), 'W') + ', more than a small potentiometer can take');
     });
@@ -514,27 +565,39 @@
   }
   function toSpice(drawn, title, opts) {
     var net = build(drawn, opts), names = net.nets.map(function (n, i) {
-      if (i === 0) return '0';
+      // node 0 is what voltages are measured from: the ground net, or with no ground drawn the − side of a source
+      if (i === (net.hasGround ? 0 : net.refNet)) return '0';
       var s = String(n.name).replace(/[^A-Za-z0-9_]/g, '_').replace(/^_+|_+$/g, '') || 'N' + i;
       return /^\d/.test(s) ? 'N' + s : s;
     });
     // keep names unique
     var taken = {}; names = names.map(function (s) { var t = s, k = 2; while (taken[t.toLowerCase()] && t !== '0') t = s + '_' + (k++); taken[t.toLowerCase()] = true; return t; });
     function nn(i) { return names[i]; }
-    function ref(prefix, id) { var s = String(id).replace(/[^A-Za-z0-9_]/g, '_'); return s.charAt(0).toUpperCase() === prefix ? s : prefix + s; }
-    var lines = ['* ' + (title || 'Schemata circuit'), '* Netlist exported by Schemata from a hand-drawn schematic', ''], models = {}, sub = false;
+    // element names are unique ignoring case, as SPICE reads them: "R1", "1" and "r1" become R1, R1_2, r1_3
+    var used = {};
+    function ref(prefix, id, part) {
+      var s = String(id).replace(/[^A-Za-z0-9_]/g, '_');
+      s = (s.charAt(0).toUpperCase() === prefix ? s : prefix + s) + (part ? '_' + part : '');
+      var t = s, k = 2;
+      while (used[t.toLowerCase()]) t = s + '_' + (k++);
+      used[t.toLowerCase()] = true;
+      return t;
+    }
+    // the title is a comment line: a line break in it would start a line of its own in the deck
+    var lines = ['* ' + (String(title || 'Schemata circuit').replace(/\s*[\r\n]+\s*/g, ' ').trim() || 'Schemata circuit'), '* Netlist exported by Schemata from a hand-drawn schematic', ''], models = {}, sub = false;
     net.els.forEach(function (e) {
       var n = e.nodes;
       switch (e.kind) {
-        case 'R': lines.push(ref('R', e.id) + (e.part ? '_' + e.part : '') + ' ' + nn(n[0]) + ' ' + nn(n[1]) + ' ' + spiceNum(e.r)); break;
+        case 'R': lines.push(ref('R', e.id, e.part) + ' ' + nn(n[0]) + ' ' + nn(n[1]) + ' ' + spiceNum(e.r)); break;
         case 'C': lines.push(ref('C', e.id) + ' ' + nn(n[0]) + ' ' + nn(n[1]) + ' ' + spiceNum(e.c)); break;
         case 'meter': lines.push('* ' + e.id + ': voltmeter across ' + nn(n[0]) + ' and ' + nn(n[1]) + ' (print V(' + nn(n[0]) + ',' + nn(n[1]) + '))'); break;
         case 'open': lines.push('* ' + e.id + ': open switch between ' + nn(n[0]) + ' and ' + nn(n[1])); break;
+        case 'rail': lines.push('* ' + e.id + ': the same rail as ' + e.of + ' (node ' + nn(n[0]) + ')'); break;
         case 'I': lines.push(ref('I', e.id) + ' ' + nn(n[0]) + ' ' + nn(n[1]) + ' DC ' + spiceNum(e.i)); break;
         case 'V':
           if (e.l) lines.push(ref('L', e.id) + ' ' + nn(n[0]) + ' ' + nn(n[1]) + ' ' + spiceNum(e.l));
           else if (e.ac != null) lines.push(ref('V', e.id) + ' ' + nn(n[0]) + ' ' + nn(n[1]) + ' DC 0 AC ' + spiceNum(e.ac) + ' SIN(0 ' + spiceNum(e.ac) + ' 1k)');
-          else if (e.short) lines.push(ref('V', e.id) + ' ' + nn(n[0]) + ' ' + nn(n[1]) + ' DC 0 ; ' + ({ switch: 'closed switch', ammeter: 'ammeter (reads I(' + ref('V', e.id) + '))', fuse: 'fuse' }[e.type] || 'short'));
+          else if (e.short) { var vn = ref('V', e.id); lines.push(vn + ' ' + nn(n[0]) + ' ' + nn(n[1]) + ' DC 0 ; ' + ({ switch: 'closed switch', ammeter: 'ammeter (reads I(' + vn + '))', fuse: 'fuse' }[e.type] || 'short')); }
           else lines.push(ref('V', e.id) + ' ' + nn(n[0]) + ' ' + nn(n[1]) + ' DC ' + spiceNum(e.v));
           break;
         case 'D': {

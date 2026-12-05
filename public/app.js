@@ -89,7 +89,6 @@
   var toastTimer = null;
   function toast(msg) { els.toast.textContent = msg; els.toast.hidden = false; clearTimeout(toastTimer); toastTimer = setTimeout(function () { els.toast.hidden = true; }, 2400); }
   function clamp(v, lo, hi) { return Math.max(lo, Math.min(hi, v)); }
-  function slug(s) { return String(s || 'circuit').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 48) || 'circuit'; }
   function copy(o) { return JSON.parse(JSON.stringify(o)); }
   function cameraMessage(msg, btn) {   // btn: 'open' (Desk View app) | 'restart' (this app) | 'privacy' (System Settings) | nothing
     els.cameraMsg.hidden = !msg;
@@ -2615,9 +2614,9 @@
       var pic = document.createElement('div'); pic.className = 'recent-pic';
       try { pic.innerHTML = Schematic.render(item.circuit).svg; } catch (e) {}
       var info = document.createElement('div'); info.className = 'recent-info';
-      var t = document.createElement('b'); t.textContent = item.title || 'Schematic';
-      var n = (item.circuit.components || []).filter(function (c) { return !isNet(c); }).length;
-      var sub = document.createElement('small'); sub.textContent = n + ' part' + (n === 1 ? '' : 's') + ' · ' + new Date(item.at).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }) + (item.id === state.drawId ? ' · on screen' : '');
+      var sm = Recent.summary(item, isNet), n = sm.parts;   // public/recent.js: never throws on an odd entry
+      var t = document.createElement('b'); t.textContent = sm.title;
+      var sub = document.createElement('small'); sub.textContent = n + ' part' + (n === 1 ? '' : 's') + (sm.when ? ' · ' + sm.when : '') + (item.id === state.drawId ? ' · on screen' : '');
       info.appendChild(t); info.appendChild(sub);
       var open = document.createElement('button'); open.className = 'btn small primary'; open.textContent = 'Open';
       open.disabled = item.id === state.drawId;
@@ -3071,13 +3070,10 @@
   function touches(w, id) { return String(w.from).split('.')[0] === id || String(w.to).split('.')[0] === id; }
   function renameComp(comp, newId) {
     newId = String(newId || '').trim();
-    if (!newId || newId === comp.id) return;
-    if (findComp(newId)) { toast(newId + ' is already used'); els.popId.value = comp.id; return; }
-    var old = comp.id;
-    comp.id = newId;
-    wires().forEach(function (w) {
-      ['from', 'to'].forEach(function (k) { var parts = String(w[k]).split('.'); if (parts[0] === old) { parts[0] = newId; w[k] = parts.join('.'); } });
-    });
+    if (newId === comp.id) return;
+    var ok = PartId.checkId(state.circuit, comp.id, newId);   // public/partid.js: no ".", no spaces, no clash in any case
+    if (!ok.ok) { toast(ok.why); els.popId.value = comp.id; return; }
+    PartId.renameId(state.circuit, comp.id, newId);   // the part and every wire end that was on it
     state.sel = { kind: 'comp', id: newId };
     changed();
   }
@@ -3173,19 +3169,18 @@
     els.paper.addEventListener('pointerup', endDrag); els.paper.addEventListener('pointercancel', endDrag);
 
     document.addEventListener('keydown', function (e) {
-      if (!state.frozen || els.latexDialog.open) return;
-      var tag = (e.target.tagName || '').toLowerCase();
-      if (tag === 'input' || tag === 'select' || tag === 'textarea') return;
-      if (e.key === 'Escape') { if (state.wiring) { state.wiring = null; renderPaper(); } else select(null); return; }
-      if ((e.metaKey || e.ctrlKey) && (e.key === 'z' || e.key === 'Z')) { e.preventDefault(); histStep(e.shiftKey ? 1 : -1); return; }
-      if ((e.metaKey || e.ctrlKey) && (e.key === 'y' || e.key === 'Y')) { e.preventDefault(); histStep(1); return; }
-      if (!state.sel) return;
-      if (e.key === 'Delete' || e.key === 'Backspace') { e.preventDefault(); deleteSelection(); }
-      else if (e.key === 'r' || e.key === 'R') rotateSelected();
-      else if (e.key === 'ArrowLeft') { e.preventDefault(); moveSelected(-2, 0); }
-      else if (e.key === 'ArrowRight') { e.preventDefault(); moveSelected(2, 0); }
-      else if (e.key === 'ArrowUp') { e.preventDefault(); moveSelected(0, -2); }
-      else if (e.key === 'ArrowDown') { e.preventDefault(); moveSelected(0, 2); }
+      var settingsEl = document.getElementById('settingsSheet');
+      var act = EditKeys.editKeyFor(e, {   // public/editkeys.js: nothing behind a dialog or sheet, in a field, or with ⌘R / ⌘⌫
+        frozen: state.frozen, hasSel: !!state.sel, wiring: !!state.wiring,
+        dialogOpen: !!(els.latexDialog.open || els.recentDialog.open), settingsOpen: !!(settingsEl && !settingsEl.hidden), setupOpen: !!SETUP.open });
+      if (!act) return;
+      if (act === 'escape') { if (state.wiring) { state.wiring = null; renderPaper(); } else select(null); return; }
+      e.preventDefault();
+      if (act === 'undo') histStep(-1);
+      else if (act === 'redo') histStep(1);
+      else if (act === 'delete') deleteSelection();
+      else if (act === 'rotate') rotateSelected();
+      else { var d = act.slice(5).split(','); moveSelected(+d[0], +d[1]); }
     });
   }
   // ---------- simulation: the DC operating point drawn on the schematic, and a SPICE netlist
@@ -3321,7 +3316,7 @@
       var net;
       try { net = Simulate.toSpice(Schematic.render(state.circuit), state.title || 'Schemata circuit', { switches: state.simOpen, wipers: state.simWiper }); }
       catch (e) { toast('Could not build the netlist'); return; }
-      download(new Blob([net], { type: 'text/plain' }), slug(state.title) + '.cir');
+      download(new Blob([net], { type: 'text/plain' }), Filename.fileSlug(state.title) + '.cir');
       toast('SPICE netlist saved');
     });
     try { state.sim = localStorage.getItem(SIM_KEY) === '1'; } catch (e) {}
@@ -3393,7 +3388,7 @@
     var d = Schematic.render(state.circuit);
     var scale = Math.min(4, Math.max(2, 2400 / Math.max(d.width, d.height)));
     svgToPng(d.svg, d.width, d.height, scale, state.description && els.descInPng.checked ? notesText() : '')
-      .then(function (b) { download(b, slug(state.title) + '.png'); toast('PNG saved'); })
+      .then(function (b) { download(b, Filename.fileSlug(state.title) + '.png'); toast('PNG saved'); })
       .catch(function (e) { toast(e.message); });
   }
 
@@ -3421,7 +3416,7 @@
   }
   function saveSvg() {
     if (!state.circuit || !comps().length) { toast('Nothing to save yet'); return; }
-    download(new Blob([svgForExport().svg], { type: 'image/svg+xml;charset=utf-8' }), slug(state.title) + '.svg');
+    download(new Blob([svgForExport().svg], { type: 'image/svg+xml;charset=utf-8' }), Filename.fileSlug(state.title) + '.svg');
     toast('SVG saved');
   }
   // A PDF (desktop app): the same vector drawing, titled, on a Letter page turned to suit it; printed by the main process.
@@ -3435,7 +3430,7 @@
       + 'svg{display:block;width:100%;height:auto;max-height:' + (x.width >= x.height ? '6.3in' : '8.9in') + '}'
       + '</style></head><body><h1>' + esc(state.title || 'Schematic') + '</h1>' + x.svg + '</body></html>';
     desktop.exportPdf(html, x.width >= x.height)
-      .then(function (bytes) { download(new Blob([bytes], { type: 'application/pdf' }), slug(state.title) + '.pdf'); toast('PDF saved'); })
+      .then(function (bytes) { download(new Blob([bytes], { type: 'application/pdf' }), Filename.fileSlug(state.title) + '.pdf'); toast('PDF saved'); })
       .catch(function (e) { toast('Could not make the PDF: ' + e.message); });
   }
 
@@ -3488,7 +3483,7 @@
   }
 
   // ---------- settings sheet (desktop app)
-  var sheet = null;
+  var sheet = null, sheetOpener = null;   // sheetOpener: what had focus when the sheet opened; it gets focus back on close
   function renderSettings(st, note) {
     $('#setModel').value = st.model;
     $('#setEffort').value = st.effort;
@@ -3510,9 +3505,24 @@
   }
   function openSettings(note) {
     if (!desktop) return;
+    if (sheet.hidden) sheetOpener = document.activeElement !== document.body ? document.activeElement : null;
     desktop.getSettings().then(function (st) { renderSettings(st, note); showKeyTest(null); sheet.hidden = false; $('#setKey').focus(); }).catch(function (e) { toast(e.message); });
   }
-  function closeSettings() { sheet.hidden = true; }
+  function closeSettings() {
+    if (sheet.hidden) return;
+    sheet.hidden = true;
+    var back = sheetOpener && document.contains(sheetOpener) && sheetOpener.getClientRects().length ? sheetOpener : els.settingsBtn;
+    sheetOpener = null;
+    if (back && !back.hidden) back.focus();
+  }
+  // Tab and Shift+Tab go round the sheet's own controls while it is open (public/focustrap.js), as in a real dialog
+  function trapTab(e) {
+    var list = [].slice.call(sheet.querySelectorAll('a[href], button, input, select, textarea, [tabindex]'))
+      .filter(function (el) { return !el.disabled && el.tabIndex >= 0 && el.getClientRects().length; });
+    var i = FocusTrap.nextFocus(list.length, list.indexOf(document.activeElement), e.shiftKey);
+    e.preventDefault();
+    if (i >= 0) list[i].focus();
+  }
   function saveSettings() {
     var patch = { model: $('#setModel').value, effort: $('#setEffort').value, liveFast: $('#setLive').value === '1', fastFirst: $('#setFast').checked, showThinking: $('#setThinking').checked };
     // these two live in this window, not in the config file
@@ -3568,6 +3578,7 @@
     });
     document.addEventListener('keydown', function (e) {
       if (e.key === 'Escape' && !sheet.hidden) closeSettings();
+      if (e.key === 'Tab' && !sheet.hidden && !e.metaKey && !e.ctrlKey && !e.altKey) trapTab(e);
       if (e.metaKey && e.key === ',') { e.preventDefault(); if (sheet.hidden) openSettings(null); }
     });
     desktop.getSettings().then(function (st) { if (!st.hasKey) { state.noKey = true; renderPaper(); openSettings('Add your Anthropic API key to read circuits.'); } }).catch(function () {});

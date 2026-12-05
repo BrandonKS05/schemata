@@ -102,8 +102,8 @@ jobs:
           # GitHub works mergeability out lazily: UNKNOWN at first. Asked again, with waiting, only of the one picked; one
           # that is still not MERGEABLE is marked "was-<state>", which pick leaves out, so no loop asks it twice.
           mergeable() {
-            local m=UNKNOWN i
-            for i in 1 2 3 4 5 6; do
+            local m=UNKNOWN
+            for _ in 1 2 3 4 5 6; do
               m=$(gh pr view "$1" --json mergeable --jq .mergeable)
               [ "$m" != UNKNOWN ] && break
               sleep 10
@@ -183,6 +183,7 @@ jobs:
             start "$n" main $(getf "$n" files | node scripts/automerge-plan.js checks) "Team stats"   # by name: tests/team.test.js finds its workflow by the file name
             # GitHub doesn't act on "Fixes #N" in a merge made with GITHUB_TOKEN: close the linked issues here.
             # Only numbers and states come back from the API; issues in other repositories are left alone.
+            # shellcheck disable=SC2016  # $owner, $name and $n in the query are GraphQL variables, not the shell's (#299)
             if linked=$(gh api graphql -F owner="${GH_REPO%/*}" -F name="${GH_REPO#*/}" -F n="$n" -f query='
                 query($owner: String!, $name: String!, $n: Int!) { repository(owner: $owner, name: $name) {
                   pullRequest(number: $n) { closingIssuesReferences(first: 50) { nodes { number state repository { nameWithOwner } } } } } }' \
@@ -221,7 +222,7 @@ jobs:
                 fi
                 # the update is asynchronous: wait for the new head before starting its checks
                 new=$sha
-                for i in 1 2 3 4 5 6 7 8 9 10 11 12; do
+                for _ in 1 2 3 4 5 6 7 8 9 10 11 12; do
                   new=$(gh api "repos/$GH_REPO/pulls/$n" --jq .head.sha)
                   [ "$new" != "$sha" ] && break
                   sleep 5
@@ -232,7 +233,7 @@ jobs:
                 while read -r w; do [ -n "$w" ] && ws+=("$w"); done < <(getf "$n" files | node scripts/automerge-plan.js checks)
                 start "$n" "$ref" "${ws[@]}"
                 # wait until the dispatched runs exist, so the next run sees them going rather than "never ran"
-                for i in 1 2 3 4 5 6 7 8 9 10 11 12; do
+                for _ in 1 2 3 4 5 6 7 8 9 10 11 12; do
                   c=$(gh api "repos/$GH_REPO/actions/runs?head_sha=$new&event=workflow_dispatch&per_page=1" --jq .total_count)
                   [ "$c" -ge "${#ws[@]}" ] && break
                   sleep 5

@@ -113,3 +113,47 @@ test('fitLayout: a single part gets a scale from the span limits', () => {
   assert.equal(L.s, 100);   // span 1: 100 / span, then limited to [60, 180] / span
   assert.equal(L.ox, 10 - 500 * 100);
 });
+
+// ---- empty labels are dropped (#137) ----
+const deepFreeze = (o) => { if (o && typeof o === 'object') { Object.values(o).forEach(deepFreeze); Object.freeze(o); } return o; };
+const lab = (text, x = 5, y = 6) => ({ text, x, y, size: 1 });
+const circ = (labels) => ({ components: [{ id: 'R1', type: 'resistor', value: '1k', x: 10, y: 10, rotation: 0, notes: '' }], wires: [{ from: 'R1.1', to: 'R1.2', via: [] }], labels });
+
+test('dropEmptyLabels removes empty and whitespace-only labels and keeps the rest in order', () => {
+  const { dropEmptyLabels } = globalThis.ScanMath;
+  assert.equal(typeof dropEmptyLabels, 'function');
+  const out = dropEmptyLabels(circ([lab('Vin'), lab(''), lab('   '), lab('GND'), lab('\t\n'), lab(' '), lab('Vout')]));
+  assert.deepEqual(out.labels.map(l => l.text), ['Vin', 'GND', 'Vout']);
+});
+
+test('dropEmptyLabels leaves non-empty labels exactly as they are, spaces and all', () => {
+  const { dropEmptyLabels } = globalThis.ScanMath;
+  const labels = [lab(' Vin '), lab('0'), lab('a b', 1, 2)];
+  assert.deepEqual(dropEmptyLabels(circ(labels)).labels, labels);
+});
+
+test('dropEmptyLabels keeps components and wires, and does not change its input', () => {
+  const { dropEmptyLabels } = globalThis.ScanMath;
+  const input = deepFreeze(circ([lab('Vin'), lab('')]));
+  const out = dropEmptyLabels(input);
+  assert.deepEqual(out.components, input.components);
+  assert.deepEqual(out.wires, input.wires);
+  assert.equal(input.labels.length, 2, 'the input still has both labels');
+  assert.notEqual(out, input);
+  assert.notEqual(out.labels, input.labels);
+});
+
+test('dropEmptyLabels copes with no labels, an empty list and nothing at all', () => {
+  const { dropEmptyLabels } = globalThis.ScanMath;
+  const bare = dropEmptyLabels({ components: [], wires: [] });
+  assert.deepEqual([bare.components, bare.wires, bare.labels || []], [[], [], []]);
+  assert.deepEqual(dropEmptyLabels(circ([])).labels, []);
+  assert.deepEqual(dropEmptyLabels(circ([lab(''), lab(' ')])).labels, []);
+  assert.equal(dropEmptyLabels(null), null);
+  assert.equal(dropEmptyLabels(undefined), undefined);
+});
+
+test('app.js uses dropEmptyLabels', () => {
+  const src = require('node:fs').readFileSync(require('node:path').join(__dirname, '..', 'public', 'app.js'), 'utf8');
+  assert.match(src, /dropEmptyLabels/);
+});

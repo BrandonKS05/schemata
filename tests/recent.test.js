@@ -56,12 +56,13 @@ test('write: when storage is full, the oldest drawings are dropped, never the ne
 });
 
 test('write: if not even one drawing fits, the saved list is left as it was', () => {
-  const s = store();
-  s.setItem(KEY, JSON.stringify([d('kept')]));
-  const tight = store(10);
-  tight.setItem(KEY, '[]');
-  write(tight, [d('too-big')]);
-  assert.equal(tight.raw(KEY), '[]');
+  const kept = JSON.stringify([d('kept')]);
+  const tight = store(kept.length + 50);   // holds the small saved list, but not one oversized drawing
+  write(tight, [d('kept')]);
+  assert.deepEqual(ids(read(tight)), ['kept']);
+  write(tight, [d('too-big', { title: 'x'.repeat(500) }), d('also-big', { title: 'y'.repeat(500) })]);
+  assert.deepEqual(ids(read(tight)), ['kept']);   // not wiped, not replaced
+  assert.equal(tight.raw(KEY), kept);
 });
 
 test('unchanged: a reopened drawing gone back to live with nothing new is not saved again', () => {
@@ -78,6 +79,32 @@ test('entry: notes on screen are saved; with none, the ones saved before stay', 
   assert.deepEqual(entry('a', 'T', 5, {}, null, { notes }).notes, notes);
   assert.equal(entry('a', 'T', 5, {}, null, null).notes, null);
   assert.equal(entry('a', '', 5, {}, null, null).title, 'Schematic');
+});
+
+// Issue #33: removing the last drawing in the list must stick.
+test('write: removing the last drawing in the list saves the empty list', () => {
+  const s = store();
+  write(s, [d('only')]);
+  write(s, []);   // what the ✕ on the only row does
+  assert.deepEqual(read(s), []);
+});
+
+test('write: an empty list is stored as empty (or the key removed), never the old list', () => {
+  const s = store();
+  write(s, [d('a'), d('b')]);
+  write(s, []);
+  assert.deepEqual(read(s), []);
+  assert.ok(s.raw(KEY) === undefined || s.raw(KEY) === '[]');
+});
+
+test('write: removing drawings one by one, down to none, stays removed on reopening', () => {
+  const s = store();
+  let list = [d('a'), d('b')];
+  write(s, list);
+  list = read(s).filter((x) => x.id !== 'a'); write(s, list);
+  assert.deepEqual(ids(read(s)), ['b']);
+  list = read(s).filter((x) => x.id !== 'b'); write(s, list);   // the ✕ on the last row
+  assert.deepEqual(read(s), []);
 });
 
 // Issue #34: a broken stored entry must not break the whole list. renderRecent shows what Recent.read() returns.

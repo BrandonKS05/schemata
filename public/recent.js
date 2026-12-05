@@ -17,9 +17,14 @@
   // by an old version or a broken write) is left out, so one bad entry can't break the whole list.
   function drawing(x) { return !!x && typeof x === 'object' && !Array.isArray(x) && !!x.circuit && typeof x.circuit === 'object'; }
   function write(storage, list) {
+    if (!list.length) {   // the last drawing removed: save the empty list (or drop the key), never leave the old one
+      try { storage.setItem(KEY, '[]'); } catch (e) { try { storage.removeItem(KEY); } catch (e2) {} }
+      return;
+    }
     for (var n = list.length; n > 0; n--) {   // when storage is full, drop the oldest until it fits
       try { storage.setItem(KEY, JSON.stringify(list.slice(0, n))); return; } catch (e) {}
     }
+    // not even one drawing fits: the saved list is left as it was
   }
   function put(list, item, max) {
     list = list.filter(function (x) { return x && x.id !== item.id; });

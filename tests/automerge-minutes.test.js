@@ -34,9 +34,9 @@ test('judge: a newest run still going is pending; a real failure is red (#307)',
 
 test('judge: a check that never ran (missing, held for approval, or never given a runner) is "unrun", with the files to dispatch (#307)', () => {
   const { judge } = plan();
-  // public/simulate.js: Tests, SPICE export and the LaTeX exporter apply
+  // public/simulate.js and public/app.js: Tests, SPICE export and the LaTeX exporter apply
   const j = judge({
-    files: ['public/simulate.js'],
+    files: ['public/simulate.js', 'public/app.js'],
     runs: [run(3, 'Tests', 'completed', 'success'), run(2, 'SPICE export', 'completed', 'action_required'),
       run(1, 'LaTeX exporter', 'completed', 'failure', { never_started: true })],
     listed: 3,
@@ -154,7 +154,7 @@ test('Automerge: the merge step asks automerge-plan to pick, updates at most one
   assert.match(s, /automerge-plan\.js pick merge/);
   assert.match(s, /automerge-plan\.js pick update/);
   assert.equal((s.match(/pulls\/\$\w+\/update-branch/g) || []).length, 1, 'one place updates a branch');
-  assert.match(s, /team-stats\.yml/, 'Team stats is started after a merge');
+  assert.match(s, /start "\$n" main .*"Team stats"/, 'Team stats is started on main after a merge');
   assert.match(s, /runner_id/, 'runs that never got a runner are told apart from real failures');
 });
 

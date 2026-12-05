@@ -69,7 +69,7 @@ test('dayKey: the local calendar day, not zero-padded, so a new day starts a new
 
 test('line: a tally in words', () => {
   assert.equal(line(empty('d')), 'nothing yet');
-  assert.equal(line(add(empty('d'), 800, 0.004)), '1 call · 800 tokens · $0.00');
+  assert.equal(line(add(empty('d'), 800, 0.004)), '1 call · 800 tokens · <$0.01');
   assert.equal(line(add(add(empty('d'), 12345, 0.1), 2000, 0.2)), '2 calls · 14k tokens · $0.30');
   assert.equal(line(add(empty('d'), 2500000, null)), '1 call · 2.50M tokens · at least $0.00');
 });

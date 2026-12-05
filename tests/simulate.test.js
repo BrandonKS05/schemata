@@ -722,3 +722,90 @@ test('the SPICE export of the 741 amp is the same deck as with the named pins', 
   const deck = toSpice(render(inverting(PINS741)), 'T');
   assert.match(deck, /^XU1 \S+ \S+ \S+ \S+ \S+ IDEAL_OPAMP/m, 'the X line carries all five nodes');
 });
+
+// ---- supply rails named GND, COM, V-, VCC ... (#212) ----
+// A rail symbol is a supply with a value: a number is its voltage; GND, AGND, DGND, GROUND, COM and VSS are 0 V and the
+// reference; V-, VEE and VNEG are negative rails; any other name is only a label on a net that already has a source or ground.
+const railOn = (value, wires, extra = []) => run({ components: [c('S1', 'supply', 60, 40, value)].concat(extra), wires });
+// 9 V battery, 1 k, and a rail symbol S1 on the battery's - node
+const batteryRail = (value, withGround = false) => run({
+  components: [c('V1', 'battery', 10, 30, '9 V', 90), c('R1', 'resistor', 30, 10, '1k'), c('S1', 'supply', 60, 40, value)].concat(withGround ? [c('G', 'ground', 60, 50)] : []),
+  wires: [w('V1.1', 'R1.1'), w('R1.2', 'V1.2'), w('V1.2', 'S1.1')].concat(withGround ? [w('S1.1', 'G.1')] : []),
+});
+
+test('a GND, AGND, DGND, GROUND, COM or VSS rail tied to the ground symbol is 0 V, not a +5 V source', () => {
+  for (const name of ['GND', 'AGND', 'DGND', 'GROUND', 'COM', 'VSS', 'gnd', 'Ground', 'agnd', 'vss', ' GND ']) {
+    const r = batteryRail(name, true);
+    assert.ok(r.ok, `${JSON.stringify(name)}: ${r.error}`);
+    near(r.parts.R1.i, 9e-3, 1e-6, `${name}: 9 V across 1 k`);
+    near(netV(r, 'S1.1'), 0, 1e-6, `${name} net`);
+    near(netV(r, 'V1.1'), 9, 1e-6, `${name}: battery plus`);
+  }
+});
+
+test('a GND rail with no ground symbol solves, with GND as the reference: 9 V and 1 k give 9 mA', () => {
+  for (const name of ['GND', 'COM', 'VSS', 'AGND', 'GROUND']) {
+    const r = batteryRail(name, false);
+    assert.ok(r.ok, `${name}: ${r.error}`);
+    near(r.parts.R1.i, 9e-3, 1e-6, name + ' current');
+    near(netV(r, 'S1.1'), 0, 1e-6, `${name} is the reference`);
+    near(netV(r, 'V1.1'), 9, 1e-6, 'battery plus is at 9 V');
+  }
+});
+
+test('V-, VEE and VNEG are negative rails (-5 V when the name has no number)', () => {
+  for (const name of ['V-', 'v-', 'VEE', 'vee', 'VNEG', 'Vneg']) {
+    const r = run({
+      components: [c('S1', 'supply', 60, 20, name), c('R1', 'resistor', 30, 10, '1k'), c('G', 'ground', 30, 50)],
+      wires: [w('S1.1', 'R1.1'), w('R1.2', 'G.1')],
+    });
+    assert.ok(r.ok, `${name}: ${r.error}`);
+    near(netV(r, 'S1.1'), -5, 1e-6, name + ' rail voltage');
+    near(Math.abs(r.parts.R1.i), 5e-3, 1e-6, name + ' current');
+  }
+});
+
+test('VSS is 0 V, not -5 V, even where it sits on a net with its own source (guard against the old -5 V)', () => {
+  const r = batteryRail('VSS', true);
+  assert.ok(r.ok);
+  assert.ok(!r.assumptions.some(a => /^S1:/.test(a) && /-5/.test(a)), JSON.stringify(r.assumptions));
+});
+
+test('a rail named VCC on a net that already has a source is only a label: no parallel-source error, no extra source', () => {
+  const r = run({
+    components: [c('V1', 'battery', 10, 30, '9 V', 90), c('R1', 'resistor', 30, 10, '1k'), c('S1', 'supply', 20, 0, 'VCC'), c('G', 'ground', 30, 50)],
+    wires: [w('V1.1', 'R1.1'), w('V1.1', 'S1.1'), w('R1.2', 'G.1'), w('V1.2', 'G.1')],
+  });
+  assert.ok(r.ok, r.error);
+  near(netV(r, 'S1.1'), 9, 1e-6, 'the label sits on the 9 V net');
+  near(r.parts.R1.i, 9e-3, 1e-6, 'current');
+  assert.ok(!r.warnings.some(x => /parallel|short/i.test(x)), JSON.stringify(r.warnings));
+});
+
+test('a name rail on a net with a ground is a label too', () => {
+  const r = run({
+    components: [c('V1', 'battery', 10, 30, '9 V', 90), c('R1', 'resistor', 30, 10, '1k'), c('S1', 'supply', 60, 40, 'VCC'), c('G', 'ground', 60, 50)],
+    wires: [w('V1.1', 'R1.1'), w('R1.2', 'G.1'), w('V1.2', 'G.1'), w('G.1', 'S1.1')],
+  });
+  assert.ok(r.ok, r.error);
+  near(r.parts.R1.i, 9e-3, 1e-6, 'current');
+  near(netV(r, 'S1.1'), 0, 1e-6, 'the ground net stays at 0 V');
+});
+
+test('numeric rails are unchanged: +5V, 3.3V, -12 V, and an unnamed rail (guard)', () => {
+  const rail = (value) => run({ components: [c('S1', 'supply', 60, 20, value), c('R1', 'resistor', 30, 10, '1k'), c('G', 'ground', 30, 50)], wires: [w('S1.1', 'R1.1'), w('R1.2', 'G.1')] });
+  for (const [value, volts] of [['+5V', 5], ['3.3V', 3.3], ['+12 V', 12], ['-12 V', -12], ['5', 5], ['-5V', -5], ['+3V3', 3.3]]) {
+    const r = rail(value);
+    assert.ok(r.ok, value);
+    near(netV(r, 'S1.1'), volts, 1e-6, value);
+  }
+  const named = rail('VCC');   // a bare name on its own net still reads as +5 V, noted as an assumption
+  assert.ok(named.ok);
+  near(netV(named, 'S1.1'), 5, 1e-6, 'VCC alone');
+  assert.ok(named.assumptions.some(a => /^S1:/.test(a)), JSON.stringify(named.assumptions));
+});
+
+test('a battery with a ground symbol is unchanged (guard)', () => {
+  const r = run({ components: [c('V1', 'battery', 10, 30, '9 V', 90), c('R1', 'resistor', 30, 10, '1k'), c('G', 'ground', 30, 50)], wires: [w('V1.1', 'R1.1'), w('R1.2', 'G.1'), w('V1.2', 'G.1')] });
+  near(r.parts.R1.i, 9e-3, 1e-9, 'current');
+});

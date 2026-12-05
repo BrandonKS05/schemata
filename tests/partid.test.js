@@ -118,3 +118,45 @@ test('wiring: renameComp uses partid.js; index.html loads it before app.js', () 
   assert.ok(/renameId\(/.test(fn), 'renameComp calls renameId');
   assert.ok(/toast\(/.test(fn), 'renameComp shows the refusal in a toast');
 });
+
+// ---- nextId (#112): PartId.nextId(circuit, prefix) -> first prefix+N (N >= 1) not used by any part id, in any case.
+const { nextId } = require('../public/partid.js');
+const withIds = (...ids) => ({ components: ids.map((id) => ({ id, type: 'resistor' })), wires: [] });
+
+test('nextId: an empty or missing circuit gives prefix + 1', () => {
+  assert.equal(nextId(withIds(), 'R'), 'R1');
+  assert.equal(nextId({}, 'R'), 'R1');
+});
+
+test('nextId: skips ids in use', () => {
+  assert.equal(nextId(withIds('R1'), 'R'), 'R2');
+  assert.equal(nextId(withIds('R1', 'R2', 'C1'), 'R'), 'R3');
+  assert.equal(nextId(withIds('R1', 'R3'), 'R'), 'R2', 'first gap');
+});
+
+test('nextId: ids that differ only in case count as used', () => {
+  assert.equal(nextId(withIds('r1'), 'R'), 'R2');
+  assert.equal(nextId(withIds('R1', 'r2'), 'R'), 'R3');
+  assert.equal(nextId(withIds('R1'), 'r'), 'r2');
+});
+
+test('nextId: other prefixes do not interfere', () => {
+  assert.equal(nextId(withIds('R1', 'R2'), 'C'), 'C1');
+  assert.equal(nextId(withIds('LED1'), 'L'), 'L1');
+});
+
+test('nextId: the result has no dot or whitespace and passes checkId', () => {
+  const c = withIds('r1', 'R2', 'R3');
+  const id = nextId(c, 'R');
+  assert.equal(id, 'R4');
+  assert.ok(!/[.\s]/.test(id));
+  const added = { components: c.components.concat([{ id, type: 'resistor' }]), wires: [] };
+  assert.equal(checkId(added, id, id).ok, true);
+});
+
+test('nextId: app.js nextId calls PartId.nextId', () => {
+  const app = fs.readFileSync(path.join(__dirname, '..', 'public', 'app.js'), 'utf8');
+  const i = app.indexOf('function nextId');
+  const fn = app.slice(i, app.indexOf('function freeSpot', i));
+  assert.ok(/PartId\.nextId\(/.test(fn));
+});

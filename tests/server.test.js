@@ -80,6 +80,64 @@ test('a POST to /api/analyze with invalid JSON returns a JSON 400 and the server
   assert.equal((await raw('GET', '/')).status, 200, 'the server still answers');
 });
 
+// ---- #85: request bodies are capped (16 MB) ----
+const CAP = 16 * 1024 * 1024;
+
+// POSTs `total` bytes of a JSON string body in 64 KB chunks, never holding the whole body.
+// Stops writing once the server answers or the socket closes. Resolves { status, body, closed, sent } or { error }.
+function postStream(total) {
+  return new Promise((resolve) => {
+    let status, body = '', sent = 0, done = false, answered = false;
+    const finish = (extra) => { if (done) return; done = true; clearTimeout(timer); req.destroy(); resolve({ status, body, sent, answered, ...extra }); };
+    const req = http.request({ host: '127.0.0.1', port: srv.port, method: 'POST', path: '/api/analyze', agent: false,
+      headers: { 'Content-Type': 'application/json' } }, (res) => {
+      status = res.statusCode; answered = true;
+      res.on('data', (c) => { body += c; });
+      res.on('end', () => finish({ closed: false }));
+      res.on('error', () => finish({}));
+    });
+    const timer = setTimeout(() => finish({ error: 'timed out' }), 8000);
+    req.on('error', () => { if (answered) return; finish({ error: 'socket closed before an answer' }); });
+    req.on('close', () => finish({}));
+    const chunk = Buffer.alloc(64 * 1024, 0x61);
+    req.write('{"x":"');
+    sent += 6;
+    const pump = () => {
+      while (!done && !answered && sent < total - 2) {
+        const n = Math.min(chunk.length, total - 2 - sent);
+        sent += n;
+        if (!req.write(n === chunk.length ? chunk : chunk.subarray(0, n))) { req.once('drain', pump); return; }
+      }
+      if (!done && !answered) req.end('"}');
+    };
+    pump();
+  });
+}
+
+test('a POST body over the cap gets a JSON 413 and the rest is not read', async () => {
+  const total = CAP + 48 * 1024 * 1024;
+  const r = await postStream(total);
+  await tick();
+  assert.deepEqual(rejections.map(String), [], 'the handler must not reject');
+  assert.ok(!r.error, `no answer: ${r.error}`);
+  assert.equal(r.status, 413);
+  assert.ok(JSON.parse(r.body).error, 'the 413 carries a JSON error message');
+  assert.ok(r.sent < total, `the client was still allowed to send all ${total} bytes`);
+  assert.equal((await raw('GET', '/')).status, 200, 'the server still answers');
+});
+
+test('a POST body just under the cap is not rejected with 413', async () => {
+  const r = await postStream(CAP - 64 * 1024);
+  assert.ok(!r.error, `no answer: ${r.error}`);
+  assert.notEqual(r.status, 413);
+});
+
+test('a normal analyze POST is not rejected with 413', async () => {
+  const r = await raw('POST', '/api/analyze', '{}', { 'Content-Type': 'application/json' });
+  assert.ok(!r.error, `no answer: ${r.error}`);
+  assert.notEqual(r.status, 413);
+});
+
 // ---- #84: the dev server must not listen on every interface unless asked ----
 async function closeListener(l) {
   l.server.closeAllConnections?.();

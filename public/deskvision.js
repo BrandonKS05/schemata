@@ -283,7 +283,227 @@
     return { dx: dx, dy: dy, mag: mag, dir: dir, agree: agree };
   }
 
-  var DeskVision = { toGray: toGray, light: light, sharpness: sharpness, features: features, track: track, motion: motion };
+  // ---- the room mesh (#146) ---------------------------------------------------------------------------------------
+
+  // Delaunay triangulation (Bowyer-Watson) of [{x, y}] -> [[i, j, k], ...] as indices into `points`, counter-clockwise.
+  // Repeated points are used once (the first); fewer than 3 distinct points, or all on one line, give [].
+  // The points are centred and scaled to a span of 1 first, so the circle tests stay exact far from the origin.
+  // The starting super-triangle's corners are treated as infinitely far away ("ghost" triangles): a triangle with
+  // one such corner stands for the half-plane beyond its real edge, one with two for the half-plane beyond its real
+  // point, and these are tested by which side of a line a point is on, not with a huge circle. So nothing depends
+  // on how big the super-triangle is: hull slivers are kept and nearly collinear sets triangulate.
+  function delaunay(points) {
+    var raw = [], idx = [], seen = {};
+    (points || []).forEach(function (p, i) {
+      if (!p || !isFinite(p.x) || !isFinite(p.y)) return;
+      var key = p.x + ',' + p.y;
+      if (seen[key]) return;
+      seen[key] = true; raw.push(p); idx.push(i);
+    });
+    var n = raw.length;
+    if (n < 3) return [];
+    var minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+    raw.forEach(function (p) { minX = Math.min(minX, p.x); maxX = Math.max(maxX, p.x); minY = Math.min(minY, p.y); maxY = Math.max(maxY, p.y); });
+    var span = Math.max(maxX - minX, maxY - minY) || 1, cx0 = (minX + maxX) / 2, cy0 = (minY + maxY) / 2;
+    var X = new Float64Array(n + 3), Y = new Float64Array(n + 3);
+    raw.forEach(function (p, i) { X[i] = (p.x - cx0) / span; Y[i] = (p.y - cy0) / span; });   // within [-0.5, 0.5]
+    X[n] = -10; Y[n] = -10; X[n + 1] = 10; Y[n + 1] = -10; X[n + 2] = 0; Y[n + 2] = 10;   // the super-triangle
+    // the direction from super corner i to super corner j (exact small numbers)
+    function sdir(i, j) { return [(X[j] - X[i]) / 10, (Y[j] - Y[i]) / 10]; }
+    function orient(ax, ay, bx, by, px, py) { return (bx - ax) * (py - ay) - (by - ay) * (px - ax); }
+    var tris = [];
+    function addTri(a, b, c) {
+      // counter-clockwise (by real coordinates; the super corners' places only set the order)
+      if (orient(X[a], Y[a], X[b], Y[b], X[c], Y[c]) < 0) { var t = b; b = c; c = t; }
+      var T = { a: a, b: b, c: c, ghosts: (a >= n) + (b >= n) + (c >= n) };
+      if (!T.ghosts) {
+        var ax = X[a], ay = Y[a], bx = X[b], by = Y[b], qx = X[c], qy = Y[c];
+        var d = 2 * (ax * (by - qy) + bx * (qy - ay) + qx * (ay - by));
+        if (d === 0) return;   // three points on a line make no triangle
+        var a2 = ax * ax + ay * ay, b2 = bx * bx + by * by, c2 = qx * qx + qy * qy;
+        T.x = (a2 * (by - qy) + b2 * (qy - ay) + c2 * (ay - by)) / d;
+        T.y = (a2 * (qx - bx) + b2 * (ax - qx) + c2 * (bx - ax)) / d;
+        T.r2 = (ax - T.x) * (ax - T.x) + (ay - T.y) * (ay - T.y);
+      }
+      tris.push(T);
+    }
+    // Is point i inside triangle T's circumcircle (strictly)?
+    function inside(T, i) {
+      var px = X[i], py = Y[i];
+      if (T.ghosts === 3) return true;
+      if (T.ghosts === 0) { var dx = px - T.x, dy = py - T.y; return dx * dx + dy * dy < T.r2 * (1 - 1e-12); }
+      var v = [T.a, T.b, T.c];
+      if (T.ghosts === 1) {   // the half-plane beyond the real edge (u, w), the side the ghost corner is on
+        var k = v[0] >= n ? 0 : v[1] >= n ? 1 : 2, u = v[(k + 1) % 3], w = v[(k + 2) % 3];
+        var o = orient(X[u], Y[u], X[w], Y[w], px, py);
+        if (o > 1e-15) return true;
+        if (o < -1e-15) return false;
+        // on the edge's line: inside only between its ends (the edge is split there)
+        var t = (px - X[u]) * (X[w] - X[u]) + (py - Y[u]) * (Y[w] - Y[u]), len = (X[w] - X[u]) * (X[w] - X[u]) + (Y[w] - Y[u]) * (Y[w] - Y[u]);
+        return t > 0 && t < len;
+      }
+      // two ghosts and real point r: the half-plane through r, parallel to the ghosts' direction, on their side. With
+      // (r, g1, g2) counter-clockwise the ghosts lie to the right of the line r -> r + (g2 - g1).
+      var ri = v[0] < n ? 0 : v[1] < n ? 1 : 2, r = v[ri], g1 = v[(ri + 1) % 3], g2 = v[(ri + 2) % 3], dd = sdir(g1, g2);
+      return orient(X[r], Y[r], X[r] + dd[0], Y[r] + dd[1], px, py) < -1e-15;
+    }
+    addTri(n, n + 1, n + 2);
+    for (var i = 0; i < n; i++) {
+      var edges = {}, keep = [];
+      for (var t = 0; t < tris.length; t++) {
+        var T = tris[t];
+        if (inside(T, i)) {
+          [[T.a, T.b], [T.b, T.c], [T.c, T.a]].forEach(function (e) {
+            var k = e[0] < e[1] ? e[0] + ':' + e[1] : e[1] + ':' + e[0];
+            if (edges[k]) edges[k].n++; else edges[k] = { n: 1, a: e[0], b: e[1] };
+          });
+        } else keep.push(T);
+      }
+      tris = keep;
+      for (var k in edges) if (edges[k].n === 1) addTri(edges[k].a, edges[k].b, i);
+    }
+    var out = [];
+    tris.forEach(function (T) { if (!T.ghosts) out.push([idx[T.a], idx[T.b], idx[T.c]]); });
+    return out;
+  }
+
+  // The mesh that grows as the room is scanned: at most one vertex per `cell` x `cell` square of the frame (a newer
+  // point replaces the cell's vertex), at most maxVertices (the oldest go first), and every cell a point ever fell
+  // in stays visited, so what was scanned stays faintly lit.
+  //   add(points, t): points [{x, y}] in frame pixels; t: when (ms)
+  //   snapshot() -> { vertices: [{x, y, t}], triangles: delaunay(vertices), coverage: 0-1 share of cells visited,
+  //                   visited: Uint8Array(cols x rows), cols, rows }
+  // Age is kept as a queue of cells in the order they were last refreshed (a refresh queues the cell again and the
+  // older entry is skipped later), so dropping the oldest never sorts.
+  function createMesh(opts) {
+    opts = opts || {};
+    var w = opts.w || 320, h = opts.h || 240, cell = opts.cell || 16, maxV = opts.maxVertices || 600;
+    var cols = Math.ceil(w / cell), rows = Math.ceil(h / cell), visited = new Uint8Array(cols * rows), seen = 0;
+    var byCell = {}, count = 0, order = 0, queue = [], head = 0;
+    function add(points, t) {
+      (points || []).forEach(function (p) {
+        if (!p || !(p.x >= 0 && p.x < w && p.y >= 0 && p.y < h)) return;
+        var c = Math.floor(p.y / cell) * cols + Math.floor(p.x / cell);
+        if (!visited[c]) { visited[c] = 1; seen++; }
+        if (!byCell[c]) count++;
+        byCell[c] = { x: p.x, y: p.y, t: t, n: order };
+        queue.push({ c: c, n: order++ });
+      });
+      while (count > maxV && head < queue.length) {
+        var q = queue[head++], v = byCell[q.c];
+        if (v && v.n === q.n) { delete byCell[q.c]; count--; }   // else a stale entry: the cell was refreshed since
+      }
+      if (head > 1024 && head * 2 > queue.length) { queue = queue.slice(head); head = 0; }
+    }
+    function snapshot() {
+      var vertices = Object.keys(byCell).map(function (k) { return byCell[k]; })
+        .sort(function (a, b) { return a.n - b.n; }).map(function (v) { return { x: v.x, y: v.y, t: v.t }; });
+      return { vertices: vertices, triangles: delaunay(vertices), coverage: seen / visited.length, visited: visited.slice(), cols: cols, rows: rows };
+    }
+    return { add: add, snapshot: snapshot };
+  }
+
+  // ---- Desk Alignment: checks, paper coverage and the lock (#148) --------------------------------------------------
+
+  function area(poly) {   // signed (shoelace); positive counter-clockwise in y-up terms
+    var s = 0;
+    for (var i = 0; i < poly.length; i++) { var a = poly[i], b = poly[(i + 1) % poly.length]; s += a.x * b.y - b.x * a.y; }
+    return s / 2;
+  }
+  // Sutherland-Hodgman: the part of `subject` inside the convex polygon `clip` (either winding).
+  function clipPolygon(subject, clip) {
+    var out = subject.slice(), sign = area(clip) >= 0 ? 1 : -1;
+    for (var i = 0; i < clip.length && out.length; i++) {
+      var A = clip[i], B = clip[(i + 1) % clip.length], input = out;
+      out = [];
+      var inside = function (p) { return sign * ((B.x - A.x) * (p.y - A.y) - (B.y - A.y) * (p.x - A.x)) >= 0; };
+      var cross = function (p, q) {   // where segment p-q meets the line A-B
+        var a1 = B.y - A.y, b1 = A.x - B.x, c1 = a1 * A.x + b1 * A.y, a2 = q.y - p.y, b2 = p.x - q.x, c2 = a2 * p.x + b2 * p.y;
+        var det = a1 * b2 - a2 * b1;
+        return det === 0 ? q : { x: (b2 * c1 - b1 * c2) / det, y: (a1 * c2 - a2 * c1) / det };
+      };
+      for (var j = 0; j < input.length; j++) {
+        var P = input[j], Q = input[(j + 1) % input.length], pin = inside(P), qin = inside(Q);
+        if (pin) { out.push(P); if (!qin) out.push(cross(P, Q)); }
+        else if (qin) out.push(cross(P, Q));
+      }
+    }
+    return out;
+  }
+  // The corners in order around their centre, so corners given in any order (even crossed, a "bow tie") make the
+  // convex quad they outline.
+  function ordered(poly) {
+    var cx = 0, cy = 0;
+    poly.forEach(function (p) { cx += p.x; cy += p.y; });
+    cx /= poly.length; cy /= poly.length;
+    return poly.slice().sort(function (p, q) { return Math.atan2(p.y - cy, p.x - cx) - Math.atan2(q.y - cy, q.x - cx); });
+  }
+  // area(page ∩ zone) / area(zone), 0-1. Quads are 4 points [{x, y}] in 0-1 desk-picture coordinates.
+  function coverage(page, zone) {
+    if (!page || !zone || page.length < 3 || zone.length < 3) return 0;
+    var z = Math.abs(area(zone));
+    if (!z) return 0;
+    var inter = clipPolygon(ordered(page), ordered(zone));
+    return inter.length < 3 ? 0 : Math.max(0, Math.min(1, Math.abs(area(inter)) / z));
+  }
+
+  var HINGE_TO_CAMERA_CM = 19.5;
+  // The camera's height above the desk: the lid is a straight line from the hinge (on the desk) to the camera, at
+  // `angle` degrees from the keyboard, so height = 19.5 cm * sin(angle). 90° gives 19.5 cm, 100° and 80° 19.2 cm.
+  function cameraHeightCm(angle) { return angle == null ? null : HINGE_TO_CAMERA_CM * Math.sin(angle * Math.PI / 180); }
+
+  // createAlign({ ideal: [lo, hi] = [85, 95], stableMs = 1000 }) -> { update(input), state() }
+  //   input: { t (ms), camera: bool, angle: lid degrees | null, page: quad | null, zone: quad, light: { mean, level } }
+  // The page is smoothed like the start screen's pageLook: taken after 3 hits in a row, dropped after 6 misses in a
+  // row; paper.conf is the share of hits over the last 10 updates. It locks once every check has held for stableMs
+  // without a break, and then stays locked.
+  function createAlign(opts) {
+    opts = opts || {};
+    var ideal = opts.ideal || [85, 95], stableMs = opts.stableMs != null ? opts.stableMs : 1000;
+    var hits = 0, misses = 0, accepted = false, quad = null, history = [];
+    var st = null, since = null, locked = false, lockedAt = null;
+    function update(input) {
+      input = input || {};
+      var t = input.t || 0, seen = !!(input.page && input.page.length >= 3);
+      if (seen) { hits++; misses = 0; quad = input.page; if (hits >= 3) accepted = true; }
+      else { misses++; hits = 0; if (misses >= 6) { accepted = false; quad = null; } }
+      history.push(seen ? 1 : 0); if (history.length > 10) history.shift();
+      var conf = history.reduce(function (a, b) { return a + b; }, 0) / history.length;
+      var angle = input.angle == null || !isFinite(input.angle) ? null : input.angle;
+      var cov = accepted && quad ? coverage(quad, input.zone) : 0;
+      var angleOk = angle == null || (angle >= ideal[0] && angle <= ideal[1]);
+      var checks = { camera: !!input.camera, angle: angleOk, paper: accepted && cov >= 0.8 };
+      var off = angle == null ? 0 : angle < ideal[0] ? ideal[0] - angle : angle > ideal[1] ? angle - ideal[1] : 0;
+      var hint = !checks.camera ? 'Turn on the camera'
+        : angle == null ? 'Screen angle unavailable'
+        : angle > ideal[1] ? 'Tilt toward you a little'
+        : angle < ideal[0] ? 'Tilt back a little'
+        : !accepted ? 'Place the paper in the outline'
+        : !checks.paper ? 'Move the paper to fill the outline'
+        : 'Good angle';
+      var all = checks.camera && checks.angle && checks.paper;
+      if (!locked) {
+        if (!all) since = null;
+        else { if (since == null) since = t; if (t - since >= stableMs) { locked = true; lockedAt = t; } }
+      }
+      st = {
+        checks: checks, angle: angle, angleText: angle == null ? '—' : Math.round(angle) + '°', hint: hint,
+        angleProgress: angle == null ? 1 : Math.max(0, 1 - off / 30), coverage: cov,
+        distanceCm: cameraHeightCm(angle), paper: { accepted: accepted, conf: conf, quad: accepted ? quad : null },
+        light: input.light || null, locked: locked, lockedAt: lockedAt,
+        heldMs: locked ? stableMs : since == null ? 0 : Math.min(stableMs, t - since),   // how far toward the lock
+      };
+      return st;
+    }
+    function state() {   // before the first update: nothing checked yet
+      return st || { checks: { camera: false, angle: true, paper: false }, angle: null, angleText: '—', hint: 'Turn on the camera',
+        angleProgress: 1, coverage: 0, distanceCm: null, paper: { accepted: false, conf: 0, quad: null }, light: null,
+        locked: false, lockedAt: null, heldMs: 0 };
+    }
+    return { update: update, state: state };
+  }
+
+  var DeskVision = { toGray: toGray, light: light, sharpness: sharpness, features: features, track: track, motion: motion, delaunay: delaunay, createMesh: createMesh, createAlign: createAlign, coverage: coverage, cameraHeightCm: cameraHeightCm };
   global.DeskVision = DeskVision;
   if (typeof module !== 'undefined' && module.exports) module.exports = DeskVision;
 })(typeof window !== 'undefined' ? window : globalThis);

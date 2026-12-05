@@ -3051,25 +3051,22 @@
     var html = types.map(function (t) { return '<option value="' + t + '">' + typeLabel(t) + '</option>'; }).join('');
     if (sel.innerHTML !== html) sel.innerHTML = html;
   }
-  function changed() { recheckNotes(); renderPaper(); renderMeta(); histPush(); saveRecentSoon(); }
+  // key: the kind of edit, for undo ("value:R1" typing a value, "label:2" typing a label, "move:R1" an arrow-key nudge):
+  // a run of the same kind of edit, each at most a second after the last, undoes in one step. Other edits pass none.
+  function changed(key) { recheckNotes(); renderPaper(); renderMeta(); histPush(key); saveRecentSoon(); }
 
   // ---------- edit history: every hand edit (and every change the conversation makes) can be stepped back and forward
-  var HIST = { stack: [], i: -1 };
-  function histReset() { HIST.stack = state.circuit ? [JSON.stringify(state.circuit)] : []; HIST.i = HIST.stack.length - 1; }
-  function histPush() {
+  // (public/history.js: at most 200 entries; same-key edits a second apart merge)
+  var HIST = History.create(200);
+  function histReset() { History.reset(HIST, state.circuit ? JSON.stringify(state.circuit) : null); }
+  function histPush(key) {
     if (!state.circuit) return;
-    var s = JSON.stringify(state.circuit);
-    if (HIST.stack[HIST.i] === s) return;
-    HIST.stack = HIST.stack.slice(0, HIST.i + 1);
-    HIST.stack.push(s);
-    if (HIST.stack.length > 200) HIST.stack.shift();
-    HIST.i = HIST.stack.length - 1;
+    History.push(HIST, JSON.stringify(state.circuit), key, Date.now());
   }
   function histStep(d) {
-    var j = HIST.i + d;
-    if (j < 0 || j >= HIST.stack.length) { toast(d < 0 ? 'Nothing to undo' : 'Nothing to redo'); return; }
-    HIST.i = j;
-    state.circuit = JSON.parse(HIST.stack[j]);
+    var snap = History.step(HIST, d);
+    if (snap === null) { toast(d < 0 ? 'Nothing to undo' : 'Nothing to redo'); return; }
+    state.circuit = JSON.parse(snap);
     if (state.sel && state.sel.kind === 'comp' && !findComp(state.sel.id)) state.sel = null;
     if (state.sel && state.sel.kind !== 'comp') state.sel = null;
     state.wiring = null;
@@ -3109,8 +3106,8 @@
   function rotateSelected() { var c = state.sel && state.sel.kind === 'comp' && findComp(state.sel.id); if (c) { c.rotation = (normRot(c.rotation) + 90) % 360; changed(); } }
   function moveSelected(dx, dy) {
     var s = state.sel, l = s && s.kind === 'label' ? labels()[s.i] : null;
-    if (l) { l.x = clamp(l.x + dx, 2, GRID_MAX); l.y = clamp(l.y + dy, 2, GRID_MAX); changed(); return; }
-    var c = s && s.kind === 'comp' && findComp(s.id); if (c) { c.x = clamp(c.x + dx, 4, GRID_MAX); c.y = clamp(c.y + dy, 4, GRID_MAX); changed(); }
+    if (l) { l.x = clamp(l.x + dx, 2, GRID_MAX); l.y = clamp(l.y + dy, 2, GRID_MAX); changed('move:label:' + s.i); return; }
+    var c = s && s.kind === 'comp' && findComp(s.id); if (c) { c.x = clamp(c.x + dx, 4, GRID_MAX); c.y = clamp(c.y + dy, 4, GRID_MAX); changed('move:' + c.id); }
   }
   function unitsPerPx() {
     var svg = $('svg', els.paper); if (!svg) return 0.1;
@@ -3138,14 +3135,14 @@
 
     // inspector
     els.popType.addEventListener('change', function () { var c = state.sel && findComp(state.sel.id); if (c) { c.type = els.popType.value; changed(); } });
-    els.popValue.addEventListener('input', function () { var c = state.sel && findComp(state.sel.id); if (c) { var had = c.unclear; c.value = els.popValue.value; if (c.unclear && !ScanMath.isOurNote(c)) c.unclear = ''; changed(); if (had || c.unclear) renderInspector(); } });   // a value typed in is checked
+    els.popValue.addEventListener('input', function () { var c = state.sel && findComp(state.sel.id); if (c) { var had = c.unclear; c.value = els.popValue.value; if (c.unclear && !ScanMath.isOurNote(c)) c.unclear = ''; changed('value:' + c.id); if (had || c.unclear) renderInspector(); } });   // a value typed in is checked
     els.popSure.addEventListener('click', function () { var c = state.sel && findComp(state.sel.id); if (c) { c.unclear = ''; delete c.unclearBy; c.sureValue = c.value || ''; renderInspector(); changed(); toast(c.id + ' checked'); } });
     els.popId.addEventListener('change', function () { var c = state.sel && findComp(state.sel.id); if (c) renameComp(c, els.popId.value); });
     els.popId.addEventListener('keydown', function (e) { if (e.key === 'Enter') { e.preventDefault(); els.popId.blur(); } });
     els.popRotate.addEventListener('click', rotateSelected);
     els.popDelete.addEventListener('click', deleteSelection);
     els.wireDelete.addEventListener('click', deleteSelection);
-    els.popText.addEventListener('input', function () { var l = state.sel && state.sel.kind === 'label' && labels()[state.sel.i]; if (l) { l.text = els.popText.value; changed(); } });
+    els.popText.addEventListener('input', function () { var l = state.sel && state.sel.kind === 'label' && labels()[state.sel.i]; if (l) { l.text = els.popText.value; changed('label:' + state.sel.i); } });
     els.popText.addEventListener('keydown', function (e) { if (e.key === 'Enter') { e.preventDefault(); els.popText.blur(); } });
     els.popSize.addEventListener('change', function () { var l = state.sel && state.sel.kind === 'label' && labels()[state.sel.i]; if (l) { l.size = Number(els.popSize.value) || 1; changed(); } });
     els.labelDelete.addEventListener('click', deleteSelection);

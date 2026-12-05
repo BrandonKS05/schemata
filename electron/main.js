@@ -279,7 +279,11 @@ function camSend(obj) {
   if (!cam || !cam.proc.stdin.writable) return false;
   try { cam.proc.stdin.write(JSON.stringify(obj) + '\n'); return true; } catch { return false; }
 }
+// Each start and stop takes the next number; a start that finds a newer number after waiting (for the macOS camera
+// prompt) was superseded and spawns nothing, so overlapping starts leave one helper, the latest (#268).
+let camGen = 0;
 function cameraStop() {
+  camGen++;
   const c = cam; if (!c) return;
   cam = null; c.stopping = true;
   try { c.proc.stdin.write('{"cmd":"quit"}\n'); } catch {}
@@ -288,10 +292,14 @@ function cameraStop() {
 async function cameraStart(opts) {
   opts = opts && typeof opts === 'object' ? opts : {};
   cameraStop();
+  const gen = camGen;
   if (process.env.SCHEMATA_SMOKE === 'dvprobe') return { ok: false, code: 'nohelper' };   // that check runs the camera itself
   if (process.platform !== 'darwin' || !fs.existsSync(DESKVIEW)) return { ok: false, code: 'nohelper' };
   let perm = cameraPermission();
   if (perm === 'not-determined') perm = (await systemPreferences.askForMediaAccess('camera')) ? 'granted' : 'denied';
+  // a newer start or a stop came in while the prompt was open: that one decides. Not a failure for the page (ok), which
+  // would otherwise retry and stop the newer helper.
+  if (gen !== camGen) return { ok: true, superseded: true };
   if (perm !== 'granted') return { ok: false, code: 'permission', status: perm };
   const args = ['capture'];
   // always the Mac's Desk View camera: there is no camera choice any more

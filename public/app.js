@@ -3167,6 +3167,33 @@
     if (r === 270) return { x: p.y, y: -p.x };
     return { x: p.x, y: p.y };
   }
+  // ---------- wires from the keyboard (public/wirekeys.js, #222): while a wire is being placed the arrows and Tab walk
+  // the pins in reading order and Enter picks them; { and } select wires, Delete removes the selected one.
+  var WK = null, WK_FOCUS = false;   // WK_FOCUS: put the focus on the keyboard's pin at the next draw
+  function wiringPins() {
+    var out = [];
+    comps().forEach(function (c) { pinsOf(c).forEach(function (p) { out.push({ id: p.key, x: p.x, y: p.y }); }); });
+    return out.sort(function (a, b) { return Math.round(a.y / 4) - Math.round(b.y / 4) || a.x - b.x || (a.id < b.id ? -1 : 1); });
+  }
+  function startWiring() {
+    WK = WireKeys.create(wiringPins()); WK.start();
+    state.wiring = { first: null }; state.sel = null; WK_FOCUS = true;
+    renderPaper();
+  }
+  function cancelWiring() { if (WK) WK.cancel(); WK = null; state.wiring = null; renderPaper(); }
+  function wiringResult(r) {   // after a key or a click on a pin: a finished wire, or the next step
+    if (!r || !r.handled) return false;
+    if (r.wire) {
+      WK = null; state.wiring = null;
+      wires().push({ from: r.wire.from, to: r.wire.to, via: [] });
+      state.sel = { kind: 'wire', i: wires().length - 1 };
+      changed();
+      focusPaper();
+    } else if (WK && WK.state().mode === 'placing') { state.wiring.first = WK.state().first; renderPaper(); }
+    else cancelWiring();
+    return true;
+  }
+  function focusPaper() { els.paper.focus({ preventScroll: true }); }
   function pinsOf(c) {
     var table = Schematic.PINS[c.type] || Schematic.PINS.other, r = normRot(c.rotation), out = [];
     Object.keys(table).forEach(function (pin) { var p = rotPt(table[pin], r); out.push({ key: c.id + '.' + pin, x: c.x + p.x, y: c.y + p.y }); });
@@ -3229,13 +3256,19 @@
           var c = document.createElementNS('http://www.w3.org/2000/svg', 'circle');
           c.setAttribute('cx', p.x * 10); c.setAttribute('cy', p.y * 10); c.setAttribute('r', 7);
           c.setAttribute('data-pin', p.key);
-          if (state.wiring && state.wiring.first === p.key) c.setAttribute('class', 'first');
+          var at = state.wiring && WK && WK.state().cursor === wiringPins().map(function (q) { return q.id; }).indexOf(p.key);
+          c.setAttribute('class', 'pin' + (state.wiring && state.wiring.first === p.key ? ' first' : '') + (at ? ' at' : ''));
+          if (state.wiring) {   // one pin in the tab order (the keyboard's), the others reached with the arrows (#222)
+            c.setAttribute('tabindex', at ? '0' : '-1'); c.setAttribute('role', 'button');
+            c.setAttribute('aria-label', 'Pin ' + p.key + (state.wiring.first === p.key ? ', the first end' : ''));
+          }
           layer.appendChild(c);
         });
       });
       svg.appendChild(layer);
     }
     els.paper.classList.toggle('wiring', !!state.wiring);
+    if (state.wiring && WK_FOCUS) { WK_FOCUS = false; var atPin = $('.pins circle.at', els.paper); if (atPin) atPin.focus({ preventScroll: true }); }
     applySelection();
     if (state.frozen) renderInspector();
     paperLabel();
@@ -3281,6 +3314,20 @@
   }
   function partNavKey(e) {
     if (!state.frozen || e.metaKey || e.ctrlKey || e.altKey || els.latexDialog.open || els.recentDialog.open) return;
+    if (state.wiring && WK) {   // placing a wire: the pins have the keys
+      if (e.key === 'Escape') return;   // the page's own Escape cancels, wherever the focus is
+      if (wiringResult(WK.key({ key: e.key, shiftKey: e.shiftKey }))) {
+        e.preventDefault(); e.stopPropagation();
+        if (state.wiring) { WK_FOCUS = true; renderPaper(); }
+      }
+      return;
+    }
+    if (e.key === '{' || e.key === '}') {   // walk the wires (#222)
+      var cw = state.sel && state.sel.kind === 'wire' ? state.sel.i : -1, wi = WireKeys.nextWire(wires().length, cw, e.key);
+      if (wi < 0) return;
+      e.preventDefault(); select({ kind: 'wire', i: wi }); focusPaper();
+      return;
+    }
     if (e.key === '[' || e.key === ']') {
       var s = state.sel, cur = s && s.kind === 'comp' ? s.id : null;
       var id = PartNav.nextPart(navParts(), cur, e.key === ']' ? 1 : -1);
@@ -3298,7 +3345,7 @@
     var s = state.sel, comp = s && s.kind === 'comp' ? findComp(s.id) : null, wire = s && s.kind === 'wire' ? wires()[s.i] : null, label = s && s.kind === 'label' ? labels()[s.i] : null;
     els.inspLabel.hidden = !label;
     if (state.wiring) {
-      els.inspHint.textContent = state.wiring.first ? 'Now click the second pin. Esc cancels.' : 'Click the first pin of the new wire. Esc cancels.';
+      els.inspHint.textContent = WK ? WK.state().hint : 'Click the first pin of the new wire. Esc cancels.';   // role=status: read out at each step
       els.inspHint.hidden = false; els.inspComp.hidden = true; els.inspWire.hidden = true;
       return;
     }
@@ -3354,7 +3401,7 @@
 
   function addPart(type) {
     if (!state.circuit) state.circuit = { components: [], wires: [], labels: [] };
-    if (type === 'wire') { state.wiring = { first: null }; state.sel = null; renderPaper(); return; }
+    if (type === 'wire') { startWiring(); return; }
     if (type === 'text') { var sp = freeSpot(); labels().push({ text: 'Text', x: sp.x, y: sp.y, size: 1 }); state.sel = { kind: 'label', i: labels().length - 1 }; changed(); els.popText.focus(); els.popText.select(); return; }
     var e = TYPES.find(function (x) { return x.type === type; }), spot = freeSpot(), id = nextId(type);
     comps().push({ id: id, type: type, value: e ? e.value : '', x: spot.x, y: spot.y, rotation: 0, notes: '' });
@@ -3367,9 +3414,10 @@
       state.circuit.components = comps().filter(function (c) { return c.id !== s.id; });
       state.circuit.wires = wires().filter(function (w) { return !touches(w, s.id); });
     } else if (s.kind === 'label') state.circuit.labels = labels().filter(function (l, i) { return i !== s.i; });
-    else state.circuit.wires = wires().filter(function (w, i) { return i !== s.i; });
+    else state.circuit.wires = WireKeys.removeWire(wires(), s.i);
     state.sel = null;
     changed();
+    if (s.kind === 'wire') focusPaper();   // { or } goes on from here
   }
   function touches(w, id) { return String(w.from).split('.')[0] === id || String(w.to).split('.')[0] === id; }
   function renameComp(comp, newId) {
@@ -3473,14 +3521,9 @@
       if (!state.circuit || !state.frozen) return;
       if (state.wiring) {
         var pin = e.target.closest('circle[data-pin]'); if (!pin) return;
-        var key = pin.getAttribute('data-pin');
-        if (!state.wiring.first) { state.wiring.first = key; renderPaper(); return; }
-        if (key !== state.wiring.first) {
-          wires().push({ from: state.wiring.first, to: key, via: [] });
-          state.wiring = null;
-          state.sel = { kind: 'wire', i: wires().length - 1 };
-          changed();
-        }
+        if (!WK) { WK = WireKeys.create(wiringPins()); WK.start(); }
+        e.preventDefault();   // keep the focus where the keyboard put it
+        wiringResult(WK.pick(pin.getAttribute('data-pin')));
         return;
       }
       var f = e.target.closest('g.free');
@@ -3518,11 +3561,14 @@
 
     document.addEventListener('keydown', function (e) {
       var settingsEl = document.getElementById('settingsSheet');
+      if (e.key === 'Escape' && state.wiring && !els.latexDialog.open && !els.recentDialog.open && !(settingsEl && !settingsEl.hidden)) {
+        e.preventDefault(); cancelWiring(); focusPaper(); return;   // wherever the focus is, a field or a button included (#222)
+      }
       var act = EditKeys.editKeyFor(e, {   // public/editkeys.js: nothing behind a dialog or sheet, in a field, or with ⌘R / ⌘⌫
         frozen: state.frozen, hasSel: !!state.sel, wiring: !!state.wiring,
         dialogOpen: !!(els.latexDialog.open || els.recentDialog.open), settingsOpen: !!(settingsEl && !settingsEl.hidden), setupOpen: !!SETUP.open });
       if (!act) return;
-      if (act === 'escape') { if (state.wiring) { state.wiring = null; renderPaper(); } else select(null); return; }
+      if (act === 'escape') { if (state.wiring) cancelWiring(); else select(null); return; }
       e.preventDefault();
       if (act === 'undo') histStep(-1);
       else if (act === 'redo') histStep(1);

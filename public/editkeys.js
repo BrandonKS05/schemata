@@ -4,7 +4,9 @@
    e: a keydown (key, metaKey, ctrlKey, shiftKey, altKey, target).
    ctx: { frozen, hasSel, wiring, dialogOpen, settingsOpen, setupOpen }.
    Nothing fires when not frozen, while a dialog or sheet is open (its own keys win), while typing in a field, or for
-   R, Delete or the arrows with ⌘, Ctrl or Alt held: ⌘R reloads, ⌘⌫ and ⌥-arrows belong to the system. */
+   R, Delete or the arrows with ⌘, Ctrl or Alt held: ⌘R reloads, ⌘⌫ and ⌥-arrows belong to the system.
+   fieldKeyFor(e): in a part's Value, Id or Text field, 'commit' for Enter and 'cancel' for Escape, otherwise null;
+   null too while an input method is composing (its Enter picks a word) or with ⌘, Ctrl or Alt held (#139). */
 (function (global) {
   'use strict';
   var MOVES = { ArrowLeft: [-2, 0], ArrowRight: [2, 0], ArrowUp: [0, -2], ArrowDown: [0, 2] };
@@ -26,7 +28,13 @@
     if (MOVES[k]) return 'move:' + MOVES[k][0] + ',' + MOVES[k][1];
     return null;
   }
-  var api = { editKeyFor: editKeyFor };
+  function fieldKeyFor(e) {
+    if (!e || e.isComposing || e.metaKey || e.ctrlKey || e.altKey) return null;
+    if (e.key === 'Enter') return 'commit';
+    if (e.key === 'Escape') return 'cancel';
+    return null;
+  }
+  var api = { editKeyFor: editKeyFor, fieldKeyFor: fieldKeyFor };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else global.EditKeys = api;
 })(typeof window !== 'undefined' ? window : globalThis);

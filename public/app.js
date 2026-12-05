@@ -2698,7 +2698,7 @@
     var before = {}; comps().forEach(function (c) { before[c.id] = c; });
     var list = r.circuit.components.map(function (c) { var o = copy(c); delete o.px; delete o.py; return o; });
     var fresh = list.filter(function (c) { return !before[c.id]; }).map(function (c) { return c.id; });
-    var wiresIn = copy(r.circuit.wires || []), labelsIn = state.words ? copy(r.circuit.labels || []).filter(function (l) { return l && l.text; }) : [];
+    var wiresIn = copy(r.circuit.wires || []), labelsIn = state.words ? copy(r.circuit.labels || []).filter(function (l) { return l && String(l.text == null ? '' : l.text).trim(); }) : [];
     r.circuit.components.forEach(function (c) { recordSrc(c, shot); });
     labelsIn.forEach(function (l) { recordSrc(l, shot, labelKey(l.text)); delete l.px; delete l.py; });
     if (opts.chat) {
@@ -2830,7 +2830,7 @@
     saveRecent();   // the drawing on screen goes into the list before it is replaced
     if (state.frozen) retake();   // the frozen photo belongs to the drawing being replaced
     if (CAM.stillWait) { clearTimeout(CAM.stillWait.timer); CAM.stillWait = null; }   // a freeze still waiting for its picture is called off
-    state.circuit = copy(item.circuit); state.original = copy(item.circuit); state.title = item.title; state.drawId = item.id; state.reopened = true;
+    state.circuit = ScanMath.dropEmptyLabels(copy(item.circuit)); state.original = ScanMath.dropEmptyLabels(copy(item.circuit)); state.title = item.title; state.drawId = item.id; state.reopened = true;
     state.sel = null; state.wiring = null; state.readAt = item.at; state.scans = 1; state.layout = null; state.src = {};
     state.chat = []; renderChat(); els.tags.innerHTML = ''; LV.scanned = null; clearDesc();
     if (item.notes) { state.description = item.notes.description || ''; state.question = item.notes.question || ''; state.answer = item.notes.answer || ''; }
@@ -3227,7 +3227,23 @@
     else if (s.kind === 'label') $$('g.free', els.paper).forEach(function (g) { if (Number(g.getAttribute('data-l')) === s.i) g.classList.add('sel'); });
     else $$('polyline.wire', els.paper).forEach(function (p) { if (Number(p.getAttribute('data-w')) === s.i) p.classList.add('sel'); });
   }
-  function select(sel) { state.sel = sel; applySelection(); renderInspector(); paperLabel(); }
+  function select(sel) {
+    var was = state.sel; state.sel = sel;
+    if (was && was.kind === 'label' && !(sel && sel.kind === 'label' && sel.i === was.i)) dropEmptyLabelsNow();   // leaving a label
+    applySelection(); renderInspector(); paperLabel();
+  }
+  // A label whose text was cleared can't be seen or clicked again, so it goes when you leave it (#137). Its last
+  // text is what one undo brings back: while the text is empty no history entry is made (popText's input handler).
+  function dropEmptyLabelsNow() {
+    if (!state.circuit) return false;
+    var had = labels(), next = ScanMath.dropEmptyLabels(state.circuit).labels;
+    if (next.length === had.length) return false;
+    var cur = state.sel && state.sel.kind === 'label' ? had[state.sel.i] : null, j = cur ? next.indexOf(cur) : -1;
+    state.circuit.labels = next;
+    if (cur) state.sel = j >= 0 ? { kind: 'label', i: j } : null;   // the selection follows its label, or goes with it
+    changed('label-drop');
+    return true;
+  }
   // ---------- choosing parts from the keyboard (public/partnav.js)
   // On a frozen drawing, [ and ] select the part before or after the selected one in reading order, and Enter selects
   // the part that has focus (parts.js lets Tab and the arrows reach them). The selected part also takes focus, so its
@@ -3255,6 +3271,9 @@
       e.preventDefault(); select({ kind: 'comp', id: g.getAttribute('data-id') });
     }
   }
+  // What each field shows. A field being typed in is not rewritten, unless the selection has moved to another part or
+  // label meanwhile (a click on the drawing can leave the focus in the field): then it shows that one's text (#200).
+  var FIELD_FOR = { id: null, value: null, text: null };
   function renderInspector() {
     var s = state.sel, comp = s && s.kind === 'comp' ? findComp(s.id) : null, wire = s && s.kind === 'wire' ? wires()[s.i] : null, label = s && s.kind === 'label' ? labels()[s.i] : null;
     els.inspLabel.hidden = !label;
@@ -3268,15 +3287,17 @@
     if (comp) {
       fillTypeOptions(els.popType, comp.type);
       els.popType.value = comp.type;
-      if (document.activeElement !== els.popId) els.popId.value = comp.id;
-      if (document.activeElement !== els.popValue) els.popValue.value = comp.value || '';
+      if (document.activeElement !== els.popId || FIELD_FOR.id !== comp) els.popId.value = comp.id;
+      if (document.activeElement !== els.popValue || FIELD_FOR.value !== comp) els.popValue.value = comp.value || '';
+      FIELD_FOR.id = FIELD_FOR.value = comp;
       els.popRole.textContent = comp.role || ''; els.popRole.hidden = !comp.role;
       els.popUnsure.hidden = !comp.unclear; if (comp.unclear) els.popUnsureText.textContent = comp.unclear;
       els.popUnsure.classList.toggle('ours', ScanMath.isOurNote(comp));   // our checks' notes say "Check:", the model's "Check on the paper:"
     } else if (wire) {
       els.wireLabel.textContent = wire.from + ' → ' + wire.to;
     } else if (label) {
-      if (document.activeElement !== els.popText) els.popText.value = label.text || '';
+      if (document.activeElement !== els.popText || FIELD_FOR.text !== label) els.popText.value = label.text || '';
+      FIELD_FOR.text = label;
       els.popSize.value = Number(label.size) >= 1.5 ? '2' : Number(label.size) > 0 && Number(label.size) < 0.85 ? '0.7' : '1';
     } else {
       els.inspHint.textContent = comps().length ? 'Nothing selected.' : 'Add a part to start.';
@@ -3372,15 +3393,57 @@
 
     // inspector
     els.popType.addEventListener('change', function () { var c = state.sel && findComp(state.sel.id); if (c) { c.type = els.popType.value; changed(); } });
+    // Enter in the Value, Id or Text field commits and gives focus back to the drawing (the selected part, or the
+    // drawing itself), so R, Delete and the arrows act on the part again; Escape in Value or Id puts back what the
+    // field had when it got focus, with no undo entry left by the typing (#139). public/editkeys.js: fieldKeyFor.
+    var FIELD = null;   // { el, value, unclear, id, histAt, histSnap } when a field got focus
+    [els.popValue, els.popId, els.popText].forEach(function (el) {
+      el.addEventListener('focus', function () {
+        var c = state.sel && state.sel.kind === 'comp' ? findComp(state.sel.id) : null;
+        FIELD = { el: el, value: el.value, unclear: c ? c.unclear : '', id: c ? c.id : null, histAt: HIST.i, histSnap: HIST.stack[HIST.i] };
+      });
+      el.addEventListener('keydown', function (e) {
+        var act = EditKeys.fieldKeyFor(e); if (!act) return;
+        if (act === 'cancel' && el === els.popText) return;   // a label's text has no "before" to go back to: Esc does nothing here
+        e.preventDefault(); e.stopPropagation();
+        if (act === 'cancel') fieldCancel(el);
+        el.blur();   // commits: Id's rename runs on change, an emptied label goes on blur (#137)
+        fieldFocusBack();
+        setTimeout(fieldFocusBack, 0);   // a redraw (a rename, a value put back) makes its parts focusable just after this
+      });
+    });
+    function fieldCancel(el) {
+      var f = FIELD; if (!f || f.el !== el) return;
+      el.value = f.value;   // for Id, the rename on change then sees no change
+      if (el !== els.popValue) return;
+      var c = f.id != null ? findComp(f.id) : null; if (!c || (c.value || '') === f.value) return;
+      c.value = f.value; c.unclear = f.unclear;
+      // the entries the typing made go, so undo goes to what was there before the field was used
+      if (HIST.i > f.histAt && HIST.stack[f.histAt] === f.histSnap) { HIST.stack.length = f.histAt + 1; HIST.i = f.histAt; HIST.key = ''; }
+      recheckNotes(); renderPaper(); renderMeta(); renderInspector(); saveRecentSoon();
+      histPush();   // adds nothing when the circuit is back to the entry it had
+    }
+    function fieldFocusBack() {
+      var s = state.sel, at = document.activeElement;
+      if (at && at !== els.paper && at !== document.body && !(at.closest && at.closest('g.comp'))) return;   // focus has gone elsewhere since: leave it
+      if (s && s.kind === 'comp') { focusPart(s.id); if (document.activeElement && document.activeElement.closest && document.activeElement.closest('g.comp')) return; }
+      els.paper.focus({ preventScroll: true });
+    }
     els.popValue.addEventListener('input', function () { var c = state.sel && findComp(state.sel.id); if (c) { var had = c.unclear; c.value = els.popValue.value; if (c.unclear && !ScanMath.isOurNote(c)) c.unclear = ''; changed('value:' + c.id); if (had || c.unclear) renderInspector(); } });   // a value typed in is checked
     els.popSure.addEventListener('click', function () { var c = state.sel && findComp(state.sel.id); if (c) { c.unclear = ''; delete c.unclearBy; c.sureValue = c.value || ''; renderInspector(); changed(); toast(c.id + ' checked'); } });
     els.popId.addEventListener('change', function () { var c = state.sel && findComp(state.sel.id); if (c) renameComp(c, els.popId.value); });
-    els.popId.addEventListener('keydown', function (e) { if (e.key === 'Enter') { e.preventDefault(); els.popId.blur(); } });
     els.popRotate.addEventListener('click', rotateSelected);
     els.popDelete.addEventListener('click', deleteSelection);
     els.wireDelete.addEventListener('click', deleteSelection);
-    els.popText.addEventListener('input', function () { var l = state.sel && state.sel.kind === 'label' && labels()[state.sel.i]; if (l) { l.text = els.popText.value; changed('label:' + state.sel.i); } });
-    els.popText.addEventListener('keydown', function (e) { if (e.key === 'Enter') { e.preventDefault(); els.popText.blur(); } });
+    els.popText.addEventListener('input', function () {
+      var l = state.sel && state.sel.kind === 'label' && labels()[state.sel.i]; if (!l) return;
+      l.text = els.popText.value;
+      if (l.text.trim()) changed('label:' + state.sel.i);
+      else { renderPaper(); renderMeta(); }   // empty for now: no history entry, so undo after it is dropped brings its text back
+    });
+    function leaveText() { if (dropEmptyLabelsNow()) { applySelection(); renderInspector(); paperLabel(); } }
+    els.popText.addEventListener('change', leaveText);
+    els.popText.addEventListener('blur', leaveText);
     els.popSize.addEventListener('change', function () { var l = state.sel && state.sel.kind === 'label' && labels()[state.sel.i]; if (l) { l.size = Number(els.popSize.value) || 1; changed(); } });
     els.labelDelete.addEventListener('click', deleteSelection);
 

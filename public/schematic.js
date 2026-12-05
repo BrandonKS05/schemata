@@ -35,7 +35,9 @@
     supply: { 1: { x: 0, y: 0, d: 's' } }, supply_bar: { 1: { x: 0, y: 0, d: 's' } }, supply_circle: { 1: { x: 0, y: 0, d: 's' } }, supply_arrow: { 1: { x: 0, y: 0, d: 's' } },
   };
   var TYPE_ALIASES = {
-    opamp: { '1': 'inn', '2': 'inp', '3': 'out', '4': 'vp', '5': 'vn', '+': 'inp', '-': 'inn', '−': 'inn', 'in+': 'inp', 'in-': 'inn', 'in−': 'inn', plus: 'inp', minus: 'inn', noninverting: 'inp', inverting: 'inn', output: 'out', o: 'out', 'v+': 'vp', 'v-': 'vn', vcc: 'vp', vee: 'vn', vdd: 'vp', vss: 'vn' },
+    // numbers are the 741 / DIP-8 single op-amp pinout that students build: 2 inverting input, 3 non-inverting, 6 output,
+    // 7 V+, 4 V-. Pins 1 and 5 (offset null) and 8 (NC) are not in the model, so a wire to them is reported as skipped.
+    opamp: { '2': 'inn', '3': 'inp', '6': 'out', '7': 'vp', '4': 'vn', '+': 'inp', '-': 'inn', '−': 'inn', 'in+': 'inp', 'in-': 'inn', 'in−': 'inn', plus: 'inp', minus: 'inn', noninverting: 'inp', inverting: 'inn', output: 'out', o: 'out', 'v+': 'vp', 'v-': 'vn', vcc: 'vp', vee: 'vn', vdd: 'vp', vss: 'vn' },
     npn: { '1': 'b', '2': 'c', '3': 'e', base: 'b', collector: 'c', emitter: 'e' },
     pnp: { '1': 'b', '2': 'c', '3': 'e', base: 'b', collector: 'c', emitter: 'e' },
     nmos: { '1': 'g', '2': 'd', '3': 's', gate: 'g', drain: 'd', source: 's' },

@@ -308,8 +308,22 @@ module.exports = async (req, res) => {
   const finishCutOff = (text) => {
     const message = cutMessage, meta = { truncated: true, model: message.model, ms: Date.now() - started, usage: usageOf(message) };
     const field = (name) => (new JsonStringTap(name).feed(text) || '').trim();
-    if (want === 'chat') return finish(200, { reply: field('reply'), changed: false, result: null, note: CUT_OFF, ...meta });
-    if (want === 'describe') return finish(200, { description: field('description'), question: field('question'), answer: field('answer'), note: CUT_OFF, ...meta });
+    // cut before a word: the sentence itself is what the user reads, never an empty answer
+    if (want === 'chat') return finish(200, { reply: field('reply') || CUT_OFF, changed: false, result: null, note: CUT_OFF, ...meta });
+    if (want === 'describe') {
+      const d = { description: field('description'), question: field('question'), answer: field('answer') };
+      if (!d.description && !d.question && !d.answer) d.description = CUT_OFF;
+      return finish(200, { ...d, note: CUT_OFF, ...meta });
+    }
+    // the user's own circuit is never replaced by a fragment: read verbatim (corrected), it is kept as the normal path
+    // keeps it; an edit (fixing) or a live merge (prior) would replace it whole, so a cut-off one changes nothing
+    if (corrected) {
+      const result = normalize({ kind: field('kind') || 'schematic', title: field('title'), circuit: { components: [], wires: [], labels: [] } });
+      result.circuit = JSON.parse(corrected);
+      return finish(200, { result, note: 'The read was cut off before it finished: your circuit is kept as it was.', served_by_fallback: false, ...meta });
+    }
+    if (fixing) return finish(502, { error: 'The change was cut off before it finished, so your circuit is unchanged. Ask for a smaller change.' });
+    if (prior) return finish(502, { error: 'The analysis was cut off before it finished, so the circuit so far is unchanged. Try a closer shot of a smaller part of the circuit.' });
     const components = new JsonArrayTap('components').feed(text).map((c) => (lean && isObject(c) ? { x: 50, y: 50, notes: '', ...c } : c)).filter((c) => normComponent(c));
     if (!components.length) return finish(502, { error: 'The analysis was cut off before it finished. Try a closer shot of a smaller part of the circuit.' });
     const wires = new JsonArrayTap('wires').feed(text).filter(isWire).map((w) => (lean ? { via: [], ...w } : w));

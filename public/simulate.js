@@ -668,6 +668,9 @@
         r.region = e.sat ? 'saturated' : 'linear';
         if (e.sat) warnings.push(e.id + ' is saturated at its ' + (e.sat > 0 ? '+' : '−') + ' rail (' + format(V[n[0]], 'V') + '): the circuit asks for more than the supply can give');
         else if (top == null && bot == null && Math.abs(V[n[0]]) > 15) warnings.push(e.id + ' output is ' + format(V[n[0]], 'V') + ': a real op-amp would saturate near its supply (draw its supply pins to simulate that)');
+        // one supply pin wired: the output is held on that side only, so heading for the other it runs away unclipped
+        else if (top != null && bot == null && V[n[0]] < -15) warnings.push(e.id + ' output is ' + format(V[n[0]], 'V') + ': its negative supply pin (vn, V−) is not wired, so nothing limits it on that side; a real op-amp would saturate near its − supply (wire vn to simulate that)');
+        else if (bot != null && top == null && V[n[0]] > 15) warnings.push(e.id + ' output is ' + format(V[n[0]], 'V') + ': its positive supply pin (vp, V+) is not wired, so nothing limits it on that side; a real op-amp would saturate near its + supply (wire vp to simulate that)');
       } else {
         var v = e.kind === 'V' && e.rail ? V[n[0]] : e._leak ? 0 : V[n[0]] - V[n[1]];   // a resistor with only the leak through it
         var i = pinI[e.id + '.' + e.pins[0]] || 0;

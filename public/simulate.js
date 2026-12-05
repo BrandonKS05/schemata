@@ -70,6 +70,7 @@
     }
   }
 
+  var NUM_AC = '(\\d*\\.?\\d+(?:e[+-]?\\d+)?)';
   // Is a switch drawn open? Its value or notes say "open", "off" or "drawn open" (any case), and not also "closed" or
   // "on" ("on/off" is a description, not a state). With no state written it is closed, as before. The simulation
   // starts there; a hand toggle (opts.switches[id]: true open, false closed) wins.
@@ -246,6 +247,24 @@
       if (v === 0 || (what !== 'V' && v < 0)) { assumptions.push(p.id + ': “' + String(p.value).trim() + '” is not a usable value, assumed ' + format(fallback, what)); return fallback; }
       return v;
     }
+    // An AC source's amplitude and frequency. The amplitude is a volts figure only ("5V", "10 Vpp" is 5 V, "120 Vrms"
+    // is its 169.7 V peak), the frequency a hertz figure only ("60Hz", "1.5 kHz", "2 MHz"), in either order; a number
+    // with no unit is neither. What is missing is 1 V or 1 kHz, each with a note.
+    function acSource(p) {
+      var text = String(p.value == null ? '' : p.value).trim(), amp = 1, freq = 1e3;
+      var f = new RegExp(NUM_AC + '\\s*(meg|[kKMG])?\\s*hz\\b', 'i').exec(text);
+      var fv = f && +f[1] * (f[2] ? (/^meg$/i.test(f[2]) ? 1e6 : PREFIX[f[2]] != null ? PREFIX[f[2]] : PREFIX[f[2].toLowerCase()]) : 1);
+      if (fv > 0 && isFinite(fv)) freq = fv;
+      else if (text) assumptions.push(p.id + ': no usable frequency in “' + text + '” (a figure in Hz), assumed 1 kHz');
+      var v = new RegExp(NUM_AC + '\\s*([mkKuµμ])?\\s*v(?:\\s*(pp|p-p|rms|pk|peak|p|ac))?(?![a-z])', 'i').exec(text);
+      var vv = v && +v[1] * (v[2] ? PREFIX[v[2]] != null ? PREFIX[v[2]] : PREFIX[v[2].toLowerCase()] : 1), kind = v && (v[3] || '').toLowerCase();
+      if (!text) assumptions.push(p.id + ': no value, assumed 1 V');
+      else if (!(vv > 0 && isFinite(vv))) assumptions.push(p.id + ': no usable amplitude in “' + text + '” (a figure in volts), assumed 1 V');
+      else if (kind === 'rms') { amp = vv * Math.SQRT2; assumptions.push(p.id + ': ' + format(vv, 'V') + ' rms is a ' + format(amp, 'V') + ' peak'); }
+      else if (kind === 'pp' || kind === 'p-p') { amp = vv / 2; assumptions.push(p.id + ': ' + format(vv, 'V') + ' peak-to-peak is a ' + format(amp, 'V') + ' amplitude'); }
+      else amp = vv;
+      return { amp: amp, freq: freq };
+    }
     // a power rating written with the value ("1W 10", "10 1/2W", "250mW 1k"): watts, or null when none is readable
     function rating(p) { var w = parseValue(p.value, 'W'); return w > 0 ? w : null; }
     parts.forEach(function (p) {
@@ -302,7 +321,8 @@
           break;
         case 'ac_source':
           a = pin(p, '1'); b = pin(p, '2');
-          els.push({ kind: 'V', id: p.id, nodes: [a, b], v: 0, ac: usable(p, 'V', 1, 'V'), pins: ['1', '2'], source: true });
+          var wave = acSource(p);
+          els.push({ kind: 'V', id: p.id, nodes: [a, b], v: 0, ac: wave.amp, freq: wave.freq, pins: ['1', '2'], source: true });
           assumptions.push(p.id + ': an AC source is 0 V at DC');
           break;
         case 'current_source':
@@ -808,7 +828,7 @@
         case 'I': lines.push(ref('I', e.id) + ' ' + nn(n[0]) + ' ' + nn(n[1]) + ' DC ' + spiceNum(e.i)); break;
         case 'V':
           if (e.l) lines.push(ref('L', e.id) + ' ' + nn(n[0]) + ' ' + nn(n[1]) + ' ' + spiceNum(e.l));
-          else if (e.ac != null) lines.push(ref('V', e.id) + ' ' + nn(n[0]) + ' ' + nn(n[1]) + ' DC 0 AC ' + spiceNum(e.ac) + ' SIN(0 ' + spiceNum(e.ac) + ' 1k)');
+          else if (e.ac != null) lines.push(ref('V', e.id) + ' ' + nn(n[0]) + ' ' + nn(n[1]) + ' DC 0 AC ' + spiceNum(e.ac) + ' SIN(0 ' + spiceNum(e.ac) + ' ' + spiceNum(e.freq || 1e3) + ')');
           else if (e.short) { var vn = ref('V', e.id); lines.push(vn + ' ' + nn(n[0]) + ' ' + nn(n[1]) + ' DC 0 ; ' + ({ switch: 'closed switch', ammeter: 'ammeter (reads I(' + vn + '))', fuse: 'fuse' }[e.type] || 'short')); }
           else lines.push(ref('V', e.id) + ' ' + nn(n[0]) + ' ' + nn(n[1]) + ' DC ' + spiceNum(e.v));
           break;

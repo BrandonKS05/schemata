@@ -136,7 +136,7 @@
         c.width = W; c.height = H + (lines.length ? pad + lines.length * lh + Math.round(pad * 0.6) : 0);
         var ctx = c.getContext('2d'); ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, c.width, c.height); ctx.drawImage(img, 0, 0, W, H);
         if (lines.length) {
-          ctx.fillStyle = '#403b36'; ctx.font = fs + 'px ' + PNG_FONT; ctx.textBaseline = 'top';
+          ctx.fillStyle = '#514941'; ctx.font = fs + 'px ' + PNG_FONT; ctx.textBaseline = 'top';
           lines.forEach(function (ln, i) { ctx.fillText(ln, pad, H + pad + i * lh); });
         }
         URL.revokeObjectURL(url);
@@ -1276,7 +1276,7 @@
 
   // ---------- live trace: the ink the reader sees glows over the camera; a ring marks each part
   // the moment the model names it.
-  var GLOW = [216, 174, 130], GHOST_MS = 1200;
+  var GLOW = [147, 168, 255], GHOST_MS = 1200;
   var TR = { tracer: null, procW: 448, work: document.createElement('canvas'), skel: document.createElement('canvas'),
              glow: document.createElement('canvas'), paperGhost: document.createElement('canvas'), ctx: null, gctx: null, map: null,
              computed: -1e9, frozenOk: false, wasBusy: false, busySince: 0 };
@@ -1310,7 +1310,7 @@
     TR.feat = TR.tracer.features(170);
     if (performance.now() - t0 > 45 && TR.procW > 320) TR.procW = 320;   // keep the page smooth on a slow pass
     TR.sctx.putImageData(TR.tracer.image(GLOW, 1, null), 0, 0);
-    if (TR.paperGhost.isConnected) TR.pctx.putImageData(TR.tracer.image([120, 88, 62], 1, null), 0, 0);
+    if (TR.paperGhost.isConnected) TR.pctx.putImageData(TR.tracer.image([81, 73, 65], 1, null), 0, 0);
     // the glow layer at screen size, placed exactly where the frame is drawn (object-fit: cover or contain)
     if (els.overlay.width !== bw || els.overlay.height !== bh) { els.overlay.width = bw; els.overlay.height = bh; TR.ctx = null; }
     if (TR.glow.width !== bw || TR.glow.height !== bh) { TR.glow.width = bw; TR.glow.height = bh; TR.gctx = null; }
@@ -1320,7 +1320,7 @@
     g.clearRect(0, 0, bw, bh);
     if (!TR.tracer.count) return;
     g.save();
-    g.shadowColor = 'rgba(216,174,130,.85)'; g.shadowBlur = 5 * dpr; g.globalAlpha = .9; g.drawImage(TR.skel, TR.map.ox, TR.map.oy, dw, dh);
+    g.shadowColor = 'rgba(147,168,255,.85)'; g.shadowBlur = 5 * dpr; g.globalAlpha = .9; g.drawImage(TR.skel, TR.map.ox, TR.map.oy, dw, dh);
     g.shadowBlur = 0; g.globalAlpha = 1; g.drawImage(TR.skel, TR.map.ox, TR.map.oy, dw, dh);
     g.restore();
   }
@@ -1351,7 +1351,7 @@
                hl: null, model: '', speed: '', title: '', near: {}, miniTimer: 0, last: 0 };
   var LIVE_SKEL_MS = 1100, LIVE_HOT_MS = 380;
   // the colour and opacity each kind of mark settles to: 1 the skeleton, 2 a confirmed wire, 3 a part's symbol
-  var LIVE_RGB = { 1: [216, 174, 130, 125], 2: [226, 160, 98, 255], 3: [255, 228, 196, 255] };
+  var LIVE_RGB = { 1: [147, 168, 255, 125], 2: [175, 190, 255, 255], 3: [228, 233, 228, 255] };
   // A copy of the tracer's skeleton of the frame being read, kept until the model's answer is in.
   function inkSnap() {
     var tr = TR.tracer; if (!tr || !tr.count) return null;
@@ -1680,27 +1680,27 @@
       ctx.rect(m.ox + b.x0 * m.dw, m.oy + b.y0 * m.dh, (b.x1 - b.x0) * m.dw, (b.y1 - b.y0) * m.dh); ctx.fill('evenodd');
     }
     ctx.imageSmoothingEnabled = true;
-    ctx.shadowColor = 'rgba(236,172,112,.95)'; ctx.shadowBlur = 7 * dpr;
+    ctx.shadowColor = 'rgba(147,168,255,.95)'; ctx.shadowBlur = 7 * dpr;
     ctx.drawImage(LIVE.cv, m.ox, m.oy, m.dw, m.dh);
     ctx.shadowBlur = 0; ctx.drawImage(LIVE.cv, m.ox, m.oy, m.dw, m.dh);
     if (LIVE.on) {
       var sk = LIVE.sk;
       if (!sk.done && b) {   // the front of the growing skeleton
         var fx = m.ox + clamp(sk.t / LIVE.W, b.x0, b.x1) * m.dw, y0 = m.oy + b.y0 * m.dh, y1 = m.oy + b.y1 * m.dh;
-        var g = ctx.createLinearGradient(fx - 26 * dpr, 0, fx, 0); g.addColorStop(0, 'rgba(236,172,112,0)'); g.addColorStop(1, 'rgba(236,172,112,.16)');
+        var g = ctx.createLinearGradient(fx - 26 * dpr, 0, fx, 0); g.addColorStop(0, 'rgba(147,168,255,0)'); g.addColorStop(1, 'rgba(147,168,255,.16)');
         ctx.fillStyle = g; ctx.fillRect(fx - 26 * dpr, y0, 26 * dpr, y1 - y0);
-        ctx.fillStyle = 'rgba(255,236,214,.55)'; ctx.fillRect(fx, y0, Math.max(1, dpr), y1 - y0);
+        ctx.fillStyle = 'rgba(228,233,228,.55)'; ctx.fillRect(fx, y0, Math.max(1, dpr), y1 - y0);
       }
       LIVE.strokes.forEach(function (st) {   // the tip of each wire being drawn
         if (!st.tip || !st.n) return;
         var p = st.px[st.n - 1], x = m.ox + ((p % LIVE.W) + .5) / LIVE.W * m.dw, y = m.oy + (((p / LIVE.W) | 0) + .5) / LIVE.H * m.dh;
-        ctx.shadowColor = 'rgba(255,220,180,1)'; ctx.shadowBlur = 12 * dpr;
-        ctx.beginPath(); ctx.arc(x, y, 3.2 * dpr, 0, Math.PI * 2); ctx.fillStyle = '#fff4e6'; ctx.fill(); ctx.shadowBlur = 0;
+        ctx.shadowColor = 'rgba(228,233,228,1)'; ctx.shadowBlur = 12 * dpr;
+        ctx.beginPath(); ctx.arc(x, y, 3.2 * dpr, 0, Math.PI * 2); ctx.fillStyle = '#E4E9E4'; ctx.fill(); ctx.shadowBlur = 0;
       });
       var c = LIVE.hl && LIVE.byId[LIVE.hl];
       if (c && placed(c)) {   // the part under the pointer
         var hx = m.ox + Number(c.px) * m.dw, hy = m.oy + Number(c.py) * m.dh, r = (complexPart(c) ? 0.075 : 0.055) * m.dw;
-        ctx.strokeStyle = 'rgba(255,228,196,.9)'; ctx.lineWidth = 1.5 * dpr; ctx.setLineDash([5 * dpr, 4 * dpr]);
+        ctx.strokeStyle = 'rgba(228,233,228,.9)'; ctx.lineWidth = 1.5 * dpr; ctx.setLineDash([5 * dpr, 4 * dpr]);
         ctx.beginPath(); ctx.arc(hx, hy, r, 0, Math.PI * 2); ctx.stroke(); ctx.setLineDash([]);
       }
     }
@@ -1902,13 +1902,13 @@
     ctx.save();
     ctx.globalAlpha = INK.on ? 1 : INK.fade;
     ctx.imageSmoothingEnabled = true;
-    ctx.shadowColor = 'rgba(196,140,92,.9)'; ctx.shadowBlur = 6 * dpr;
+    ctx.shadowColor = 'rgba(147,168,255,.9)'; ctx.shadowBlur = 6 * dpr;
     ctx.drawImage(INK.cv, m.ox, m.oy, m.dw, m.dh);
     ctx.shadowBlur = 0; ctx.drawImage(INK.cv, m.ox, m.oy, m.dw, m.dh);
     if (INK.on && INK.head) {   // the tip
       var x = m.ox + (INK.head[0] + .5) / INK.W * m.dw, y = m.oy + (INK.head[1] + .5) / INK.H * m.dh;
-      ctx.shadowColor = 'rgba(255,220,180,1)'; ctx.shadowBlur = 12 * dpr;
-      ctx.beginPath(); ctx.arc(x, y, 3.5 * dpr, 0, Math.PI * 2); ctx.fillStyle = '#fff4e6'; ctx.fill();
+      ctx.shadowColor = 'rgba(228,233,228,1)'; ctx.shadowBlur = 12 * dpr;
+      ctx.beginPath(); ctx.arc(x, y, 3.5 * dpr, 0, Math.PI * 2); ctx.fillStyle = '#E4E9E4'; ctx.fill();
     }
     ctx.restore();
   }
@@ -1965,7 +1965,7 @@
     if (FLY.W !== W || FLY.H !== H) { FLY.W = W; FLY.H = H; cv.width = Math.round(W * dpr); cv.height = Math.round(H * dpr); FLY.ctx = null; }
     var ctx = FLY.ctx || (FLY.ctx = cv.getContext('2d'));
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0); ctx.clearRect(0, 0, W, H);
-    var GO = 480, END = 1150, glow = themeRgb('--glow-rgb', '216,174,130');   // the theme's accent glow (style.css)
+    var GO = 480, END = 1150, glow = themeRgb('--glow-rgb', '147,168,255');   // the theme's accent glow (style.css)
     FLY.items = FLY.items.filter(function (it) { return ts - it.t0 < END; });
     FLY.items.forEach(function (it) {
       var age = Math.max(0, ts - it.t0), k = clamp(age / GO, 0, 1), e = 1 - Math.pow(1 - k, 3), fade = age < GO ? 1 : 1 - (age - GO) / (END - GO);
@@ -1976,7 +1976,7 @@
       ctx.strokeStyle = 'rgba(' + glow + ',' + (0.85 * fade).toFixed(3) + ')'; ctx.lineWidth = 1.5; ctx.stroke();
       var h = pt(e);
       ctx.save(); ctx.shadowColor = 'rgb(' + glow + ')'; ctx.shadowBlur = 10;
-      ctx.beginPath(); ctx.arc(h[0], h[1], 3.2, 0, Math.PI * 2); ctx.fillStyle = 'rgba(255,244,232,' + fade.toFixed(3) + ')'; ctx.fill(); ctx.restore();
+      ctx.beginPath(); ctx.arc(h[0], h[1], 3.2, 0, Math.PI * 2); ctx.fillStyle = 'rgba(228,233,228,' + fade.toFixed(3) + ')'; ctx.fill(); ctx.restore();
       if (k >= 1) { var r = 6 + 22 * (age - GO) / (END - GO); ctx.beginPath(); ctx.arc(it.x1, it.y1, r, 0, Math.PI * 2); ctx.strokeStyle = 'rgba(' + glow + ',' + (0.8 * fade).toFixed(3) + ')'; ctx.lineWidth = 1.5; ctx.stroke(); }
     });
     FLY.raf = FLY.items.length ? requestAnimationFrame(flyLoop) : 0;
@@ -2344,11 +2344,11 @@
     var a = state.hold ? (LIVE.on ? 0.3 : 0.45) : GATE.ok ? 0.28 + 0.3 * (1 - GATE.left / GATE_MS) : 0.16;   // firmer as the 2 s pass
     var f = state.hold && GATE.flashAt ? (ts - GATE.flashAt) / 700 : 1, flash = f >= 0 && f < 1 ? Math.sin(Math.PI * f) : 0;
     ctx.save();
-    if (flash) { ctx.fillStyle = 'rgba(255,236,214,' + (0.14 * flash).toFixed(3) + ')'; ctx.fillRect(x, y, w, h); }
-    ctx.strokeStyle = 'rgba(214,170,128,' + Math.min(1, a * 0.5 + flash * 0.4).toFixed(3) + ')'; ctx.lineWidth = dpr;
+    if (flash) { ctx.fillStyle = 'rgba(228,233,228,' + (0.14 * flash).toFixed(3) + ')'; ctx.fillRect(x, y, w, h); }
+    ctx.strokeStyle = 'rgba(147,168,255,' + Math.min(1, a * 0.5 + flash * 0.4).toFixed(3) + ')'; ctx.lineWidth = dpr;
     ctx.strokeRect(x + .5, y + .5, w, h);
     var L = Math.min(18 * dpr, w / 4, h / 4);   // corner brackets
-    ctx.strokeStyle = 'rgba(214,170,128,' + Math.min(1, a + flash * 0.4).toFixed(3) + ')'; ctx.lineWidth = 2 * dpr; ctx.lineCap = 'round';
+    ctx.strokeStyle = 'rgba(147,168,255,' + Math.min(1, a + flash * 0.4).toFixed(3) + ')'; ctx.lineWidth = 2 * dpr; ctx.lineCap = 'round';
     ctx.beginPath();
     ctx.moveTo(x, y + L); ctx.lineTo(x, y); ctx.lineTo(x + L, y);
     ctx.moveTo(x + w - L, y); ctx.lineTo(x + w, y); ctx.lineTo(x + w, y + L);
@@ -2387,7 +2387,7 @@
     // one chevron arrow from (x, y) along (ux, uy), drawn dark under amber so it reads on paper and on a dark desk
     var arrow = function (x, y, ux, uy, len) {
       var hx = x + ux * len, hy = y + uy * len, hs = Math.min(len * 0.45, 16 * dpr), px = -uy, py = ux;
-      [['rgba(20,16,12,' + (0.5 * a).toFixed(3) + ')', 7 * dpr], [amber(0.95), 3.2 * dpr]].forEach(function (st) {
+      [['rgba(24,29,27,' + (0.5 * a).toFixed(3) + ')', 7 * dpr], [amber(0.95), 3.2 * dpr]].forEach(function (st) {
         ctx.strokeStyle = st[0]; ctx.lineWidth = st[1];
         ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(hx, hy);
         ctx.moveTo(hx - ux * hs + px * hs * 0.75, hy - uy * hs + py * hs * 0.75); ctx.lineTo(hx, hy); ctx.lineTo(hx - ux * hs - px * hs * 0.75, hy - uy * hs - py * hs * 0.75);
@@ -3274,7 +3274,7 @@
         if (last) { var q = document.createElementNS('http://www.w3.org/2000/svg', 'tspan'); q.setAttribute('class', 'q'); q.textContent = ' ?'; last.appendChild(q); }
       });
     }
-    else if (state.busy && TR.tracer && TR.tracer.count) { els.paper.innerHTML = ''; els.paper.appendChild(TR.paperGhost); TR.pctx.putImageData(TR.tracer.image([120, 88, 62], 1, null), 0, 0); }   // the ink skeleton while the first read is in flight
+    else if (state.busy && TR.tracer && TR.tracer.count) { els.paper.innerHTML = ''; els.paper.appendChild(TR.paperGhost); TR.pctx.putImageData(TR.tracer.image([81, 73, 65], 1, null), 0, 0); }   // the ink skeleton while the first read is in flight
     else { var es = States.emptyFor({ busy: state.busy, circuit: !!state.circuit, live: state.live, noKey: state.noKey, canEdit: state.frozen || !!state.frames }); els.paper.innerHTML = emptyState(es.msg, es.act); }
     if (d && inc) {
       var cls = function (t) { var age = now - t; return age < GHOST_MS ? 'ghost' : age < GHOST_MS + 700 ? 'settle' : ''; };
@@ -3867,7 +3867,7 @@
       extra = pad + lines.length * lh + Math.round(pad * 0.6);
       var esc = function (t) { return String(t).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;'); };
       var text = '<rect x="' + v[0] + '" y="' + y0 + '" width="' + v[2] + '" height="' + extra + '" fill="#ffffff"/>'
-        + '<text fill="#403b36" font-size="' + fs + '">' + lines.map(function (ln, i) {
+        + '<text fill="#514941" font-size="' + fs + '">' + lines.map(function (ln, i) {
           return '<tspan x="' + (v[0] + pad) + '" y="' + (y0 + pad + i * lh + fs) + '">' + esc(ln) + '</tspan>';
         }).join('') + '</text>';
       svg = svg.replace(/viewBox="[^"]+"/, 'viewBox="' + [v[0], v[1], v[2], v[3] + extra].join(' ') + '"')

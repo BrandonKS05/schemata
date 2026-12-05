@@ -81,6 +81,20 @@
   // A transistor's current gain: the number right after β, beta or hFE (any case, then an optional = or :), wherever
   // it is in the label, so the part number ("BC547 hFE=300") is never read as the gain. 100 when there is none, or
   // when it is not a positive number.
+  // Rail names. GND-like names are the ground (VSS is 0 V in CMOS drawings); V-, VEE and VNEG are negative rails. "V-"
+  // ends in a non-word character, so the names are bounded by anything that is not a letter or digit, not by \b.
+  var GROUND_NAME = /^(gnd|agnd|dgnd|ground|com|vss)$/i;
+  var NEG_NAME = /(^|[^a-z0-9])(vee|vneg|v-)(?![a-z0-9])|^-/i;
+  function isGroundPart(p) {   // the ground symbol, or a supply or terminal named like it
+    return p.type === 'ground' || ((isRail(p.type) || p.type === 'terminal') && GROUND_NAME.test(String(p.value == null ? '' : p.value).trim()));
+  }
+  function isRail(type) { return type === 'supply' || type === 'supply_bar' || type === 'supply_circle' || type === 'supply_arrow'; }
+  function railVolts(p) {   // a rail's written voltage, or null when it is only a name
+    var v = parseValue(p.value, 'V');
+    if (v == null) v = parseValue(p.value);
+    return v == null || !isFinite(v) ? null : v;
+  }
+
   function gainGiven(text) {   // the gain written on the part, or null
     // an SI k after the number is thousands ("hFE=1k" is 1000) when it ends the word ("1kHz" is not a gain suffix).
     // Digits after the k make it the decimal point, as in a resistor's 4k7: "1k5" is 1500. A number that already has
@@ -163,7 +177,17 @@
     });
     var railOn = Object.create(null);   // net -> the rail that drives it
     var groundRoots = Object.create(null);
-    parts.forEach(function (p) { if (p.type === 'ground') groundRoots[find(p.id + '.1')] = true; });
+    // a supply or terminal named GND, AGND, DGND, GROUND, COM or VSS is the ground: 0 V and the reference, like the symbol
+    parts.forEach(function (p) {
+      if (isGroundPart(p)) groundRoots[find(p.id + '.1')] = true;
+    });
+    // nets that already have a source (a battery, a voltage source, a rail with a number) or a ground: a rail there that
+    // is only a name ("VCC") is a label on that net, not a second source
+    var driven = Object.create(null);
+    parts.forEach(function (p) {
+      if (p.type === 'battery' || p.type === 'voltage_source' || p.type === 'ac_source') { driven[find(p.id + '.1')] = true; driven[find(p.id + '.2')] = true; }
+      else if (isRail(p.type) && railVolts(p) != null) driven[find(p.id + '.1')] = true;
+    });
 
     var netIndex = Object.create(null), nets = [{ name: 'GND', pins: [] }];
     function net(key) {
@@ -181,6 +205,38 @@
       if (v == null) v = parseValue(p.value);
       if (v == null || !isFinite(v)) { assumptions.push(p.id + ': ' + (p.value ? '“' + p.value + '” is not a number, ' : 'no value, ') + 'assumed ' + format(fallback, what)); return fallback; }
       return v;
+    }
+    // A battery's or voltage source's volts. Written volts win ("9V", "3.3 V", "500mV"); then a cell type, alone or
+    // counted ("AA", "PP3", "CR2032", "2xAA", "4 × AAA"), read as its nominal voltage with a note; then a bare number
+    // ("1.5"). Digits glued to letters are a model number ("LM358", "XY44"), never volts: the fallback, with a note.
+    function sourceVolts(p, fallback) {
+      var text = String(p.value == null ? '' : p.value).trim();
+      var v = parseValue(text, 'V');
+      if (v != null && isFinite(v)) return v;
+      // a count is "2x", "2 ×" or "2 " before a cell that starts with a letter ("2 AA"), so "18650" alone is one cell
+      var m = /^(?:(\d+)\s*[x×]\s*|(\d+)\s+(?=[a-z]))?([a-z0-9]+)$/i.exec(text), cell = m && cellVolts(m[3]);
+      if (cell != null) {
+        var count = m[1] || m[2], n = count ? parseInt(count, 10) : 1, total = n * cell;
+        if (!(n >= 1)) {   // "0xAA": no cells is no battery, not 0 V
+          assumptions.push(p.id + ': “' + text + '” counts no cells, assumed ' + format(fallback, 'V'));
+          return fallback;
+        }
+        assumptions.push(p.id + ': “' + text + '” read as ' + (n > 1 ? n + ' × ' : '') + m[3].toUpperCase() + ' cell' + (n > 1 ? 's' : '') + ' at ' + format(cell, 'V') +
+          (n > 1 ? ' each: ' + format(total, 'V') : ''));
+        return total;
+      }
+      if (!/[a-z]\d|\d[a-z]/i.test(text)) return val(p, null, fallback, 'V');   // a bare number, or nothing usable
+      assumptions.push(p.id + ': “' + text + '” looks like a part number, not volts, assumed ' + format(fallback, 'V'));
+      return fallback;
+    }
+    // nominal cell voltages by type
+    function cellVolts(name) {
+      var k = name.toUpperCase();
+      if (/^(AAA|AA|C|D|LR44|AG13)$/.test(k)) return 1.5;
+      if (/^(PP3|6LR61|9V)$/.test(k)) return 9;
+      if (/^CR\d{4}$/.test(k)) return 3;
+      if (/^(18650|21700|14500)$/.test(k)) return 3.7;
+      return null;
     }
     // a value the simulation cannot do without (a capacitance, an inductance, an AC amplitude): read like val(), and 0
     // (or a negative capacitance or inductance) is no usable value either; each fallback is noted as an assumption
@@ -210,11 +266,14 @@
         }
         case 'lamp': {
           a = pin(p, '1'); b = pin(p, '2');
-          var lv = parseValue(p.value, 'V'), lw = parseValue(p.value, 'W'), lr = parseValue(p.value, 'Ω|ohm');
-          var r = lr != null ? lr : lv != null && lw ? lv * lv / lw : null;
+          var lv = parseValue(p.value, 'V'), lw = parseValue(p.value, 'W'), lr = parseValue(p.value, 'Ω|ohm'), la = parseValue(p.value, 'A');
+          // its resistance: written ohms; else V and W (W wins over A when all three are written); else V and A ("6V 0.3A")
+          var r = lr != null ? lr : lv != null && lw ? lv * lv / lw : lv && la ? lv / la : null;
+          // its rating: written watts, or V × A
+          var lampRating = lw > 0 ? lw : lr == null && lv && la ? Math.abs(lv * la) : null;
           if (r == null) { r = 100; assumptions.push(p.id + ': lamp taken as 100 Ω'); }
-          // a lamp is limited by its own written wattage, never by a resistor's ¼ W
-          els.push({ kind: 'R', id: p.id, nodes: [a, b], r: Math.max(1e-3, Math.abs(r)), pins: ['1', '2'], lamp: true, rating: lw > 0 ? lw : null });
+          // a lamp is limited by its own rating, never by a resistor's ¼ W
+          els.push({ kind: 'R', id: p.id, nodes: [a, b], r: Math.max(1e-3, Math.abs(r)), pins: ['1', '2'], lamp: true, rating: lampRating });
           break;
         }
         case 'voltmeter':
@@ -239,7 +298,7 @@
           break;
         case 'battery': case 'voltage_source':
           a = pin(p, '1'); b = pin(p, '2');
-          els.push({ kind: 'V', id: p.id, nodes: [a, b], v: val(p, 'V', t === 'battery' ? 9 : 5, 'V'), pins: ['1', '2'], source: true });
+          els.push({ kind: 'V', id: p.id, nodes: [a, b], v: sourceVolts(p, t === 'battery' ? 9 : 5), pins: ['1', '2'], source: true });
           break;
         case 'ac_source':
           a = pin(p, '1'); b = pin(p, '2');
@@ -252,10 +311,15 @@
           break;
         case 'supply': case 'supply_bar': case 'supply_circle': case 'supply_arrow': {
           a = pin(p, '1');
-          var v = parseValue(p.value, 'V');
-          if (v == null) v = parseValue(p.value);
+          var name = String(p.value == null ? '' : p.value).trim();
+          if (GROUND_NAME.test(name)) break;   // the ground, joined to the reference above
+          var v = railVolts(p);
+          if (v == null && name && (a === 0 || driven[find(p.id + '.1')])) {
+            els.push({ kind: 'label', id: p.id, nodes: [a, 0], pins: ['1'], name: name });   // a name on a net that has its source
+            break;
+          }
           if (v == null) {
-            v = /\b(vee|vss|v-|vneg)\b|^-/i.test(String(p.value).trim()) ? -5 : 5;
+            v = NEG_NAME.test(name) ? -5 : 5;
             assumptions.push(p.id + ': rail “' + (p.value || p.id) + '” taken as ' + format(v, 'V'));
           }
           // one rail drives a net: more symbols of the same rail are the same point, not sources in parallel
@@ -334,7 +398,8 @@
     nets.forEach(function (n, i) { if (i && !n.name) n.name = 'N' + (++count); });
 
     // No ground drawn: measure from the - side of the first source.
-    var grounds = parts.filter(function (p) { return p.type === 'ground'; }), hasGround = grounds.length > 0, refNet = 0;
+    // a GND, COM or VSS rail is a ground drawn, like the symbol (#212)
+    var grounds = parts.filter(isGroundPart), hasGround = grounds.length > 0, refNet = 0;
     var src = els.filter(function (e) { return e.kind === 'V' && e.source && !e.rail; })[0] || els.filter(function (e) { return e.kind === 'I'; })[0];
     var warnings = [];
     // A ground drawn but with no DC path to any source (wired to nothing, or only to parts off the circuit) would
@@ -692,8 +757,9 @@
     if (!isFinite(v)) return '0';
     var a = Math.abs(v), units = [[1e9, 'G'], [1e6, 'Meg'], [1e3, 'k'], [1, ''], [1e-3, 'm'], [1e-6, 'u'], [1e-9, 'n'], [1e-12, 'p']];
     if (a === 0) return '0';
-    for (var i = 0; i < units.length; i++) if (a >= units[i][0] * 0.9995) return +(v / units[i][0]).toPrecision(4) + units[i][1];
-    return v.toExponential(3);
+    // 6 significant digits, so the deck simulates the value the app solved with (12345 is 12.345k, not 12.35k)
+    for (var i = 0; i < units.length; i++) if (a >= units[i][0] * 0.9999995) return +(v / units[i][0]).toPrecision(6) + units[i][1];
+    return v.toExponential(5);
   }
   function toSpice(drawn, title, opts) {
     var net = build(drawn, opts), names = net.nets.map(function (n, i) {
@@ -738,6 +804,7 @@
         case 'meter': lines.push('* ' + e.id + ': voltmeter across ' + nn(n[0]) + ' and ' + nn(n[1]) + ' (print V(' + nn(n[0]) + ',' + nn(n[1]) + '))'); break;
         case 'open': lines.push('* ' + e.id + ': open switch between ' + nn(n[0]) + ' and ' + nn(n[1])); break;
         case 'rail': lines.push('* ' + e.id + ': the same rail as ' + e.of + ' (node ' + nn(n[0]) + ')'); break;
+        case 'label': lines.push('* ' + e.id + ': rail label (node ' + nn(n[0]) + ')'); break;
         case 'I': lines.push(ref('I', e.id) + ' ' + nn(n[0]) + ' ' + nn(n[1]) + ' DC ' + spiceNum(e.i)); break;
         case 'V':
           if (e.l) lines.push(ref('L', e.id) + ' ' + nn(n[0]) + ' ' + nn(n[1]) + ' ' + spiceNum(e.l));
@@ -783,7 +850,9 @@
     lines.push('', '.op');
     if (net.els.some(function (e) { return e.ac != null; })) lines.push('.ac dec 20 10 1Meg');
     lines.push('.end', '');
-    return lines.join('\n');
+    // a line break inside a value, an id or a note must not start a line of its own (ngspice reads it as a card): every
+    // line is flattened, CR and LF to a space, so a comment stays one comment
+    return lines.map(function (l) { return String(l).replace(/[ \t]*[\r\n]+[ \t]*/g, ' '); }).join('\n');
   }
 
   global.Simulate = { solve: solve, toSpice: toSpice, parseValue: parseValue, format: format, drawnOpen: drawnOpen };

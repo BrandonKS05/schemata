@@ -298,12 +298,12 @@ main { max-width: 1400px; margin: 0 auto; padding: 16px 18px 0; display: grid; g
 .paper .pins circle { fill: rgba(var(--accent-rgb),.45); stroke: var(--accent-ink); stroke-width: 1.5; cursor: crosshair; }
 .paper .pins circle:hover { fill: rgba(var(--accent-rgb),.95); }
 .paper .pins circle.first { fill: var(--accent-ink); stroke: #fff; }
-.inspector { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 10px 14px; min-height: 48px; border-top: 1px solid var(--line); }
+.inspector { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 10px 14px; min-height: 48px; border-top: 1px solid var(--line); scroll-margin: 16px 0; }   /* scrolled into view with room to spare (#228) */
 .insp-hint { color: var(--muted); font-size: 12.5px; }
 .insp-tools { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .insp-tools label { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--muted); }
-.insp-tools input { width: 110px; }
-#popId { width: 64px; }
+.insp-tools input { width: 110px; min-width: 11ch; }   /* "R_PULL", "4.7 kΩ" stay readable (#228) */
+#popId { width: calc(11ch + 24px); }   /* 11ch of text plus the padding and border (#228) */
 .askbar { display: flex; gap: 8px; padding: 10px 14px; margin: 0; }
 /* the conversation under the schematic: questions get answers, requests for a change change the drawing */
 .chat { border-top: 1px solid var(--line); }
@@ -317,6 +317,8 @@ main { max-width: 1400px; margin: 0 auto; padding: 16px 18px 0; display: grid; g
 .askbar input { flex: 1; min-width: 0; background: var(--bg); border: 1px solid var(--line2); border-radius: 8px; padding: 8px 10px; color: var(--text); font-size: 13px; }
 .askbar input:focus { outline: none; border-color: var(--accent-light); }
 .askbar.busy input, .askbar.busy button { opacity: .6; }
+.ask-reason { margin: -4px 14px 10px; font-size: 12px; color: var(--muted); }
+.sim-table tr.sim-empty td { color: var(--muted); padding: 6px 0; font-style: italic; }
 .error { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 0 12px 12px; padding: 10px 12px; border-radius: 8px; background: rgba(var(--danger-rgb),.1); border: 1px solid rgba(var(--danger-rgb),.35); font-size: 13px; }
 /* What went wrong, said plainly, with the action that helps: Open settings for a key or network trouble, Try again always. */
 .error .err-ic { flex: none; width: 22px; height: 22px; border-radius: 50%; display: grid; place-items: center; background: rgba(var(--danger-rgb),.18); color: var(--danger); font-weight: 700; font-size: 13px; line-height: 1; }
@@ -713,6 +715,11 @@ main.phase-trace .phase-badge, main.phase-trace .vf-zoom { display: none !import
 .desc.stale .desc-text, .desc.stale .desc-qa { opacity: .55; }
 .desc-stale { font-size: 11.5px; color: var(--warn-text); margin-right: auto; margin-left: 10px; }
 .desc-stale[hidden] { display: none; }
+/* a reply or read the token limit cut off: what arrived stays, with this line under it (#258) */
+.cut-note { margin: 6px 0 0; font-size: 12px; color: var(--warn-text); }
+.cut-note[hidden] { display: none; }
+.cut-note::before { content: '⚠ '; }
+.meta .cut-note { margin: 0; font-size: inherit; }
 .panel.result:has(.desc.stale) { overflow: clip; }   /* still clipped to the rounded corners, but the header below can stick */
 .desc.stale .desc-h { position: sticky; top: calc(48px + var(--sat));   /* under the sticky top bar */ z-index: 2; background: var(--panel); box-shadow: 0 6px 12px -8px rgba(var(--scrim-rgb),.45); }
 /* a part named in the notes or the chat: points at the part on the schematic */

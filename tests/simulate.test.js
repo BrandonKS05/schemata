@@ -631,6 +631,33 @@ test('resistors warn exactly as before (guard)', () => {
   assert.deepEqual(ws('5W 10'), []);
 });
 
+// ---- the gain after β / beta / hfe takes an SI suffix: "hFE=1k" is 1000 (#198) ----
+// 12 V, RB 20 M: I_B = (12 - 0.65) / 20e6 = 0.57 µA, so I_C = β * 0.57 µA, still active at β of 5000 with the 2.2 k load.
+const npnBig = (value) => npnAt(value, '20M');
+const icBig = (value) => { const r = run(npnBig(value)); assert.ok(r.ok, value); return Math.abs(r.pinI['Q1.c']); };
+const IB2 = (12 - 0.65) / 20e6;
+
+test('the gain accepts an SI suffix: hFE=1k is 1000, β=2k is 2000, 1.5k is 1500, K in capitals too', () => {
+  for (const [label, beta] of [['hFE=1k', 1000], ['BC547 hFE=1k', 1000], ['β=2k', 2000], ['beta 1.5k', 1500], ['hfe:2.5k', 2500], ['HFE=1K', 1000], ['hFE = 0.3k', 300]]) {
+    near(icBig(label), beta * IB2, 0.25 * beta * IB2, `${label}: I_C for β ${beta}`);
+  }
+});
+
+test('hFE=1k reaches the SPICE model as Bf=1000, the same as solve uses', () => {
+  const deck = toSpice(render(npnBig('BC547 hFE=1k')), 'T');
+  assert.match(deck, /Bf=1000\)/);
+  assert.doesNotMatch(deck, /Bf=1\)/);
+  assert.match(toSpice(render(npnBig('β=2k')), 'T'), /Bf=2000\)/);
+});
+
+test('hFE=300, β 200 and a bare part number keep their behaviour (guard)', () => {
+  for (const [label, beta] of [['hFE=300', 300], ['β 200', 200], ['2N3904', 100], ['', 100], ['BC547 beta=180', 180], ['hfe 250', 250], ['β=0', 100], ['hFE=abc', 100]]) {
+    near(icBig(label), beta * IB2, 0.25 * beta * IB2, `${label}: I_C for β ${beta}`);
+  }
+  assert.match(toSpice(render(npnBig('hFE=300')), 'T'), /Bf=300\)/);
+  assert.match(toSpice(render(npnBig('2N3904')), 'T'), /Bf=100\)/);
+});
+
 // ---- op-amp pin numbers follow the 741 / DIP-8 pinout (#197) ----
 // 2 = inverting input (inn), 3 = non-inverting input (inp), 6 = output, 7 = V+ (vp), 4 = V- (vn); 1, 5 and 8 are not connected.
 const inverting = (pins, extraWires = []) => ({

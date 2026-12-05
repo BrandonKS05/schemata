@@ -60,7 +60,9 @@
     pnp: { '1': 'b', '2': 'c', '3': 'e', base: 'b', collector: 'c', emitter: 'e' },
     nmos: { '1': 'g', '2': 'd', '3': 's', gate: 'g', drain: 'd', source: 's' },
     pmos: { '1': 'g', '2': 'd', '3': 's', gate: 'g', drain: 'd', source: 's' },
-    potentiometer: { '3': 'w', wiper: 'w', tap: 'w' },
+    // a pot's ends as printed: A / CCW is pin 1 (the end the wiper reaches turned fully counter-clockwise), B / CW is
+    // pin 2, W / wiper / tap the wiper (the usual A-W-B and CCW-W-CW labels)
+    potentiometer: { '3': 'w', wiper: 'w', tap: 'w', a: '1', ccw: '1', b: '2', cw: '2' },
   };
   var GENERIC_ALIASES = { '+': '1', '-': '2', '−': '2', a: '1', k: '2', anode: '1', cathode: '2', pos: '1', neg: '2', positive: '1', negative: '2', left: '1', right: '2', in: '1', out: '2', p: '1', n: '2' };
 
@@ -314,7 +316,7 @@
       return { comp: comp, pin: pin, key: comp.id + '.' + pin, x: comp.x + r.x, y: comp.y + r.y, d: rotDir(local.d, comp.rotation) };
     }
 
-    var polylines = [], wireEnds = [];
+    var polylines = [], wireEnds = [], joined = {};
     wires.forEach(function (w, i) {
       var a = endpoint(w && w.from), b = endpoint(w && w.to);
       if (!a || !b) {
@@ -322,6 +324,11 @@
         return;
       }
       if (a.key === b.key) return;
+      // the same two pins joined again (the model often lists a wire both ways, "V1.1 -> R1.1" and "R1.1 -> V1.1"):
+      // one wire, so it is drawn, counted and dotted once
+      var pair = a.key < b.key ? a.key + '|' + b.key : b.key + '|' + a.key;
+      if (Object.prototype.hasOwnProperty.call(joined, pair)) return;
+      joined[pair] = true;
       [a, b].forEach(function (e) {
         (used[e.comp.id] = used[e.comp.id] || Object.create(null))[e.pin] = true;
         counts[e.key] = (counts[e.key] || 0) + 1;

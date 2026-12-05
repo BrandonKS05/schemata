@@ -39,7 +39,7 @@ test('a resistor drawn as "1/4W 10k" is written to SPICE as 10 kΩ', () => {
   const deck = toSpice(render(oneResistor('1/4W 10k')));
   const line = deck.split('\n').find(l => /^R1\b/.test(l));
   assert.ok(line, 'R1 line present');
-  assert.equal(parseFloat(line.trim().split(/\s+/)[3]), 10000, line);
+  assert.equal(parseValue(line.trim().split(/\s+/)[3]), 10000, line);
 });
 
 test('a resistor drawn as "1/4W 10k" solves as 10 kΩ', () => {

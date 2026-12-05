@@ -2614,9 +2614,9 @@
       var pic = document.createElement('div'); pic.className = 'recent-pic';
       try { pic.innerHTML = Schematic.render(item.circuit).svg; } catch (e) {}
       var info = document.createElement('div'); info.className = 'recent-info';
-      var t = document.createElement('b'); t.textContent = item.title || 'Schematic';
-      var n = (item.circuit.components || []).filter(function (c) { return !isNet(c); }).length;
-      var sub = document.createElement('small'); sub.textContent = n + ' part' + (n === 1 ? '' : 's') + ' · ' + new Date(item.at).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }) + (item.id === state.drawId ? ' · on screen' : '');
+      var sm = Recent.summary(item, isNet), n = sm.parts;   // public/recent.js: never throws on an odd entry
+      var t = document.createElement('b'); t.textContent = sm.title;
+      var sub = document.createElement('small'); sub.textContent = n + ' part' + (n === 1 ? '' : 's') + (sm.when ? ' · ' + sm.when : '') + (item.id === state.drawId ? ' · on screen' : '');
       info.appendChild(t); info.appendChild(sub);
       var open = document.createElement('button'); open.className = 'btn small primary'; open.textContent = 'Open';
       open.disabled = item.id === state.drawId;
@@ -3484,7 +3484,7 @@
   }
 
   // ---------- settings sheet (desktop app)
-  var sheet = null;
+  var sheet = null, sheetOpener = null;   // sheetOpener: what had focus when the sheet opened; it gets focus back on close
   function renderSettings(st, note) {
     $('#setModel').value = st.model;
     $('#setEffort').value = st.effort;
@@ -3506,9 +3506,24 @@
   }
   function openSettings(note) {
     if (!desktop) return;
+    if (sheet.hidden) sheetOpener = document.activeElement !== document.body ? document.activeElement : null;
     desktop.getSettings().then(function (st) { renderSettings(st, note); showKeyTest(null); sheet.hidden = false; $('#setKey').focus(); }).catch(function (e) { toast(e.message); });
   }
-  function closeSettings() { sheet.hidden = true; }
+  function closeSettings() {
+    if (sheet.hidden) return;
+    sheet.hidden = true;
+    var back = sheetOpener && document.contains(sheetOpener) && sheetOpener.getClientRects().length ? sheetOpener : els.settingsBtn;
+    sheetOpener = null;
+    if (back && !back.hidden) back.focus();
+  }
+  // Tab and Shift+Tab go round the sheet's own controls while it is open (public/focustrap.js), as in a real dialog
+  function trapTab(e) {
+    var list = [].slice.call(sheet.querySelectorAll('a[href], button, input, select, textarea, [tabindex]'))
+      .filter(function (el) { return !el.disabled && el.tabIndex >= 0 && el.getClientRects().length; });
+    var i = FocusTrap.nextFocus(list.length, list.indexOf(document.activeElement), e.shiftKey);
+    e.preventDefault();
+    if (i >= 0) list[i].focus();
+  }
   function saveSettings() {
     var patch = { model: $('#setModel').value, effort: $('#setEffort').value, liveFast: $('#setLive').value === '1', fastFirst: $('#setFast').checked, showThinking: $('#setThinking').checked };
     // these two live in this window, not in the config file
@@ -3564,6 +3579,7 @@
     });
     document.addEventListener('keydown', function (e) {
       if (e.key === 'Escape' && !sheet.hidden) closeSettings();
+      if (e.key === 'Tab' && !sheet.hidden && !e.metaKey && !e.ctrlKey && !e.altKey) trapTab(e);
       if (e.metaKey && e.key === ',') { e.preventDefault(); if (sheet.hidden) openSettings(null); }
     });
     desktop.getSettings().then(function (st) { if (!st.hasKey) { state.noKey = true; renderPaper(); openSettings('Add your Anthropic API key to read circuits.'); } }).catch(function () {});

@@ -125,3 +125,57 @@ test('read: with only broken entries the list is empty, so the normal empty stat
   s.setItem(KEY, JSON.stringify([null, { id: 'b' }, 7, {}]));
   assert.deepEqual(read(s), []);
 });
+
+// ---- #92: Recent.summary(item, isNet) -> { title, parts, when } ----
+const isNet = (c) => /^(node|terminal|junction|supply)/.test(c.type);
+const partCount = (p) => (typeof p === 'number' ? p : parseInt(String(p), 10));
+const sum = (item) => globalThis.Recent.summary(item, isNet);
+
+test('summary: title, the count of parts (nets left out) and a when string', () => {
+  const s = sum({ id: 'a', title: 'Divider', at: Date.UTC(2024, 0, 15, 12, 0), circuit: { components: [{ type: 'resistor' }, { type: 'resistor' }, { type: 'node' }, { type: 'supply_bar' }] } });
+  assert.equal(s.title, 'Divider');
+  assert.equal(partCount(s.parts), 2);
+  assert.equal(typeof s.when, 'string');
+  assert.notEqual(s.when, '');
+  assert.ok(!/invalid/i.test(s.when));
+});
+
+test('summary: a missing title reads as "Schematic"', () => {
+  assert.equal(sum({ circuit: { components: [] }, at: 0 }).title, 'Schematic');
+});
+
+test('summary: a non-array components counts as no parts and does not throw', () => {
+  for (const components of ['x', 5, {}, null, undefined, true]) {
+    const s = sum({ title: 'T', at: 1700000000000, circuit: { components } });
+    assert.equal(partCount(s.parts), 0, JSON.stringify(components));
+    assert.equal(s.title, 'T');
+  }
+});
+
+test('summary: a missing or invalid at gives when "" (never "Invalid Date")', () => {
+  for (const at of [undefined, null, 'nope', NaN, {}]) {
+    const s = sum({ title: 'T', at, circuit: { components: [] } });
+    assert.equal(s.when, '', String(at));
+  }
+});
+
+test('summary: never throws on odd entries (no circuit, null entries in components)', () => {
+  assert.doesNotThrow(() => sum({}));
+  assert.doesNotThrow(() => sum({ circuit: null }));
+  assert.doesNotThrow(() => sum({ circuit: { components: [null, { type: 'resistor' }] } }));
+  assert.equal(sum({ circuit: { components: [{ type: 'resistor' }] }, at: 0 }).title, 'Schematic');
+});
+
+test('read + summary: one entry with odd components stays in the list and the rest still summarise', () => {
+  const s = store();
+  s.setItem(KEY, JSON.stringify([d('a'), d('b', { circuit: { components: 'x' } }), d('c', { at: undefined })]));
+  const l = read(s);
+  assert.deepEqual(ids(l), ['a', 'b', 'c']);
+  assert.doesNotThrow(() => l.map(sum));
+  assert.equal(sum(l[2]).when, '');
+});
+
+test('wiring: renderRecent uses Recent.summary', () => {
+  const app = require('node:fs').readFileSync(require('node:path').join(__dirname, '../public/app.js'), 'utf8');
+  assert.match(app, /Recent\.summary|\.summary\(/);
+});

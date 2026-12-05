@@ -4,18 +4,33 @@ name: SPICE export
 # zener and a rail-limited op-amp with toSpice, runs each through `ngspice -b` (.op) and compares every node with the
 # app's own solve() (within 2% or 10 mV). Any ngspice error, convergence failure or missing node fails the job (#178).
 # ngspice comes from Ubuntu's apt; nothing else is installed and the job only reads the repository.
+# It runs only when what it checks changes (#307): the simulator and the exporter (public/simulate.js, which holds
+# toSpice and solve, and public/schematic.js, which it loads), the check script, or this file. Automerge requires it,
+# and runs it on main after a merge, for the same paths (scripts/automerge-plan.js reads this list).
 
 on:
+  pull_request:
+    paths:
+      - 'public/simulate.js'
+      - 'public/schematic.js'
+      - 'scripts/ngspice-check.js'
+      - '.github/workflows/ngspice.yml'
   push:
     branches: [main]
-  pull_request:
-  workflow_dispatch:
+    paths:
+      - 'public/simulate.js'
+      - 'public/schematic.js'
+      - 'scripts/ngspice-check.js'
+      - '.github/workflows/ngspice.yml'
+  workflow_dispatch:   # Automerge runs it on main after a merge that touches these paths, and on a branch it updated
 
 permissions:
   contents: read
 
 concurrency:
-  group: ngspice-${{ github.ref }}
+  # <workflow>-<repository>:<branch>: a pull request's run and a dispatched one on the same branch of this repository share
+  # it (#307); a fork's branch, even one called main, never shares ours (#319)
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && format('{0}:{1}', github.event.pull_request.head.repo.full_name, github.head_ref) || format('{0}:{1}', github.repository, github.ref_name) }}
   cancel-in-progress: true
 
 jobs:

@@ -316,7 +316,7 @@
       return { comp: comp, pin: pin, key: comp.id + '.' + pin, x: comp.x + r.x, y: comp.y + r.y, d: rotDir(local.d, comp.rotation) };
     }
 
-    var polylines = [], wireEnds = [];
+    var polylines = [], wireEnds = [], joined = {};
     wires.forEach(function (w, i) {
       var a = endpoint(w && w.from), b = endpoint(w && w.to);
       if (!a || !b) {
@@ -324,6 +324,11 @@
         return;
       }
       if (a.key === b.key) return;
+      // the same two pins joined again (the model often lists a wire both ways, "V1.1 -> R1.1" and "R1.1 -> V1.1"):
+      // one wire, so it is drawn, counted and dotted once
+      var pair = a.key < b.key ? a.key + '|' + b.key : b.key + '|' + a.key;
+      if (Object.prototype.hasOwnProperty.call(joined, pair)) return;
+      joined[pair] = true;
       [a, b].forEach(function (e) {
         (used[e.comp.id] = used[e.comp.id] || Object.create(null))[e.pin] = true;
         counts[e.key] = (counts[e.key] || 0) + 1;

@@ -775,3 +775,61 @@ test('the SPICE export of the 741 amp is the same deck as with the named pins', 
   const deck = toSpice(render(inverting(PINS741)), 'T');
   assert.match(deck, /^XU1 \S+ \S+ \S+ \S+ \S+ IDEAL_OPAMP/m, 'the X line carries all five nodes');
 });
+
+// ---- current sources in series that disagree (#213) ----
+// I1 and I2 share one node and nothing else touches it; their other ends go to ground
+const seriesSources = (a, b, extra = [], extraWires = []) => run({
+  components: [c('I1', 'current_source', 10, 30, a, 90), c('I2', 'current_source', 30, 30, b, 90), c('G', 'ground', 30, 60), ...extra],
+  wires: [w('I1.1', 'I2.2'), w('I1.2', 'G.1'), w('I2.1', 'G.1'), ...extraWires],
+});
+const huge = (r) => r.ok && r.nets.some(n => Math.abs(n.v) >= 1e9);
+const explained = (r) => !r.ok ? /I1/.test(r.error) && /I2/.test(r.error) : r.warnings.some(x => /I1/.test(x) && /I2/.test(x) && /series|can.t both|disagree/i.test(x));
+
+test('two current sources in series that disagree give a named warning, or ok:false with the explanation (#213)', () => {
+  const r = seriesSources('1mA', '2mA');
+  assert.ok(explained(r), JSON.stringify({ ok: r.ok, error: r.error, warnings: r.warnings }));
+});
+
+test('the warning gives both values (#213)', () => {
+  const r = seriesSources('1mA', '2mA');
+  const text = r.ok ? r.warnings.join(' ') : r.error;
+  assert.match(text, /1 mA/);
+  assert.match(text, /2 mA/);
+});
+
+test('no node voltage of 1 GV or more reaches the result without a warning (#213)', () => {
+  for (const [a, b] of [['1mA', '2mA'], ['1mA', '-1mA'], ['5uA', '1mA'], ['10mA', '1mA']]) {
+    const r = seriesSources(a, b);
+    assert.ok(!huge(r) || explained(r) || r.warnings.length > 0, `${a} ${b}: ` + JSON.stringify({ v: r.ok && r.nets.map(n => n.v), w: r.warnings }));
+  }
+});
+
+test('a chain of three disagreeing sources is also warned about (#213)', () => {
+  const r = run({
+    components: [c('I1', 'current_source', 10, 30, '1mA', 90), c('I2', 'current_source', 30, 30, '2mA', 90), c('I3', 'current_source', 50, 30, '3mA', 90), c('G', 'ground', 30, 60)],
+    wires: [w('I1.1', 'I2.2'), w('I2.1', 'I3.2'), w('I1.2', 'G.1'), w('I3.1', 'G.1')],
+  });
+  assert.ok(!r.ok || r.warnings.some(x => /I\d/.test(x) && /series|can.t both|disagree/i.test(x)), JSON.stringify(r.warnings));
+  assert.ok(!huge(r) || r.warnings.length > 0);
+});
+
+test('equal series sources, and a source in a loop with a resistor, give no warning (#213 guard)', () => {
+  const eq = seriesSources('1mA', '1mA');
+  assert.ok(eq.ok);
+  assert.deepEqual(eq.warnings, []);
+  assert.ok(!huge(eq));
+  const loop = isrc([c('R1', 'resistor', 30, 10, '1k')], [w('I1.1', 'R1.1'), w('R1.2', 'G.1')]);
+  assert.ok(loop.ok);
+  assert.deepEqual(loop.warnings, []);
+  near(Math.abs(netV(loop, 'I1.1')), 1, 1e-6, '1 mA into 1 k');
+});
+
+test('two sources in parallel into a resistor still add up, without a warning (#213 guard)', () => {
+  const r = run({
+    components: [c('I1', 'current_source', 10, 30, '1mA', 90), c('I2', 'current_source', 30, 30, '2mA', 90), c('R1', 'resistor', 50, 10, '1k'), c('G', 'ground', 30, 60)],
+    wires: [w('I1.1', 'R1.1'), w('I2.1', 'R1.1'), w('R1.2', 'G.1'), w('I1.2', 'G.1'), w('I2.2', 'G.1')],
+  });
+  assert.ok(r.ok);
+  assert.deepEqual(r.warnings, []);
+  near(Math.abs(netV(r, 'R1.1')), 3, 1e-6, '3 mA into 1 k');
+});

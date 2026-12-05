@@ -79,3 +79,41 @@ test('a POST to /api/analyze with invalid JSON returns a JSON 400 and the server
   assert.ok(JSON.parse(r.body).error, 'body carries an error message');
   assert.equal((await raw('GET', '/')).status, 200, 'the server still answers');
 });
+
+// ---- #84: the dev server must not listen on every interface unless asked ----
+async function closeListener(l) {
+  l.server.closeAllConnections?.();
+  await new Promise((r) => l.server.close(r));
+}
+
+test('listen({ port: 0 }) binds 127.0.0.1 by default', async () => {
+  const saved = process.env.HOST;
+  delete process.env.HOST;
+  let l;
+  try {
+    l = await listen({ port: 0 });
+    assert.equal(l.server.address().address, '127.0.0.1');
+  } finally {
+    if (saved === undefined) delete process.env.HOST; else process.env.HOST = saved;
+    if (l) await closeListener(l);
+  }
+});
+
+test('HOST=0.0.0.0 is an explicit opt-in to bind every interface', async () => {
+  const saved = process.env.HOST;
+  process.env.HOST = '0.0.0.0';
+  let l;
+  try {
+    l = await listen({ port: 0 });
+    assert.equal(l.server.address().address, '0.0.0.0');
+  } finally {
+    if (saved === undefined) delete process.env.HOST; else process.env.HOST = saved;
+    if (l) await closeListener(l);
+  }
+});
+
+test('scripts/dev.js prints the host it bound', () => {
+  const src = require('node:fs').readFileSync(require('node:path').join(__dirname, '..', 'scripts', 'dev.js'), 'utf8');
+  const logs = src.split('\n').filter((l) => /console\.log/.test(l)).join('\n');
+  assert.match(logs, /host|address|127\.0\.0\.1/i, 'the startup line names the bound host, not only a url');
+});

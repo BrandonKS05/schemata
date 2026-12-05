@@ -267,7 +267,8 @@
       else if (!hasV && !hasF) assumptions.push(p.id + ': no usable amplitude (volts) or frequency (Hz) in “' + text + '”, assumed ' + at);
       else if (!hasV) assumptions.push(p.id + ': no usable amplitude in “' + text + '” (a figure in volts), assumed ' + format(1, 'V'));
       if (!hasV) return { amp: amp, freq: freq, freqGiven: hasF };
-      if (kind === 'rms') { amp = vv * Math.SQRT2; assumptions.push(p.id + ': ' + format(vv, 'V') + ' rms is a ' + format(amp, 'V') + ' peak'); }
+      if (kind === 'rms' || kind === 'ac') { amp = vv * Math.SQRT2;   // "230 VAC" is a mains rating: rms
+        assumptions.push(p.id + ': ' + format(vv, 'V') + ' rms is a ' + format(amp, 'V') + ' peak'); }
       else if (kind === 'pp' || kind === 'p-p') { amp = vv / 2; assumptions.push(p.id + ': ' + format(vv, 'V') + ' peak-to-peak is a ' + format(amp, 'V') + ' amplitude'); }
       else amp = vv;
       return { amp: amp, freq: freq, freqGiven: hasF };

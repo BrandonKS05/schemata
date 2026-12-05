@@ -80,7 +80,7 @@
   function bindEls() {
     ['frame', 'overlay', 'viewfinder', 'tags', 'cameraMsg', 'cameraMsgText', 'openDeskBtn', 'restartBtn', 'privacyBtn', 'dbg', 'dbgStat', 'dbgGrid', 'dbgForget', 'dbgDefaults', 'setup', 'setupCard', 'setupOutline', 'setupPoly', 'setupHint', 'setupBar', 'setupScore', 'setupUse', 'setupSkip', 'setupFlow', 'sfTitle', 'sfSkip', 'sfScan', 'sfScanStatus', 'sfScanCanvas', 'sfScanHud', 'sfPrompt', 'sfArrow', 'sfRing', 'sfLines', 'sfScanBar', 'sfScanFill', 'sfAlign', 'sfAngle', 'sfHint', 'sfMeter', 'sfMeterFill', 'sfChecks', 'sfBadge', 'sfScene', 'sfHud', 'sfMorph', 'sfStart', 'sfAnyway', 'homeBtn', 'phaseBadge', 'readCard', 'rcTitle', 'rcTime', 'rcSteps', 'rcThink', 'rcList', 'rcMini', 'rcFoot', 'fly', 'liveHint', 'liveHintText', 'liveHintBtn', 'setupBtn', 'hudStatus', 'hudMode', 'hudBar', 'hudInfo', 'hudStats', 'hudLog', 'zoomBar', 'zoomRange', 'zoomLabel', 'zoomReset',
       'settingsBtn', 'liveControls', 'frozenControls', 'shutterBtn', 'retakeBtn',
-      'resultCard', 'title', 'meta', 'clearBtn', 'undoBtn', 'pngBtn', 'svgBtn', 'pdfBtn', 'steadyMark', 'recentBtn', 'recentStartBtn', 'recentDialog', 'recentClose', 'recentList', 'recentEmpty', 'latexBtn', 'latexDialog', 'latexClose', 'latexAnnotations', 'latexCode', 'latexWarnings', 'latexStatus', 'latexCopy', 'simBtn', 'spiceBtn', 'simPanel', 'simControls', 'simError', 'simWarn', 'simTable', 'simAssumeBox', 'simAssume', 'editbar', 'addType', 'addBtn', 'paper', 'errorBox', 'errRetry',
+      'resultCard', 'barTools', 'title', 'meta', 'clearBtn', 'undoBtn', 'pngBtn', 'svgBtn', 'pdfBtn', 'steadyMark', 'recentBtn', 'recentStartBtn', 'recentDialog', 'recentClose', 'recentList', 'recentEmpty', 'latexBtn', 'latexDialog', 'latexClose', 'latexAnnotations', 'latexCode', 'latexWarnings', 'latexStatus', 'latexCopy', 'simBtn', 'spiceBtn', 'simPanel', 'simControls', 'simError', 'simWarn', 'simTable', 'simAssumeBox', 'simAssume', 'editbar', 'addType', 'addBtn', 'paper', 'errorBox', 'errRetry',
       'inspector', 'inspHint', 'inspComp', 'inspWire', 'popType', 'popId', 'popValue', 'popRole', 'popRotate', 'popDelete', 'wireLabel', 'wireDelete',
       'chat', 'chatLog', 'askbar', 'askInput', 'askBtn', 'askReason', 'problems', 'toast', 'inspLabel', 'popText', 'popSize', 'labelDelete', 'descBox', 'descText', 'descRefresh', 'descInPng', 'descQa', 'descQ', 'descA'].forEach(function (id) { els[id] = document.getElementById(id); });
   }
@@ -1992,6 +1992,7 @@
     var m = document.querySelector('main');
     m.classList.toggle('after-trace', p === 'locked' && prev === 'trace');   // the schematic is already in: it does not slide in again
     els.recentStartBtn.hidden = p !== 'scan';   // the result panel's Recent takes over once it shows
+    els.barTools.hidden = p === 'scan';   // the command bar's tools belong to the result: hidden with it (#314)
     m.classList.add('phased'); m.classList.toggle('phase-scan', p === 'scan'); m.classList.toggle('phase-locked', p === 'locked'); m.classList.toggle('phase-trace', p === 'trace');
     renderBadge();
     var t0 = performance.now();   // the picture, the reticles and the setup outline follow the panels as they resize
@@ -3169,7 +3170,7 @@
     state.descStale = descIsStale();   // also when the notes finish while the schematic was being edited
     var stale = state.descStale && !writing;
     els.descBox.classList.toggle('stale', stale); els.descStale.hidden = !stale;
-    els.descRefresh.textContent = stale ? 'Update' : 'Refresh'; els.descRefresh.classList.toggle('primary', stale);
+    els.descRefresh.textContent = stale ? 'Update' : 'Refresh';   // quiet either way: Save PNG is the screen's one primary (#314)
   }
 
   // ---------- the editable schematic
@@ -3494,7 +3495,7 @@
     els.pngBtn.addEventListener('click', savePng);
     els.svgBtn.addEventListener('click', saveSvg);
     els.pdfBtn.hidden = !(desktop && desktop.exportPdf);
-    initExportMenu();
+    initExportMenu(); initMoreMenu();
     els.pdfBtn.addEventListener('click', savePdf);
     initLatexExport();
     initSim();
@@ -3783,13 +3784,14 @@
     els.simBtn.setAttribute('aria-pressed', state.sim ? 'true' : 'false');
   }
 
-  // Export menu: SVG / PDF / LaTeX / SPICE under one button. Each item keeps its own click handler; the menu only
-  // opens, closes (pick, Escape, click elsewhere) and moves focus with the arrow keys.
-  function initExportMenu() {
-    var btn = document.getElementById('exportBtn'), list = document.getElementById('exportList');
-    if (!btn || !list) return;
+  // A menu button and its role=menu list (Export, and the command bar's ⋯ at 800px and less). The menu only opens, closes
+  // (a pick, Escape, Tab, a click elsewhere) and moves focus with the arrow keys, Home and End; each item keeps its own
+  // click handler. onOpen runs before the list shows (the ⋯ menu copies its buttons' state there).
+  function wireMenu(btn, list, rootSel, onOpen) {
+    if (!btn || !list) return null;
     var items = function () { return [].slice.call(list.querySelectorAll('.menu-item')).filter(function (b) { return !b.hidden && !b.disabled; }); };
     function open(focusFirst) {
+      if (onOpen) onOpen();
       list.hidden = false; btn.setAttribute('aria-expanded', 'true');
       Motion.scrollIntoView(list);   // a short window: bring all of it into view
       if (focusFirst) { var it = items(); if (it[0]) it[0].focus(); }
@@ -3804,7 +3806,7 @@
       if (e.key === 'ArrowDown') { e.preventDefault(); open(true); }
       else if (e.key === 'Escape' && !list.hidden) { e.preventDefault(); e.stopPropagation(); close(true); }
     });
-    list.addEventListener('click', function (e) { if (e.target.closest('.menu-item')) close(true); });   // after the item's own handler: focus back on Export (#226)
+    list.addEventListener('click', function (e) { if (e.target.closest('.menu-item')) close(true); });   // after the item's own handler: focus back on the menu button (#226)
     list.addEventListener('keydown', function (e) {
       var it = items(), i = it.indexOf(document.activeElement);
       if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); var n = it.length; if (n) it[(i + (e.key === 'ArrowDown' ? 1 : n - 1)) % n].focus(); }
@@ -3812,7 +3814,14 @@
       else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); close(true); }
       else if (e.key === 'Tab') close(false);
     });
-    document.addEventListener('pointerdown', function (e) { if (!list.hidden && !e.target.closest('#exportMenu')) close(false); });
+    document.addEventListener('pointerdown', function (e) { if (!list.hidden && !e.target.closest(rootSel)) close(false); });
+    return { open: open, close: close };
+  }
+  // Export menu: SVG / PDF / LaTeX / SPICE under one button, the secondary half of the Save PNG split.
+  function initExportMenu() {
+    var btn = document.getElementById('exportBtn'), list = document.getElementById('exportList');
+    if (!btn || !list) return;
+    wireMenu(document.getElementById('exportBtn'), document.getElementById('exportList'), '#exportMenu');
     // Copy LaTeX / SPICE straight to the clipboard; the button says whether it worked (never a ✓ that didn't happen).
     var label = btn.querySelector('.menu-label'), flashTimer = 0;
     function flash(msg, ok) {   // the button keeps its size (a short word on it); the toast, announced, says it in full
@@ -3844,6 +3853,18 @@
     document.getElementById('copySpiceBtn').addEventListener('click', copyOut('Netlist', function () {
       return Simulate.toSpice(Schematic.render(state.circuit), state.title || 'Schemata circuit', { switches: state.simOpen, wipers: state.simWiper });
     }));
+  }
+
+  // The command bar at 800px and less (#314): Recent, Undo edits and Start over in a ⋯ menu. Each item stands for a real
+  // button (data-for): it shows and enables as that button does, and a pick clicks it, so shortcuts and handlers stay single.
+  function initMoreMenu() {
+    var list = document.getElementById('moreList');
+    if (!list) return;
+    var target = function (it) { return document.getElementById(it.getAttribute('data-for')); };
+    wireMenu(document.getElementById('moreBtn'), document.getElementById('moreList'), '#moreMenu', function () {
+      [].forEach.call(list.querySelectorAll('[data-for]'), function (it) { var b = target(it); it.hidden = !b || b.hidden; it.disabled = !b || b.disabled; });
+    });
+    list.addEventListener('click', function (e) { var it = e.target.closest('[data-for]'), b = it && target(it); if (b && !b.disabled) b.click(); });
   }
   function savePng() {
     if (!state.circuit || !comps().length) { toast('Nothing to save yet'); return; }

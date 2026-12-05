@@ -150,6 +150,13 @@
     if (s === '' || s == null) return '';
     return '<text x="' + u(x) + '" y="' + u(y) + '"' + attrs(Object.assign({ 'font-size': u(2.4), 'text-anchor': 'middle', fill: INK, stroke: 'none' }, o || {})) + '>' + esc(s) + '</text>';
   }
+  // Writing inside a symbol (a meter's V or A, an unknown part's id) is turned back by the part's rotation, about the part's
+  // centre, so it reads upright at any angle while the symbol itself turns (#280).
+  function upright(sym, rotation) {
+    var r = ((Math.round(Number(rotation) || 0) % 360) + 360) % 360;
+    if (!r) return sym;
+    return sym.replace(/<text\b[\s\S]*?<\/text>/g, function (t) { return '<g class="upright" transform="rotate(' + (-r) + ')">' + t + '</g>'; });
+  }
   function arrow(x1, y1, x2, y2) {
     var dx = x2 - x1, dy = y2 - y1, len = Math.hypot(dx, dy) || 1, ux = dx / len, uy = dy / len;
     var hl = 1.1, hw = 0.6, bx = x2 - ux * hl, by = y2 - uy * hl;
@@ -232,7 +239,11 @@
   SYM.supply_arrow = function () { return arrow(0, 0, 0, -4.8); };                               // arrowhead
   SYM.other = function (c) {
     var label = String(c.id || '').slice(0, 7);
-    return leads(4) + rect(-4, -2.5, 8, 5, WHITE) + text(0, 0.85, label, { 'font-size': u(2.2), 'font-weight': '700' });
+    // the id reads upright (#280), so across the box it has 8 units at 0 and 180 and 5 standing on end; bold is about 0.64 em a
+    // letter: a long id is set smaller rather than run out of the box
+    var across = (((Math.round(Number(c.rotation) || 0) % 180) + 180) % 180) === 90 ? 4.4 : 7.4;
+    var fs = Math.min(2.2, across / (Math.max(1, label.length) * 0.64));
+    return leads(4) + rect(-4, -2.5, 8, 5, WHITE) + text(0, fs * 0.38, label, { 'font-size': u(fs), 'font-weight': '700' });
   };
 
   function labelSize(l) { return Math.max(1.6, Math.min(6, 2.4 * (num(l.size, 1) || 1))); }
@@ -361,7 +372,10 @@
       var e = splitEndWith(ref, findPart, typeOfPart);
       if (!e) return null;
       var comp = e.part, pin = e.pin;
-      if (e.also) problems.push('Wire end ' + JSON.stringify(ref.trim()) + ' could be ' + comp.id + ' pin ' + pin + ' or part ' + e.also.id + '; read as ' + comp.id + ' pin ' + pin);
+      if (e.also) {   // once per text, however many wires use it
+        var said = 'Wire end ' + JSON.stringify(ref.trim()) + ' could be ' + comp.id + ' pin ' + pin + ' or part ' + e.also.id + '; read as ' + comp.id + ' pin ' + pin;
+        if (problems.indexOf(said) < 0) problems.push(said);
+      }
       var local = PINS[comp.type][pin], r = rot(local, comp.rotation);
       return { comp: comp, pin: pin, key: comp.id + '.' + pin, x: comp.x + r.x, y: comp.y + r.y, d: rotDir(local.d, comp.rotation) };
     }
@@ -445,7 +459,7 @@
       var draw = has(SYM, c.type) ? SYM[c.type] : SYM.other;
       var hit = c.type === 'junction' || c.type === 'node' || c.type === 'terminal' ? 2 : /^supply/.test(c.type) ? 4 : 7;   // transparent click target for the editor
       out.push('<g class="comp" data-id="' + esc(c.id) + '" transform="translate(' + u(c.x) + ' ' + u(c.y) + ') rotate(' + c.rotation + ')">' +
-        rect(-hit, -hit, 2 * hit, 2 * hit, { 'class': 'hit', fill: 'transparent', stroke: 'none' }) + draw(c, used[c.id] || {}) + '</g>');
+        rect(-hit, -hit, 2 * hit, 2 * hit, { 'class': 'hit', fill: 'transparent', stroke: 'none' }) + upright(draw(c, used[c.id] || {}), c.rotation) + '</g>');
       out.push('<g class="lbl" data-id="' + esc(c.id) + '">' + labelsFor(c) + '</g>');
     });
     var connectionDots = [];
@@ -462,7 +476,7 @@
       if (!l || !isFinite(+l.x) || !isFinite(+l.y) || !l.text) return;
       var fs = labelSize(l), s = String(l.text), hw = s.length * fs * 0.3 + 1;
       out.push('<g class="free" data-l="' + i + '">' + rect(+l.x - hw, +l.y - fs * 0.85, 2 * hw, fs * 1.4, { 'class': 'hit', fill: 'transparent', stroke: 'none' }) +
-        text(+l.x, +l.y + fs * 0.35, s, { 'font-size': u(fs), fill: '#332d27', 'font-weight': num(l.size, 1) >= 1.5 ? '600' : '400' }) + '</g>');
+        text(+l.x, +l.y + fs * 0.35, s, { 'font-size': u(fs), fill: INK, 'font-weight': num(l.size, 1) >= 1.5 ? '600' : '400' }) + '</g>');
     });
     if (opts.caption) out.push(text((vx + 2 * U) / U, (vy + vh - 2 * U) / U, String(opts.caption), { 'text-anchor': 'start', 'font-size': u(2.6), fill: MUTED }));
 
@@ -524,7 +538,7 @@
     s += '<defs><clipPath id="rbody"><rect x="' + bodyX + '" y="' + bodyY + '" width="' + bodyW + '" height="' + bodyH + '" rx="24"/></clipPath></defs>';
     s += '<line x1="10" y1="56" x2="' + bodyX + '" y2="56" stroke="#9ca3af" stroke-width="5" stroke-linecap="round"/>';
     s += '<line x1="' + (bodyX + bodyW) + '" y1="56" x2="' + (W - 10) + '" y2="56" stroke="#9ca3af" stroke-width="5" stroke-linecap="round"/>';
-    s += '<rect x="' + bodyX + '" y="' + bodyY + '" width="' + bodyW + '" height="' + bodyH + '" rx="24" fill="#e9d7b3" stroke="#b89a66" stroke-width="2"/>';
+    s += '<rect x="' + bodyX + '" y="' + bodyY + '" width="' + bodyW + '" height="' + bodyH + '" rx="24" fill="#D8DCD5" stroke="#727D75" stroke-width="2"/>';
     s += '<g clip-path="url(#rbody)">';
     bands.forEach(function (b, i) {
       var col = has(BAND_COLORS, b) ? BAND_COLORS[b] : null;

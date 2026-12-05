@@ -1,0 +1,10 @@
+const fs=require('fs'),vm=require('vm');const P=require('path').join(__dirname,'..','..','..','public')+'/';
+const ctx={console,Math,JSON,window:{},document:undefined};ctx.window=ctx;ctx.self=ctx;vm.createContext(ctx);
+for(const f of ['schematic.js','simulate.js','simrows.js'])vm.runInContext(fs.readFileSync(P+f,'utf8'),ctx,{filename:f});
+const s=JSON.parse(fs.readFileSync(P+'sample.json'));
+const d=ctx.Schematic.render(s.circuit);
+console.log(Object.keys(d), typeof d.svg);
+const r=ctx.Simulate.solve(d,{switches:{},wipers:{}});
+console.log(JSON.stringify(r.parts||r,null,0).slice(0,1500)); console.log(r.warnings,r.assumptions);
+console.log(JSON.stringify(ctx.SimRows.rows(s.circuit.components,r)));
+fs.writeFileSync('schem.svg', d.svg||'');

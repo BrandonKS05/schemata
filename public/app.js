@@ -759,28 +759,31 @@
   function morphFrame(now) {
     MORPH.raf = 0;
     if (!HOME.open || !FLOW.f || FLOW.f.state().phase !== 'morph') return;
-    if (!MORPH.to) MORPH.to = morphTargets();
+    MORPH.to = morphTargets();   // every frame: a resize (or the lid easing) moves the scene, and the morph follows it
     var t = clamp((now - MORPH.t0) / MORPH.ms, 0, 1), cv = els.sfMorph, dpr = window.devicePixelRatio || 1;
     var W = cv.clientWidth, H = cv.clientHeight;
     if (cv.width !== Math.round(W * dpr) || cv.height !== Math.round(H * dpr)) { cv.width = Math.round(W * dpr); cv.height = Math.round(H * dpr); }
     var g = cv.getContext('2d'); g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, W, H);
     var f = AlignView.morphFrame(t, MORPH.from, MORPH.to, { reducedMotion: MORPH.reduced });
+    var appear = MORPH.reduced ? t : clamp((t - 0.8) / 0.2, 0, 1), fade = 1 - appear;   // the real scene comes in as the morph goes
     g.save();
     if (MORPH.clip && t >= 0.35) { g.beginPath(); g.rect(MORPH.clip.x, MORPH.clip.y, MORPH.clip.w, MORPH.clip.h); g.clip(); }   // collapsed: from here on it all happens in the card
-    g.strokeStyle = f.color; g.fillStyle = f.color; g.shadowColor = f.color; g.shadowBlur = f.glow; g.lineCap = 'round';
+    g.strokeStyle = f.color; g.fillStyle = f.color; g.shadowColor = f.color; g.shadowBlur = f.glow;
     if (f.edges.length) {   // the scan's mesh, fading as it collapses
-      g.globalAlpha = 0.7 * f.edgeAlpha; g.lineWidth = 0.9; g.beginPath();
+      g.lineCap = 'round'; g.globalAlpha = 0.7 * f.edgeAlpha * fade; g.lineWidth = 0.9; g.beginPath();
       f.edges.forEach(function (e) { g.moveTo(e.a.x, e.a.y); g.lineTo(e.b.x, e.b.y); });
       g.stroke();
     }
-    if (f.wire.length) {   // the desk's wireframe, drawing itself in
-      g.globalAlpha = 1; g.lineWidth = 1.5; g.beginPath();
-      f.wire.forEach(function (e) { g.moveTo(e.a.x, e.a.y); g.lineTo(e.a.x + (e.b.x - e.a.x) * f.wireReveal, e.a.y + (e.b.y - e.a.y) * f.wireReveal); });
-      g.stroke();
-    }
-    f.points.forEach(function (p) { if (p.alpha > 0.01) { g.globalAlpha = p.alpha; g.fillRect(p.x - 1.2, p.y - 1.2, 2.4, 2.4); } });
+    g.lineCap = 'butt';   // the wire's pieces meet end to end
+    f.wire.forEach(function (e) {   // the desk's wireframe, drawing itself in, each line as the scene draws it
+      var st = e.style || { alpha: 1, width: 1.5, dash: [], dashOffset: 0 };
+      g.globalAlpha = st.alpha * fade; g.lineWidth = st.width; g.setLineDash(st.dash || []); g.lineDashOffset = st.dashOffset || 0;
+      g.beginPath(); g.moveTo(e.a.x, e.a.y); g.lineTo(e.a.x + (e.b.x - e.a.x) * f.wireReveal, e.a.y + (e.b.y - e.a.y) * f.wireReveal); g.stroke();
+    });
+    g.setLineDash([]);
+    f.points.forEach(function (p) { if (p.alpha > 0.01) { g.globalAlpha = p.alpha * fade; g.fillRect(p.x - 1.2, p.y - 1.2, 2.4, 2.4); } });
     g.restore();
-    els.sfAlign.style.opacity = String(MORPH.reduced ? t : clamp((t - 0.8) / 0.2, 0, 1));   // the real scene takes over as the wireframe completes
+    els.sfAlign.style.opacity = String(appear);
     if (t < 1) MORPH.raf = requestAnimationFrame(morphFrame); else morphDone();
   }
   function morphStop() {

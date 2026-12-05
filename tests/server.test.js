@@ -115,7 +115,7 @@ function postStream(total) {
 }
 
 test('a POST body over the cap gets a JSON 413 and the rest is not read', async () => {
-  const total = CAP + 4 * 1024 * 1024;
+  const total = CAP + 48 * 1024 * 1024;
   const r = await postStream(total);
   await tick();
   assert.deepEqual(rejections.map(String), [], 'the handler must not reject');

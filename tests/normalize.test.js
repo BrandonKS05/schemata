@@ -156,3 +156,53 @@ test('api/analyze.js still exposes the stream helpers, with extractJson and pars
   assert.equal(analyze.__test.extractJson, extractJson);
   assert.equal(analyze.__test.parseImage, parseImage);
 });
+
+// ---- entries of the circuit and parts lists are checked one by one (#127) ----
+const goodComp = { id: 'R1', type: 'resistor', value: '1k', x: 10, y: 20, rotation: 0, notes: '' };
+
+test('normalize drops components that are not objects with a non-empty string id', () => {
+  const n = normalize({ circuit: { components: [null, 'x', 7, [], {}, { id: '' }, { id: 5 }, { id: null, type: 'resistor' }, goodComp] } });
+  assert.deepEqual(n.circuit.components, [goodComp]);
+});
+
+test('normalize gives a kept component an empty type and value when they are missing', () => {
+  const n = normalize({ circuit: { components: [{ id: 'X1' }, { id: 'X2', type: 'led' }, { id: 'X3', value: '5 V' }] } });
+  const [a, b, c3] = n.circuit.components;
+  assert.equal(a.id, 'X1'); assert.equal(a.type, ''); assert.equal(a.value, '');
+  assert.equal(b.type, 'led'); assert.equal(b.value, '');
+  assert.equal(c3.type, ''); assert.equal(c3.value, '5 V');
+});
+
+test('normalize drops wires without a string from and to, and labels that are not objects', () => {
+  const wire = { from: 'R1.1', to: 'R1.2', via: [] };
+  const n = normalize({ circuit: { components: [goodComp], wires: [null, 'w', { from: 'R1.1' }, { to: 'R1.2' }, { from: 1, to: 2 }, { from: 'R1.1', to: null }, wire], labels: [7, 'a', null, { net: 'GND', at: 'R1.1' }] } });
+  assert.deepEqual(n.circuit.wires, [wire]);
+  assert.deepEqual(n.circuit.labels, [{ net: 'GND', at: 'R1.1' }]);
+});
+
+test('normalize turns a non-finite confidence into 0 and a bad parts-list qty into 1', () => {
+  assert.equal(normalize({ confidence: NaN }).confidence, 0);
+  assert.equal(normalize({ confidence: Infinity }).confidence, 0);
+  assert.equal(normalize({ confidence: -Infinity }).confidence, 0);
+  const qty = (q) => normalize({ parts: [{ ref: 'R1', name: 'resistor', qty: q }] }).parts[0].qty;
+  for (const bad of [-2, 2.5, 0, NaN, Infinity, 'x']) assert.equal(qty(bad), 1, String(bad));
+  for (const ok of [1, 3, 12]) assert.equal(qty(ok), ok, String(ok));
+});
+
+test('normalize leaves a well-formed result unchanged (deep-equal)', () => {
+  const input = {
+    kind: 'schematic', title: 'LED', summary: 'a loop', confidence: 0.8,
+    circuit: {
+      components: [goodComp, { id: 'D1', type: 'led', value: 'red', x: 30, y: 20, rotation: 90, notes: '' }],
+      wires: [{ from: 'R1.2', to: 'D1.1', via: [] }],
+      labels: [{ net: 'GND', at: 'D1.2' }],
+    },
+    parts: [{ ref: 'R1', name: 'resistor', value: '1k', qty: 2, notes: '' }],
+    analysis: { facts: [], nodes: [], observations: [], warnings: [] },
+  };
+  const n = normalize(JSON.parse(JSON.stringify(input)));
+  assert.deepEqual(n.circuit, input.circuit);
+  assert.deepEqual(n.parts, input.parts);
+  assert.equal(n.confidence, 0.8);
+  assert.equal(n.title, 'LED');
+});

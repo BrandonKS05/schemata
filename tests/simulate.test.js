@@ -630,3 +630,68 @@ test('resistors warn exactly as before (guard)', () => {
   assert.match(ws('1W 10')[0], /\b1 W rating/);
   assert.deepEqual(ws('5W 10'), []);
 });
+
+// ---- op-amp pin numbers follow the 741 / DIP-8 pinout (#197) ----
+// 2 = inverting input (inn), 3 = non-inverting input (inp), 6 = output, 7 = V+ (vp), 4 = V- (vn); 1, 5 and 8 are not connected.
+const inverting = (pins, extraWires = []) => ({
+  components: [c('V1', 'voltage_source', 10, 40, '0.5 V', 90), c('R1', 'resistor', 30, 20, '1k'), c('R2', 'resistor', 50, 10, '10k'), c('U1', 'opamp', 50, 22),
+    c('G1', 'ground', 10, 50), c('G2', 'ground', 40, 40), c('VP', 'supply', 60, 5, '+12 V'), c('VN', 'supply', 60, 45, '-12 V', 180)],
+  wires: [w('V1.1', 'R1.1'), w('R1.2', 'U1.' + pins.inn), w('R2.1', 'U1.' + pins.inn), w('R2.2', 'U1.' + pins.out), w('U1.' + pins.inp, 'G2.1'), w('V1.2', 'G1.1'),
+    w('VP.1', 'U1.' + pins.vp), w('VN.1', 'U1.' + pins.vn)].concat(extraWires),
+});
+const PINS741 = { inn: '2', inp: '3', out: '6', vp: '7', vn: '4' };
+const PINSNAMED = { inn: 'inn', inp: 'inp', out: 'out', vp: 'vp', vn: 'vn' };
+
+test('an inverting amp built from 741 pin numbers has a gain of -10', () => {
+  const drawn = render(inverting(PINS741));
+  assert.deepEqual(drawn.problems, []);
+  const r = solve(drawn);
+  assert.ok(r.ok);
+  // 0.5 V through 1 k with 10 k feedback: -5 V at the output, well inside the +-12 V rails
+  near(netV(r, 'R2.2'), -5, 0.01, 'output for +0.5 V in');
+  near(netV(r, 'R1.2'), 0, 0.01, 'virtual earth at pin 2');
+  assert.equal(r.parts.U1.region, 'linear');
+});
+
+test('the 741 numbers land on the named pins: 2 inn, 3 inp, 6 out, 7 vp, 4 vn', () => {
+  const r = solve(render(inverting(PINS741)));
+  const net = (k) => r.pinNet[k];
+  assert.equal(net('U1.inn'), net('R1.2'));
+  assert.equal(net('U1.inp'), net('G2.1'));
+  assert.equal(net('U1.out'), net('R2.2'));
+  assert.equal(net('U1.vp'), net('VP.1'));
+  assert.equal(net('U1.vn'), net('VN.1'));
+  assert.notEqual(net('U1.inn'), net('U1.inp'), 'the inputs are not swapped or joined');
+});
+
+test('a wire to pin 1, 5 or 8 is reported as skipped and is not drawn to another pin', () => {
+  for (const pin of ['1', '5', '8']) {
+    const r = render(inverting(PINS741, [w('R1.1', 'U1.' + pin)]));
+    assert.ok(r.problems.some(p => /^Wire \d+ skipped: unknown pin "U1\.[158]"/.test(p) && p.includes('U1.' + pin)), `pin ${pin}: ${JSON.stringify(r.problems)}`);
+    assert.equal(r.problems.length, 1, `pin ${pin}: only that wire is a problem`);
+    assert.equal(r.wireCount, 8, `pin ${pin}: the other eight wires are drawn`);
+    // the inputs, the output and the supplies are where they were
+    const sv = solve(r);
+    assert.equal(sv.pinNet['U1.inn'], sv.pinNet['R1.2']);
+    assert.equal(sv.pinNet['U1.inp'], sv.pinNet['G2.1']);
+  }
+});
+
+test('named op-amp pins behave as before (guard)', () => {
+  const r = solve(render(inverting(PINSNAMED)));
+  near(netV(r, 'R2.2'), -5, 0.01, 'named pins');
+  const aliases = { inn: '-', inp: '+', out: 'out', vp: 'v+', vn: 'v-' };
+  const a = render(inverting(aliases));
+  assert.deepEqual(a.problems, []);
+  near(netV(solve(a), 'R2.2'), -5, 0.01, '+, -, v+, v-');
+  const b = render(inverting({ inn: 'in-', inp: 'in+', out: 'o', vp: 'vcc', vn: 'vee' }));
+  assert.deepEqual(b.problems, []);
+  const bs = solve(b);
+  assert.equal(bs.pinNet['U1.inn'], bs.pinNet['R1.2']);
+});
+
+test('the SPICE export of the 741 amp is the same deck as with the named pins', () => {
+  assert.equal(toSpice(render(inverting(PINS741)), 'T'), toSpice(render(inverting(PINSNAMED)), 'T'));
+  const deck = toSpice(render(inverting(PINS741)), 'T');
+  assert.match(deck, /^XU1 \S+ \S+ \S+ \S+ \S+ IDEAL_OPAMP/m, 'the X line carries all five nodes');
+});

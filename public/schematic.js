@@ -476,7 +476,7 @@
       if (!l || !isFinite(+l.x) || !isFinite(+l.y) || !l.text) return;
       var fs = labelSize(l), s = String(l.text), hw = s.length * fs * 0.3 + 1;
       out.push('<g class="free" data-l="' + i + '">' + rect(+l.x - hw, +l.y - fs * 0.85, 2 * hw, fs * 1.4, { 'class': 'hit', fill: 'transparent', stroke: 'none' }) +
-        text(+l.x, +l.y + fs * 0.35, s, { 'font-size': u(fs), fill: '#332d27', 'font-weight': num(l.size, 1) >= 1.5 ? '600' : '400' }) + '</g>');
+        text(+l.x, +l.y + fs * 0.35, s, { 'font-size': u(fs), fill: INK, 'font-weight': num(l.size, 1) >= 1.5 ? '600' : '400' }) + '</g>');
     });
     if (opts.caption) out.push(text((vx + 2 * U) / U, (vy + vh - 2 * U) / U, String(opts.caption), { 'text-anchor': 'start', 'font-size': u(2.6), fill: MUTED }));
 
@@ -538,7 +538,7 @@
     s += '<defs><clipPath id="rbody"><rect x="' + bodyX + '" y="' + bodyY + '" width="' + bodyW + '" height="' + bodyH + '" rx="24"/></clipPath></defs>';
     s += '<line x1="10" y1="56" x2="' + bodyX + '" y2="56" stroke="#9ca3af" stroke-width="5" stroke-linecap="round"/>';
     s += '<line x1="' + (bodyX + bodyW) + '" y1="56" x2="' + (W - 10) + '" y2="56" stroke="#9ca3af" stroke-width="5" stroke-linecap="round"/>';
-    s += '<rect x="' + bodyX + '" y="' + bodyY + '" width="' + bodyW + '" height="' + bodyH + '" rx="24" fill="#e9d7b3" stroke="#b89a66" stroke-width="2"/>';
+    s += '<rect x="' + bodyX + '" y="' + bodyY + '" width="' + bodyW + '" height="' + bodyH + '" rx="24" fill="#D8DCD5" stroke="#727D75" stroke-width="2"/>';
     s += '<g clip-path="url(#rbody)">';
     bands.forEach(function (b, i) {
       var col = has(BAND_COLORS, b) ? BAND_COLORS[b] : null;

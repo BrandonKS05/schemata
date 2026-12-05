@@ -156,7 +156,7 @@
       function fill(pts, style) { ctx.beginPath(); pts.forEach(function (p, i) { var q = P(p); if (i) ctx.lineTo(q[0], q[1]); else ctx.moveTo(q[0], q[1]); }); ctx.closePath(); ctx.fillStyle = style; ctx.fill(); }
       sceneLines(shown, want.locked).forEach(function (ln) {
         if (ln.key === 'patch') fill(ln.pts, 'rgba(227,174,85,0.06)');   // the patch of desk the camera sees
-        if (ln.key === 'lid') fill(ln.pts, 'rgba(30,25,20,0.55)');       // the screen
+        if (ln.key === 'lid') fill(ln.pts, 'rgba(24,29,27,0.55)');       // the screen
         line(ln.pts, ln.close, ln.alpha, ln.width, ln.dash);
         if (ln.key === 'lid') { var c = P(g.cam); ctx.beginPath(); ctx.arc(c[0], c[1], 3.2, 0, 7); ctx.fillStyle = 'rgba(227,174,85,1)'; ctx.fill(); }   // the camera
         if (ln.key === 'zone' && want.locked) fill(ln.pts, 'rgba(156,194,122,0.14)');   // where the paper goes, filled once it is there

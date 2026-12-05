@@ -99,8 +99,25 @@ test('a convergence failure fails even when some nodes were printed', () => {
   const r = lib().compareOp({ n1: 12, n2: 8 }, text);
   assert.equal(r.ok, false);
   assert.ok(r.problems.some(p => /convergence/.test(p)), JSON.stringify(r.problems));
-  const r2 = lib().compareOp({ n1: 12, n2: 8 }, fixture('ngspice-divider.out') + '\nWarning: singular matrix: check nodes n2 and n1\n');
-  assert.equal(r2.ok, false, 'a singular matrix is not a pass');
+});
+
+test('"Warning:" lines are information: a good table with a singular-matrix warning still passes', () => {
+  const warn = 'Warning: singular matrix: check nodes n2 and n1\n';
+  for (const text of [fixture('ngspice-divider.out') + '\n' + warn, warn + '\n' + fixture('ngspice-divider.out')]) {
+    const r = lib().compareOp({ n1: 12, n2: 8 }, text);
+    assert.equal(r.ok, true, JSON.stringify(r.problems));
+    assert.deepEqual(r.problems, []);
+  }
+  assert.deepEqual(lib().parseOp(fixture('ngspice-divider.out') + '\n' + warn).errors, []);
+});
+
+test('real errors still fail: ERROR, aborted runs, no convergence, timestep too small', () => {
+  const good = fixture('ngspice-divider.out');
+  for (const line of ['ERROR: singular matrix', 'run simulation(s) aborted', 'Error: doAnalyses: Too many iterations without convergence', 'doAnalyses: DC solution failed -- no convergence', 'Error: timestep too small']) {
+    const r = lib().compareOp({ n1: 12, n2: 8 }, good + '\n' + line + '\n');
+    assert.equal(r.ok, false, line);
+    assert.ok(r.problems.length >= 1, line);
+  }
 });
 
 test('a node missing from the output fails, naming it', () => {

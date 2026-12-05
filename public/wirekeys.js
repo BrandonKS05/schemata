@@ -10,7 +10,8 @@
      k.state()   { mode: 'idle' | 'placing', cursor, first, hint }. hint: the sentence for the role=status line.
    WireKeys.nextWire(count, current, key): '}' the next wire, '{' the previous, both wrapping; from none (-1) '}' gives the
      first and '{' the last; -1 when there are no wires; any other key keeps current.
-   WireKeys.removeWire(wires, index): a new array without that wire, or the same array when index is not one of them. */
+   WireKeys.removeWire(wires, index): a new array without that wire, or the same array when index is not one of them.
+   WireKeys.wireName(w): "Wire R1 pin 2 to C1 pin 1", the name a screen reader gives a wire. */
 (function (global) {
   'use strict';
   var HINT_FIRST = 'Pick the first pin of the new wire: the arrow keys or Tab move between pins, Enter picks one, or click it. Esc cancels.';
@@ -64,7 +65,17 @@
     if (!Array.isArray(wires) || !(Number.isInteger(index) && index >= 0 && index < wires.length)) return wires;
     return wires.filter(function (w, i) { return i !== index; });
   }
-  var WireKeys = { create: create, nextWire: nextWire, removeWire: removeWire };
+  // wireName(w): "Wire R1 pin 2 to C1 pin 1", for screen readers; an end without a pin is just its name; else "Wire".
+  function end(ref) {
+    var s = typeof ref === 'string' ? ref.trim() : '', dot = s.lastIndexOf('.');
+    if (!s) return '';
+    return dot > 0 && dot < s.length - 1 ? s.slice(0, dot) + ' pin ' + s.slice(dot + 1) : s;
+  }
+  function wireName(w) {
+    var a = end(w && w.from), b = end(w && w.to);
+    return a && b ? 'Wire ' + a + ' to ' + b : 'Wire';
+  }
+  var WireKeys = { create: create, nextWire: nextWire, removeWire: removeWire, wireName: wireName };
   if (typeof module !== 'undefined' && module.exports) module.exports = WireKeys;
   else global.WireKeys = WireKeys;
 })(typeof window !== 'undefined' ? window : globalThis);

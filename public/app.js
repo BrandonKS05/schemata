@@ -3186,7 +3186,8 @@
     if (r.wire) {
       WK = null; state.wiring = null;
       wires().push({ from: r.wire.from, to: r.wire.to, via: [] });
-      state.sel = { kind: 'wire', i: wires().length - 1 };
+      state.sel = { kind: 'wire', i: wires().length - 1 }; HINT_LAST = '';
+      HINT_SAY = 'Wire added: ' + WireKeys.wireName(r.wire).replace(/^Wire /, '') + '. Delete removes it.';
       changed();
       focusPaper();
     } else if (WK && WK.state().mode === 'placing') { state.wiring.first = WK.state().first; renderPaper(); }
@@ -3278,10 +3279,13 @@
     var s = state.sel; if (!s) return;
     if (s.kind === 'comp') $$('g.comp, g.lbl', els.paper).forEach(function (g) { if (g.getAttribute('data-id') === s.id) g.classList.add('sel'); });
     else if (s.kind === 'label') $$('g.free', els.paper).forEach(function (g) { if (Number(g.getAttribute('data-l')) === s.i) g.classList.add('sel'); });
-    else $$('polyline.wire', els.paper).forEach(function (p) { if (Number(p.getAttribute('data-w')) === s.i) p.classList.add('sel'); });
+    else $$('polyline.wire', els.paper).forEach(function (p) {
+      if (Number(p.getAttribute('data-w')) !== s.i) return;
+      p.classList.add('sel'); p.setAttribute('role', 'img'); p.setAttribute('aria-label', WireKeys.wireName(wires()[s.i]));   // the selected wire has a name (#222)
+    });
   }
   function select(sel) {
-    var was = state.sel; state.sel = sel;
+    var was = state.sel; state.sel = sel; HINT_LAST = '';
     if (was && was.kind === 'label' && !(sel && sel.kind === 'label' && sel.i === was.i)) dropEmptyLabelsNow();   // leaving a label
     applySelection(); renderInspector(); paperLabel();
   }
@@ -3303,9 +3307,9 @@
   // ring and card show, and the drawing's label names it for screen readers.
   function navParts() { return comps().filter(function (c) { return c && !isNet(c); }); }
   function paperLabel() {
-    var n = navParts().length, s = state.sel, c = s && s.kind === 'comp' ? findComp(s.id) : null;
+    var n = navParts().length, s = state.sel, c = s && s.kind === 'comp' ? findComp(s.id) : null, w = s && s.kind === 'wire' ? wires()[s.i] : null;
     var l = 'Schematic' + (n ? ', ' + n + ' part' + (n === 1 ? '' : 's') : '');
-    if (state.frozen && n) l += c ? '. Selected: ' + PartNav.partLabel(c) : '. Press ] or [ to select a part';
+    if (state.frozen && n) l += c ? '. Selected: ' + PartNav.partLabel(c) : w ? '. Selected: ' + WireKeys.wireName(w) : '. Press ] or [ to select a part';
     if (els.paper.getAttribute('aria-label') !== l) els.paper.setAttribute('aria-label', l);
   }
   function focusPart(id) {
@@ -3325,7 +3329,8 @@
     if (e.key === '{' || e.key === '}') {   // walk the wires (#222)
       var cw = state.sel && state.sel.kind === 'wire' ? state.sel.i : -1, wi = WireKeys.nextWire(wires().length, cw, e.key);
       if (wi < 0) return;
-      e.preventDefault(); select({ kind: 'wire', i: wi }); focusPaper();
+      e.preventDefault(); HINT_SAY = 'Selected: ' + WireKeys.wireName(wires()[wi]) + '. Delete removes it.';
+      select({ kind: 'wire', i: wi }); focusPaper();
       return;
     }
     if (e.key === '[' || e.key === ']') {
@@ -3341,15 +3346,20 @@
   // What each field shows. A field being typed in is not rewritten, unless the selection has moved to another part or
   // label meanwhile (a click on the drawing can leave the focus in the field): then it shows that one's text (#200).
   var FIELD_FOR = { id: null, value: null, text: null };
+  var HINT_SAY = '', HINT_LAST = '';   // a sentence for the role=status hint at the next render: what a key just did (#222)
   function renderInspector() {
     var s = state.sel, comp = s && s.kind === 'comp' ? findComp(s.id) : null, wire = s && s.kind === 'wire' ? wires()[s.i] : null, label = s && s.kind === 'label' ? labels()[s.i] : null;
     els.inspLabel.hidden = !label;
     if (state.wiring) {
       els.inspHint.textContent = WK ? WK.state().hint : 'Click the first pin of the new wire. Esc cancels.';   // role=status: read out at each step
-      els.inspHint.hidden = false; els.inspComp.hidden = true; els.inspWire.hidden = true;
+      els.inspHint.hidden = false; els.inspHint.classList.remove('vh'); els.inspComp.hidden = true; els.inspWire.hidden = true;
       return;
     }
-    els.inspHint.hidden = !!(comp || wire || label);
+    // the hint (role=status) stays in the accessibility tree while a selection shows, visually hidden, so what { } or
+    // Delete just did is read out (#222)
+    var picked = !!(comp || wire || label), said = HINT_SAY; HINT_SAY = ''; if (said) HINT_LAST = said;
+    els.inspHint.hidden = false; els.inspHint.classList.toggle('vh', picked);
+    if (picked && said) els.inspHint.textContent = said;   // otherwise left as it is: a redraw must not cut the sentence off
     els.inspComp.hidden = !comp; els.inspWire.hidden = !wire;
     if (comp) {
       fillTypeOptions(els.popType, comp.type);
@@ -3367,7 +3377,8 @@
       FIELD_FOR.text = label;
       els.popSize.value = Number(label.size) >= 1.5 ? '2' : Number(label.size) > 0 && Number(label.size) < 0.85 ? '0.7' : '1';
     } else {
-      els.inspHint.textContent = comps().length ? 'Nothing selected.' : 'Add a part to start.';
+      var keep = HINT_LAST && els.inspHint.textContent === HINT_LAST;   // "Wire deleted…" stays until the selection changes
+      els.inspHint.textContent = said || (keep ? HINT_LAST : comps().length ? 'Nothing selected.' : 'Add a part to start.');
     }
   }
   function fillTypeOptions(sel, current) {
@@ -3414,7 +3425,7 @@
       state.circuit.components = comps().filter(function (c) { return c.id !== s.id; });
       state.circuit.wires = wires().filter(function (w) { return !touches(w, s.id); });
     } else if (s.kind === 'label') state.circuit.labels = labels().filter(function (l, i) { return i !== s.i; });
-    else state.circuit.wires = WireKeys.removeWire(wires(), s.i);
+    else { HINT_SAY = 'Wire deleted: ' + WireKeys.wireName(wires()[s.i]).replace(/^Wire /, '') + '.'; state.circuit.wires = WireKeys.removeWire(wires(), s.i); }
     state.sel = null;
     changed();
     if (s.kind === 'wire') focusPaper();   // { or } goes on from here

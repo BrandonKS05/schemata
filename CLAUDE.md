@@ -43,7 +43,7 @@ Scripts, not agents, do the bookkeeping:
 
 ## Limits
 
-- Weekly usage at 60%: finish open PRs only; start no new issues. At 80%: everyone stops.
+- Work continues until weekly usage reaches 80%; at 80%, everyone stops. ceo keeps the queue full until then.
 - The Desktop app is built from `main` only, never from branches. Agents don't build, install or open apps.
 
 ## Dashboards

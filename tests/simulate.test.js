@@ -425,6 +425,53 @@ test('format keeps huge values to three integer digits in G, or uses an exponent
   assert.equal(format(1e9, 'V'), '1.00 GV');
 });
 
+// ---- a unit letter or a leading R marks the decimal point (#140) ----
+test('3V3, 1V8, 5V6 and 2A5 read as 3.3 V, 1.8 V, 5.6 V and 2.5 A', () => {
+  near(parseValue('3V3', 'V'), 3.3, 1e-9, '3V3');
+  near(parseValue('1V8', 'V'), 1.8, 1e-9, '1V8');
+  near(parseValue('5V6', 'V'), 5.6, 1e-9, '5V6');
+  near(parseValue('2A5', 'A'), 2.5, 1e-9, '2A5');
+});
+
+test('a leading R is the decimal point: R47 is 0.47, R022 is 0.022', () => {
+  near(parseValue('R47'), 0.47, 1e-9, 'R47');
+  near(parseValue('R022'), 0.022, 1e-9, 'R022');
+});
+
+test('other values read as before the RKM unit-letter change (guards)', () => {
+  assert.equal(parseValue('4k7'), 4700);
+  assert.equal(parseValue('4R7'), 4.7);
+  assert.equal(parseValue('2k2'), 2200);
+  assert.equal(parseValue('1M5'), 1500000);
+  assert.equal(parseValue('1/4W 10k'), 10000);
+  assert.equal(parseValue('R1 220'), 1);      // today: the 1 of R1 (a part name beside the value)
+  assert.equal(parseValue('10 1W'), 10);
+  near(parseValue('16V 100µF'), 1e-4, 1e-12, '16 V is a rating beside 100 µF');
+  near(parseValue('16V 100µF', 'F'), 1e-4, 1e-12, 'with unit F');
+  assert.equal(parseValue('5 V', 'V'), 5);
+  assert.equal(parseValue('+10 VDC', 'V'), 10);
+});
+
+test('a "3V3" supply rail is a 3.3 V net', () => {
+  const r = run({
+    components: [c('VCC', 'supply', 30, 10, '3V3'), c('R1', 'resistor', 30, 20, '1k', 90), c('G', 'ground', 30, 40)],
+    wires: [w('VCC.1', 'R1.1'), w('R1.2', 'G.1')],
+  });
+  assert.ok(r.ok);
+  near(netV(r, 'VCC.1'), 3.3, 1e-3, '3V3 rail');
+  near(r.parts.R1.i, 3.3e-3, 1e-5, 'current into 1k');
+});
+
+test('a "5V6" zener clamps within 0.1 V of 5.6 V', () => {
+  // 12 V through 470 ohm into a reverse zener: the cathode node sits at the zener voltage
+  const r = run({
+    components: [c('V1', 'battery', 10, 30, '12 V', 90), c('R1', 'resistor', 30, 10, '470'), c('Z1', 'zener', 50, 30, '5V6', 90), c('G', 'ground', 30, 50)],
+    wires: [w('V1.1', 'R1.1'), w('R1.2', 'Z1.2'), w('Z1.1', 'G.1'), w('V1.2', 'G.1')],
+  });
+  assert.ok(r.ok);
+  near(netV(r, 'R1.2'), 5.6, 0.1, 'zener clamp');
+});
+
 // ---- a ground part that no wire touches is not a reference (#141) ----
 const loop = (extra, wires = []) => ({
   components: [c('V1', 'battery', 10, 30, '9 V', 90), c('R1', 'resistor', 30, 10, '1k'), c('R2', 'resistor', 50, 30, '2k', 90), ...extra],

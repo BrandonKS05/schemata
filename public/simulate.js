@@ -70,6 +70,14 @@
     }
   }
 
+  // Is a switch drawn open? Its value or notes say "open", "off" or "drawn open" (any case), and not also "closed" or
+  // "on" ("on/off" is a description, not a state). With no state written it is closed, as before. The simulation
+  // starts there; a hand toggle (opts.switches[id]: true open, false closed) wins.
+  function drawnOpen(part) {
+    var t = String((part && part.value) || '') + ' ' + String((part && part.notes) || '');
+    return /\b(open|off)\b/i.test(t) && !/\b(closed?|on)\b/i.test(t);
+  }
+
   // A transistor's current gain: the number right after β, beta or hFE (any case, then an optional = or :), wherever
   // it is in the label, so the part number ("BC547 hFE=300") is never read as the gain. 100 when there is none, or
   // when it is not a positive number.
@@ -233,7 +241,7 @@
           break;
         case 'switch': {
           a = pin(p, '1'); b = pin(p, '2');
-          var open = opts.switches && opts.switches[p.id] != null ? opts.switches[p.id] : false;
+          var open = opts.switches && opts.switches[p.id] != null ? opts.switches[p.id] : drawnOpen(p);   // a hand toggle wins; else as drawn
           els.push(open ? { kind: 'open', id: p.id, nodes: [a, b], pins: ['1', '2'], open: true } : { kind: 'V', id: p.id, nodes: [a, b], v: 0, pins: ['1', '2'], short: true });
           break;
         }
@@ -763,5 +771,5 @@
     return lines.join('\n');
   }
 
-  global.Simulate = { solve: solve, toSpice: toSpice, parseValue: parseValue, format: format };
+  global.Simulate = { solve: solve, toSpice: toSpice, parseValue: parseValue, format: format, drawnOpen: drawnOpen };
 })(typeof window !== 'undefined' ? window : globalThis);

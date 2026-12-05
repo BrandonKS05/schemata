@@ -3339,7 +3339,12 @@
   // ---------- edit history: every hand edit (and every change the conversation makes) can be stepped back and forward
   // (public/history.js: at most 200 entries; same-key edits a second apart merge)
   var HIST = History.create(200);
-  function histReset() { History.reset(HIST, state.circuit ? JSON.stringify(state.circuit) : null); }
+  // a different drawing starts over (a new read, a Recent drawing, Clear): its undo history, and the switches flipped and
+  // wipers turned by hand in the last one, so each switch starts as drawn (#218). Undo and redo keep them.
+  function histReset() {
+    History.reset(HIST, state.circuit ? JSON.stringify(state.circuit) : null);
+    state.simOpen = {}; state.simWiper = {};
+  }
   function histPush(key) {
     if (!state.circuit) return;
     History.push(HIST, JSON.stringify(state.circuit), key, Date.now());

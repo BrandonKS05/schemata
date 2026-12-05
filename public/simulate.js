@@ -272,12 +272,25 @@
     nets.forEach(function (n, i) { if (i && !n.name) n.name = 'N' + (++count); });
 
     // No ground drawn: measure from the - side of the first source.
-    var hasGround = parts.some(function (p) { return p.type === 'ground'; }), refNet = 0;
-    if (!hasGround) {
-      var src = els.filter(function (e) { return e.kind === 'V' && e.source && !e.rail; })[0] || els.filter(function (e) { return e.kind === 'I'; })[0];
-      if (src) { refNet = src.nodes[1]; assumptions.push('No ground drawn: voltages are measured from the − side of ' + src.id); }
+    var grounds = parts.filter(function (p) { return p.type === 'ground'; }), hasGround = grounds.length > 0, refNet = 0;
+    var src = els.filter(function (e) { return e.kind === 'V' && e.source && !e.rail; })[0] || els.filter(function (e) { return e.kind === 'I'; })[0];
+    var warnings = [];
+    // A ground drawn but with no DC path to any source (wired to nothing, or only to parts off the circuit) would
+    // leave every net floating on the GMIN leak: measure from the - side of the first source instead, and say so.
+    if (hasGround && src) {
+      var all = { els: els, nets: nets }, sources = els.filter(function (e) { return (e.kind === 'V' && e.source) || e.kind === 'I'; });
+      var reached = sources.some(function (e) { return e.nodes.some(function (n) { return n === 0 || dcPath(all, 0, n); }); });
+      if (!reached) {
+        hasGround = false;
+        warnings.push(grounds.map(function (p) { return p.id; }).join(', ') + (grounds.length > 1 ? ' are' : ' is') +
+          ' not connected to the circuit: voltages are measured from ' + src.id + '’s − side');
+      }
     }
-    return { els: els, nets: nets, pinNet: pinNet, assumptions: assumptions, refNet: refNet, hasGround: hasGround };
+    if (!hasGround && src) {
+      refNet = src.nodes[1];
+      if (!grounds.length) assumptions.push('No ground drawn: voltages are measured from the − side of ' + src.id);
+    }
+    return { els: els, nets: nets, pinNet: pinNet, assumptions: assumptions, refNet: refNet, hasGround: hasGround, warnings: warnings };
   }
 
   // ---- nonlinear device currents. Each returns the current INTO each terminal (same order as nodes).
@@ -444,7 +457,7 @@
 
   // ---- solve: the DC operating point and everything the overlay needs
   function solve(drawn, opts) {
-    var net = build(drawn, opts), warnings = [];
+    var net = build(drawn, opts), warnings = net.warnings.slice();
     function operatingPoint() {
       var sol = newton(net, null, 1);
       if (!sol) {   // source stepping: ramp every source up from zero, each step starting from the last answer

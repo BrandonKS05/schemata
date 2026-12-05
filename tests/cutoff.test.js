@@ -67,7 +67,8 @@ test('app.js reads the replies through CutOff and shows a .cut-note for chat, no
   const app = read('app.js');
   assert.ok((app.match(/CutOff\.read\(/g) || []).length >= 2, 'the read/chat reply and the notes are both checked');
   assert.ok(/CutOff\.circuitNote\(/.test(app));
-  assert.ok((app.match(/cut-note/g) || []).length >= 3, 'a cut-note line in the chat, the notes and the read');
+  const shown = app + read('chatlog.js');   // the chat turn is drawn by public/chatlog.js since #301
+  assert.ok((shown.match(/cut-note/g) || []).length >= 3, 'a cut-note line in the chat, the notes and the read');
 });
 
 test('the cut-off line is amber (--warn-text) and announced', () => {

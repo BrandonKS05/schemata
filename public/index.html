@@ -88,17 +88,23 @@
               <div class="sflow-bar" id="sfScanBar" role="progressbar" aria-label="Room scan" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><i id="sfScanFill"></i></div>
             </section>
             <section class="sflow-align" id="sfAlign" hidden>
-              <div class="sflow-angle"><span class="sflow-deg" id="sfAngle">–</span><span class="sflow-hint" id="sfHint" aria-live="polite">Reading the screen angle…</span></div>
-              <div class="sflow-bar sflow-meter" id="sfMeter" role="meter" aria-label="How close the screen is to the best angle, 90°" aria-valuemin="60" aria-valuemax="135" aria-valuenow="90"><i id="sfMeterFill"></i></div>
-              <ul class="sflow-checks" id="sfChecks">
-                <li data-key="camera"><span class="sflow-tick" aria-hidden="true"><svg viewBox="0 0 24 24" width="24" height="24"><circle cx="12" cy="12" r="10.5"/><path d="M7 12.4l3.4 3.4L17 9"/></svg></span><div><b>Camera</b><span class="vh sf-state">not yet: </span><span class="sf-text">Waiting for the camera…</span></div></li>
-                <li data-key="angle"><span class="sflow-tick" aria-hidden="true"><svg viewBox="0 0 24 24" width="24" height="24"><circle cx="12" cy="12" r="10.5"/><path d="M7 12.4l3.4 3.4L17 9"/></svg></span><div><b>Screen angle</b><span class="vh sf-state">not yet: </span><span class="sf-text">Reading the screen angle…</span></div></li>
-                <li data-key="paper"><span class="sflow-tick" aria-hidden="true"><svg viewBox="0 0 24 24" width="24" height="24"><circle cx="12" cy="12" r="10.5"/><path d="M7 12.4l3.4 3.4L17 9"/></svg></span><div><b>Paper placed</b><span class="vh sf-state">not yet: </span><span class="sf-text">Lay a white sheet on the desk in front of the laptop.</span></div></li>
-              </ul>
-              <p class="sflow-badge" id="sfBadge" role="status" hidden>Locked</p>
-              <div class="sflow-actions">
-                <button class="sflow-start" id="sfStart" disabled aria-keyshortcuts="Enter">Start scanning<kbd aria-hidden="true">Return ↵</kbd></button>
-                <button class="sflow-anyway" id="sfAnyway">Start anyway</button>
+              <figure class="sflow-stage">
+                <canvas class="sflow-scene" id="sfScene" role="img" aria-label="Laptop on the desk; the screen angle is not known."></canvas>
+                <ul class="sflow-hud" id="sfHud"></ul>
+                <p class="sflow-badge" id="sfBadge" role="status" hidden>Locked</p>
+              </figure>
+              <div class="sflow-panel">
+                <div class="sflow-angle"><span class="sflow-deg" id="sfAngle">–</span><span class="sflow-hint" id="sfHint" aria-live="polite">Reading the screen angle…</span></div>
+                <div class="sflow-bar sflow-meter" id="sfMeter" role="meter" aria-label="How close the screen is to the best angle" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><i id="sfMeterFill"></i></div>
+                <ul class="sflow-checks" id="sfChecks">
+                  <li data-key="camera"><span class="sflow-tick" aria-hidden="true"><svg viewBox="0 0 24 24" width="24" height="24"><circle cx="12" cy="12" r="10.5"/><path d="M7 12.4l3.4 3.4L17 9"/></svg></span><div><b>Camera</b><span class="vh sf-state">not yet: </span><span class="sf-text">Waiting for the camera…</span></div></li>
+                  <li data-key="angle"><span class="sflow-tick" aria-hidden="true"><svg viewBox="0 0 24 24" width="24" height="24"><circle cx="12" cy="12" r="10.5"/><path d="M7 12.4l3.4 3.4L17 9"/></svg></span><div><b>Screen angle</b><span class="vh sf-state">not yet: </span><span class="sf-text">Reading the screen angle…</span></div></li>
+                  <li data-key="paper"><span class="sflow-tick" aria-hidden="true"><svg viewBox="0 0 24 24" width="24" height="24"><circle cx="12" cy="12" r="10.5"/><path d="M7 12.4l3.4 3.4L17 9"/></svg></span><div><b>Paper placed</b><span class="vh sf-state">not yet: </span><span class="sf-text">Lay a white sheet on the desk in front of the laptop.</span></div></li>
+                </ul>
+                <div class="sflow-actions">
+                  <button class="sflow-start" id="sfStart" disabled aria-keyshortcuts="Enter">Start scanning<kbd aria-hidden="true">Return ↵</kbd></button>
+                  <button class="sflow-anyway" id="sfAnyway">Start anyway</button>
+                </div>
               </div>
             </section>
           </div>
@@ -375,6 +381,7 @@
   <script src="/toast.js"></script>
   <script src="/simrows.js"></script>
   <script src="/setupflow.js"></script>
+  <script src="/deskscene-view.js"></script>
   <script src="/app.js"></script>
   <script src="/parts.js"></script>
 </body>

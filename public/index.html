@@ -173,7 +173,7 @@
       </div>
       <div class="error" id="errorBox" role="alert" hidden><span class="err-ic" aria-hidden="true"></span><span class="err-body"><b class="err-h"></b><span class="err-text"></span><span class="err-help" hidden></span></span><span class="err-acts"><button class="btn small" id="errSettings" type="button" hidden>Open settings</button><button class="btn small" id="errRetry">Try again</button></span></div>
       <div class="inspector" id="inspector" hidden>
-        <span class="insp-hint" id="inspHint"></span>
+        <span class="insp-hint" id="inspHint" role="status"></span>
         <div class="insp-tools" id="inspComp" hidden>
           <label>Type <select id="popType"></select></label>
           <label>ID <input id="popId" autocomplete="off" spellcheck="false"></label>
@@ -194,7 +194,7 @@
         </div>
       </div>
       <div class="chat" id="chat" hidden>
-        <div class="chat-log" id="chatLog" hidden></div>
+        <div class="chat-log" id="chatLog" role="log" aria-label="Conversation about the drawing" hidden></div>
         <form class="askbar" id="askbar">
           <input id="askInput" autocomplete="off" placeholder="Ask about the picture (“what is the gain?”) or change the schematic (“R2 is 30 kΩ”)">
           <button class="btn small primary" id="askBtn" type="submit">Send</button>
@@ -289,6 +289,8 @@
             <dt>⌫ / Delete</dt><dd>Delete the selection</dd>
             <dt>← ↑ → ↓</dt><dd>Nudge the selected part</dd>
             <dt>[ / ]</dt><dd>Select the previous / next part, in reading order</dd>
+            <dt>{ / }</dt><dd>Select the previous / next wire (then ⌫ deletes it)</dd>
+            <dt>← → / Tab, then Enter</dt><dd>While adding a wire: move between pins, and pick the first, then the second</dd>
             <dt>Tab</dt><dd>Move into the drawing; then the arrows go to the nearest part that way (Esc leaves it)</dd>
             <dt>Home / End</dt><dd>In the drawing, go to the first / last part</dd>
             <dt>Enter</dt><dd>Select the part that has focus</dd>
@@ -340,10 +342,12 @@
 
   <script src="/trace.js"></script>
   <script src="/schematic.js"></script>
+  <script src="/chatlog.js"></script>
   <script src="/simulate.js"></script>
   <script src="/scanmath.js"></script>
   <script src="/usage.js"></script>
   <script src="/recent.js"></script>
+  <script src="/wirekeys.js"></script>
   <script src="/freespot.js"></script>
   <script src="/cutoff.js"></script>
   <script src="/settingsactions.js"></script>

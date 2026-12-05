@@ -1,0 +1,51 @@
+name: Workflow lint
+
+# actionlint over every workflow in .github/workflows (#299): expression syntax, job and step keys, permissions, event
+# names, and shellcheck on every run: block (most of the Automerge gate is bash inside a workflow). It runs on pull
+# requests that change a workflow or scripts/automerge-plan.js, and on main when those change.
+# actionlint is a fixed release, downloaded from its GitHub release and checked against the SHA-256 the release
+# publishes (actionlint_<version>_checksums.txt) before it runs; shellcheck is the one on the runner image.
+# To move to a newer actionlint: change both values below, from that release's checksums file.
+
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/**'
+      - 'scripts/automerge-plan.js'
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/**'
+      - 'scripts/automerge-plan.js'
+  workflow_dispatch:   # Automerge runs it on a branch it updated, and on main after a merge that touches these paths
+
+permissions:
+  contents: read
+
+concurrency:
+  # <workflow>-<repository>:<branch>, as the other checks (#319): a fork's branch never shares ours
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && format('{0}:{1}', github.event.pull_request.head.repo.full_name, github.head_ref) || format('{0}:{1}', github.repository, github.ref_name) }}
+  cancel-in-progress: true
+
+jobs:
+  actionlint:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    env:
+      ACTIONLINT_VERSION: '1.7.12'
+      ACTIONLINT_SHA256: '8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install actionlint (fixed release, SHA-256 checked)
+        run: |
+          set -euo pipefail
+          f="actionlint_${ACTIONLINT_VERSION}_linux_amd64.tar.gz"
+          curl -fsSL -o "$f" "https://github.com/rhysd/actionlint/releases/download/v${ACTIONLINT_VERSION}/actionlint_${ACTIONLINT_VERSION}_linux_amd64.tar.gz"
+          echo "${ACTIONLINT_SHA256}  $f" | sha256sum -c -
+          tar -xzf "$f" actionlint
+      - name: shellcheck is there (actionlint runs it on every run block)
+        run: shellcheck --version
+      - name: Lint every workflow
+        run: ./actionlint -color

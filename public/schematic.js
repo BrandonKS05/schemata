@@ -70,7 +70,7 @@
   };
   var GENERIC_ALIASES = { '+': '1', '-': '2', '−': '2', a: '1', k: '2', anode: '1', cathode: '2', pos: '1', neg: '2', positive: '1', negative: '2', left: '1', right: '2', in: '1', out: '2', p: '1', n: '2' };
 
-  function resolvePin(type, raw) {
+  function resolvePin(type, raw, strict) {
     var pins = has(PINS, type) ? PINS[type] : TWO;
     var name = String(raw == null || raw === '' ? '1' : raw).trim().toLowerCase();
     if (has(pins, name)) return name;
@@ -79,7 +79,52 @@
     else if (has(GENERIC_ALIASES, name)) name = GENERIC_ALIASES[name];
     if (has(pins, name)) return name;
     var keys = Object.keys(pins);
-    return keys.length === 1 ? keys[0] : null;
+    return !strict && keys.length === 1 ? keys[0] : null;
+  }
+
+  // A lookup of parts by id, ignoring case; an id that matches none exactly is tried with its spaces taken out, so "R1"
+  // reaches a part called "R 1". When two parts share a name the later one wins, as render's own byId has always done
+  // (the export and its warnings depend on which one a wire meets).
+  function partFinder(parts) {
+    var exact = Object.create(null), bare = Object.create(null);
+    parts.forEach(function (c) {
+      if (!c || typeof c.id !== 'string') return;
+      var k = c.id.trim().toLowerCase(), b = k.replace(/\s+/g, '');
+      exact[k] = c;
+      bare[b] = c;
+    });
+    return function (text) {
+      var k = text.trim().toLowerCase();
+      return k ? (has(exact, k) ? exact[k] : has(bare, k.replace(/\s+/g, '')) ? bare[k.replace(/\s+/g, '')] : null) : null;
+    };
+  }
+  // Which part and pin a wire end names. An id may hold a dot itself ("R1.5"), so, in order:
+  //  1. an explicit split: the longest known id before a dot whose remainder is a real pin of that part ("R1.5.1" is
+  //     R1.5 pin 1 even beside an R1; "R1.1" is R1 pin 1 even beside a part called "R1.1");
+  //  2. the whole text as an id, at its default pin ("R1.5" alone);
+  //  3. as before this rule, any split a one-pin part accepts ("G.top" on a ground).
+  // When 1 wins and the whole text is also a part, `also` names that part, so the reading can be reported. `find`
+  // is partFinder's lookup. null when nothing resolves.
+  function splitEndWith(ref, find, typeOf) {
+    if (typeof ref !== 'string') return null;
+    var t = ref.trim();
+    if (!t) return null;
+    var whole = find(t), wholePin = whole ? resolvePin(typeOf(whole)) : null;
+    for (var pass = 0; pass < 2; pass++) {
+      for (var k = t.lastIndexOf('.'); k > 0; k = t.lastIndexOf('.', k - 1)) {
+        var after = t.slice(k + 1).trim(), comp = after ? find(t.slice(0, k)) : null;   // "R1." names no pin
+        var pin = comp ? resolvePin(typeOf(comp), after, pass === 0) : null;
+        if (pin) return { part: comp, pin: pin, also: pass === 0 && wholePin && whole !== comp ? whole : null };
+      }
+      if (pass === 0 && wholePin) return { part: whole, pin: wholePin, also: null };
+    }
+    return null;
+  }
+  // The same rule for the app, over its own parts ({ id, type } as written): { id, pin, also } with `also` the id of
+  // the part the whole text also names, or null.
+  function splitEnd(ref, parts) {
+    var r = splitEndWith(ref, partFinder(Array.isArray(parts) ? parts : []), function (c) { return canonType(c.type); });
+    return r && { id: r.part.id, pin: r.pin, also: r.also ? r.also.id : null };
   }
 
   function normRot(r) { var n = Math.round(num(r, 0) / 90) * 90; return ((n % 360) + 360) % 360; }
@@ -104,6 +149,13 @@
   function text(x, y, s, o) {
     if (s === '' || s == null) return '';
     return '<text x="' + u(x) + '" y="' + u(y) + '"' + attrs(Object.assign({ 'font-size': u(2.4), 'text-anchor': 'middle', fill: INK, stroke: 'none' }, o || {})) + '>' + esc(s) + '</text>';
+  }
+  // Writing inside a symbol (a meter's V or A, an unknown part's id) is turned back by the part's rotation, about the part's
+  // centre, so it reads upright at any angle while the symbol itself turns (#280).
+  function upright(sym, rotation) {
+    var r = ((Math.round(Number(rotation) || 0) % 360) + 360) % 360;
+    if (!r) return sym;
+    return sym.replace(/<text\b[\s\S]*?<\/text>/g, function (t) { return '<g class="upright" transform="rotate(' + (-r) + ')">' + t + '</g>'; });
   }
   function arrow(x1, y1, x2, y2) {
     var dx = x2 - x1, dy = y2 - y1, len = Math.hypot(dx, dy) || 1, ux = dx / len, uy = dy / len;
@@ -187,7 +239,11 @@
   SYM.supply_arrow = function () { return arrow(0, 0, 0, -4.8); };                               // arrowhead
   SYM.other = function (c) {
     var label = String(c.id || '').slice(0, 7);
-    return leads(4) + rect(-4, -2.5, 8, 5, WHITE) + text(0, 0.85, label, { 'font-size': u(2.2), 'font-weight': '700' });
+    // the id reads upright (#280), so across the box it has 8 units at 0 and 180 and 5 standing on end; bold is about 0.64 em a
+    // letter: a long id is set smaller rather than run out of the box
+    var across = (((Math.round(Number(c.rotation) || 0) % 180) + 180) % 180) === 90 ? 4.4 : 7.4;
+    var fs = Math.min(2.2, across / (Math.max(1, label.length) * 0.64));
+    return leads(4) + rect(-4, -2.5, 8, 5, WHITE) + text(0, fs * 0.38, label, { 'font-size': u(fs), 'font-weight': '700' });
   };
 
   function labelSize(l) { return Math.max(1.6, Math.min(6, 2.4 * (num(l.size, 1) || 1))); }
@@ -310,14 +366,16 @@
     var used = Object.create(null);      // id -> { pin: true }
     var counts = Object.create(null);    // "id.pin" -> wire ends
     var pinAt = Object.create(null);     // "id.pin" -> { x, y, comp }
+    // ids with their spaces taken out ("R 1" is reached by "R1.1"), for a part no exact id matches; first one wins
+    var findPart = partFinder(list), typeOfPart = function (c) { return c.type; };
     function endpoint(ref) {
-      if (typeof ref !== 'string') return null;
-      var m = ref.trim().match(/^([^.]+?)(?:\.(.+))?$/);
-      if (!m) return null;
-      var comp = byId[m[1].trim().toLowerCase()];
-      if (!comp) return null;
-      var pin = resolvePin(comp.type, m[2]);
-      if (!pin) return null;
+      var e = splitEndWith(ref, findPart, typeOfPart);
+      if (!e) return null;
+      var comp = e.part, pin = e.pin;
+      if (e.also) {   // once per text, however many wires use it
+        var said = 'Wire end ' + JSON.stringify(ref.trim()) + ' could be ' + comp.id + ' pin ' + pin + ' or part ' + e.also.id + '; read as ' + comp.id + ' pin ' + pin;
+        if (problems.indexOf(said) < 0) problems.push(said);
+      }
       var local = PINS[comp.type][pin], r = rot(local, comp.rotation);
       return { comp: comp, pin: pin, key: comp.id + '.' + pin, x: comp.x + r.x, y: comp.y + r.y, d: rotDir(local.d, comp.rotation) };
     }
@@ -401,7 +459,7 @@
       var draw = has(SYM, c.type) ? SYM[c.type] : SYM.other;
       var hit = c.type === 'junction' || c.type === 'node' || c.type === 'terminal' ? 2 : /^supply/.test(c.type) ? 4 : 7;   // transparent click target for the editor
       out.push('<g class="comp" data-id="' + esc(c.id) + '" transform="translate(' + u(c.x) + ' ' + u(c.y) + ') rotate(' + c.rotation + ')">' +
-        rect(-hit, -hit, 2 * hit, 2 * hit, { 'class': 'hit', fill: 'transparent', stroke: 'none' }) + draw(c, used[c.id] || {}) + '</g>');
+        rect(-hit, -hit, 2 * hit, 2 * hit, { 'class': 'hit', fill: 'transparent', stroke: 'none' }) + upright(draw(c, used[c.id] || {}), c.rotation) + '</g>');
       out.push('<g class="lbl" data-id="' + esc(c.id) + '">' + labelsFor(c) + '</g>');
     });
     var connectionDots = [];
@@ -493,5 +551,5 @@
 
   function exportGeometry(circuit) { return render(circuit, { exportGeometry: true }).geometry; }
 
-  global.Schematic = { render: render, renderResistorBands: renderResistorBands, PINS: PINS, exportGeometry: exportGeometry, canonType: canonType };
+  global.Schematic = { render: render, renderResistorBands: renderResistorBands, PINS: PINS, exportGeometry: exportGeometry, canonType: canonType, splitEnd: splitEnd };
 })(typeof window !== 'undefined' ? window : globalThis);

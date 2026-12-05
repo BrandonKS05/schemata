@@ -4,21 +4,18 @@ name: Team stats
 # main. One PR from the team-stats branch, "README: team stats", labelled infra, risk:low and automerge, is opened or
 # updated (scripts/team-pr.js decides); when the table is unchanged, nothing happens.
 #
-# When it runs: on push to main (hand merges), when an Automerge run finishes (a merge made with GITHUB_TOKEN does not
-# start push workflows, so automerged PRs would otherwise never update the table), and by hand.
+# When it runs: on push to main (hand merges), and when Automerge dispatches it on main after each merge it makes (a
+# merge made with GITHUB_TOKEN does not start push workflows, so automerged PRs would otherwise never update the
+# table), and by hand. It used to listen for every finished Automerge run, most of which merge nothing (#307).
 # No loop: when the stats PR's own merge is the head of main, team-pr.js answers "none"; and when team-stats already
-# holds the same README, the open PR is left alone (no push, no new Tests run to cancel the one in flight). Only
-# successful Automerge runs count: a cancelled or skipped one starts nothing here.
+# holds the same README, the open PR is left alone (no push, no new Tests run to cancel the one in flight).
 # CI on the stats PR: a push or PR made with GITHUB_TOKEN starts no workflows, so this dispatches Tests on the
 # team-stats branch itself (workflow_dispatch is the exception GitHub allows); Automerge then sees a green Tests run.
 
 on:
   push:
     branches: [main]
-  workflow_run:
-    workflows: ['Automerge']
-    types: [completed]
-  workflow_dispatch:
+  workflow_dispatch:   # Automerge, after each merge it makes (#307)
 
 permissions:
   contents: write
@@ -32,7 +29,6 @@ concurrency:
 
 jobs:
   team:
-    if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:

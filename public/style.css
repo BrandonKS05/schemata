@@ -299,7 +299,7 @@ main { max-width: 1400px; margin: 0 auto; padding: 16px 18px 0; display: grid; g
 .insp-tools { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .insp-tools label { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--muted); }
 .insp-tools input { width: 110px; min-width: 11ch; }   /* "R_PULL", "4.7 kΩ" stay readable (#228) */
-#popId { width: 11ch; }
+#popId { width: calc(11ch + 24px); }   /* 11ch of text plus the padding and border (#228) */
 .askbar { display: flex; gap: 8px; padding: 10px 14px; margin: 0; }
 /* the conversation under the schematic: questions get answers, requests for a change change the drawing */
 .chat { border-top: 1px solid var(--line); }

@@ -1,0 +1,71 @@
+name: Team stats
+
+# Regenerates the README "Team" section (scripts/team.js, #97) and proposes it as a pull request: it never pushes to
+# main. One PR from the team-stats branch, "README: team stats", labelled infra, risk:low and automerge, is opened or
+# updated (scripts/team-pr.js decides); when the table is unchanged, nothing happens.
+#
+# When it runs: on push to main (hand merges), when an Automerge run finishes (a merge made with GITHUB_TOKEN does not
+# start push workflows, so automerged PRs would otherwise never update the table), and by hand.
+# No loop: when the stats PR's own merge is the head of main, team-pr.js answers "none"; and when team-stats already
+# holds the same README, the open PR is left alone (no push, no new Tests run to cancel the one in flight). Only
+# successful Automerge runs count: a cancelled or skipped one starts nothing here.
+# CI on the stats PR: a push or PR made with GITHUB_TOKEN starts no workflows, so this dispatches Tests on the
+# team-stats branch itself (workflow_dispatch is the exception GitHub allows); Automerge then sees a green Tests run.
+
+on:
+  push:
+    branches: [main]
+  workflow_run:
+    workflows: ['Automerge']
+    types: [completed]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pull-requests: write
+  issues: write        # labels
+  actions: write       # to dispatch Tests on the team-stats branch
+
+concurrency:
+  group: team-stats
+  cancel-in-progress: false
+
+jobs:
+  team:
+    if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 1
+      - name: Regenerate the Team section and open or update the stats PR
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          head_subject=$(git log -1 --format=%s)
+          result=$(node scripts/team.js)
+          echo "README team section: $result"
+          existing=$(gh pr list --state open --head team-stats --base main --json number --jq '.[0].number // empty')
+          same=0
+          if git fetch -q --depth=1 origin team-stats 2>/dev/null && git show FETCH_HEAD:README.md | cmp -s - README.md; then same=1; fi
+          echo "team-stats already has this README: $same"
+          action=$(CHANGED=$([ "$result" = changed ] && echo 1 || echo 0) EXISTING_PR="$existing" HEAD_SUBJECT="$head_subject" BRANCH_SAME="$same" node scripts/team-pr.js)
+          echo "action: $action"
+          [ "$action" = none ] && exit 0
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git checkout -B team-stats
+          git add README.md
+          git commit -q -m 'README: team stats'
+          git push --force origin HEAD:refs/heads/team-stats
+          body='The README "Team" section, regenerated from the GitHub API by the Team stats workflow (scripts/team.js).'
+          if [ "$action" = create ]; then
+            gh pr create --base main --head team-stats --title 'README: team stats' --body "$body"
+          fi
+          n=$(gh pr list --state open --head team-stats --base main --json number --jq '.[0].number')
+          gh pr edit "$n" --add-label infra --add-label risk:low --add-label automerge
+          gh workflow run tests.yml --ref team-stats

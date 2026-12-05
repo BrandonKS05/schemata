@@ -47,7 +47,7 @@ if (process.argv.includes('--remove')) {
 } else {
   fs.mkdirSync(hooks, { recursive: true });
   fs.mkdirSync(tools, { recursive: true });
-  ['app-quick.js', 'app-master.js'].forEach((f) => fs.copyFileSync(path.join(__dirname, f), path.join(tools, f)));
+  ['app-quick.js', 'app-master.js', 'appinstall.js'].forEach((f) => fs.copyFileSync(path.join(__dirname, f), path.join(tools, f)));
   fs.writeFileSync(file, text.replace(/\n*$/, '\n\n') + block + '\n');
   fs.chmodSync(file, 0o755);
   console.log(`app:hooks: installed in ${file}, scripts in ${tools}; log: .git/schemata-apps.log`);

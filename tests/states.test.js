@@ -47,3 +47,21 @@ test('app.js draws these, and "Add a part" opens the editor before it focuses th
   assert.match(app, /States\.emptyFor\(\{[^}]*canEdit: state\.frozen \|\| !!state\.frames/);
   assert.match(app, /if \(a === 'add'\) \{ if \(!state\.frozen\) freeze\(\); if \(state\.frozen\) els\.addType\.focus\(\); \}/);
 });
+
+test('errorView: the server\'s 502 "could not reach" text is a network error that offers settings (#45)', () => {
+  assert.deepStrictEqual(S.errorView('Could not reach the Anthropic API. Check the network and try again.'), { kind: 'net', heading: 'Can’t reach Anthropic', settings: true });
+});
+
+test('errorView: the 429 rate-limit text is the new kind "rate", with no settings (#45)', () => {
+  const v = S.errorView('Rate limited by the Anthropic API. Wait a moment and try again.');
+  assert.strictEqual(v.kind, 'rate');
+  assert.match(v.heading, /busy/i);
+  assert.strictEqual(v.settings, false);
+});
+
+test('errorView: the 529 Overloaded text is also kind "rate" (#45)', () => {
+  const v = S.errorView('Anthropic API error (529): Overloaded');
+  assert.strictEqual(v.kind, 'rate');
+  assert.match(v.heading, /busy/i);
+  assert.strictEqual(v.settings, false);
+});

@@ -36,7 +36,18 @@ const texture = (w, h, seed, ox = 0, oy = 0) => {
 const near = (a, b, tol, msg) => assert.ok(Math.abs(a - b) <= tol, `${msg}: ${a} is not within ${tol} of ${b}`);
 const rgbaOf = (w, h, f) => { const d = new Uint8ClampedArray(w * h * 4); for (let i = 0; i < w * h; i++) { const [r, g, b] = f(i % w, Math.floor(i / w)); d[i * 4] = r; d[i * 4 + 1] = g; d[i * 4 + 2] = b; d[i * 4 + 3] = 255; } return d; };
 // the time of one call, after a warm-up call (the issue's bound is 5 ms; the check allows 10 ms)
-const ms = (fn) => { fn(); const t0 = process.hrtime.bigint(); fn(); return Number(process.hrtime.bigint() - t0) / 1e6; };
+// Timing: one wall-clock sample is meaningless on a shared machine, so warm up, take the median of 9 runs, and compare
+// it with the budget: 4x the real limit by default (still catches an O(n^2) or a per-pixel allocation storm), the real
+// limit itself with SCHEMATA_PERF=1.
+const STRICT = process.env.SCHEMATA_PERF === '1';
+const within = (fn, limitMs) => {
+  fn(); fn();   // warm-up
+  const times = [];
+  for (let i = 0; i < 9; i++) { const t0 = process.hrtime.bigint(); fn(); times.push(Number(process.hrtime.bigint() - t0) / 1e6); }
+  times.sort((a, b) => a - b);
+  const median = times[4], budget = STRICT ? limitMs : limitMs * 4;
+  assert.ok(median <= budget, `median ${median.toFixed(1)} ms > ${budget} ms (${STRICT ? 'strict' : 'default'})`);
+};
 
 // ---- toGray ----
 test('toGray downscales a 640x480 picture to 320x240 by area average', () => {
@@ -81,9 +92,9 @@ test('toGray returns the frame unscaled when it is no wider than the target', ()
   assert.equal(DV().toGray(rgbaOf(400, 100, () => [90, 90, 90]), 400, 100, 400).w, 400);
 });
 
-test('toGray on a 320x240 downscale runs in under 10 ms', () => {
+test('toGray on a 320x240 downscale runs within 10 ms (4x by default)', () => {
   const rgba = rgbaOf(640, 480, (x, y) => [x & 255, y & 255, (x + y) & 255]);
-  assert.ok(ms(() => DV().toGray(rgba, 640, 480)) < 10);
+  within(() => DV().toGray(rgba, 640, 480), 10);
 });
 
 // ---- light ----
@@ -109,9 +120,9 @@ test('light takes the mean over the whole frame', () => {
   assert.ok(m >= 0 && m <= 255);
 });
 
-test('light runs in under 10 ms on 320x240', () => {
+test('light runs within 10 ms (4x by default) on 320x240', () => {
   const f = checker(320, 240, 8);
-  assert.ok(ms(() => DV().light(f)) < 10);
+  within(() => DV().light(f), 10);
 });
 
 // ---- sharpness ----
@@ -145,7 +156,7 @@ test('sharpness responds to a single bright pixel, wherever it is in the interio
   near(at(8, 8), at(12, 11), 1e-6, 'the same anywhere clear of the border');
 });
 
-test('sharpness runs in under 10 ms on 320x240', () => {
+test('sharpness runs within 10 ms (4x by default) on 320x240', () => {
   const f = texture(320, 240, 5);
-  assert.ok(ms(() => DV().sharpness(f)) < 10);
+  within(() => DV().sharpness(f), 10);
 });

@@ -287,38 +287,72 @@
 
   // Delaunay triangulation (Bowyer-Watson) of [{x, y}] -> [[i, j, k], ...] as indices into `points`, counter-clockwise.
   // Repeated points are used once (the first); fewer than 3 distinct points, or all on one line, give [].
+  // The points are centred and scaled to a span of 1 first, so the circle tests stay exact far from the origin.
+  // The starting super-triangle's corners are treated as infinitely far away ("ghost" triangles): a triangle with
+  // one such corner stands for the half-plane beyond its real edge, one with two for the half-plane beyond its real
+  // point, and these are tested by which side of a line a point is on, not with a huge circle. So nothing depends
+  // on how big the super-triangle is: hull slivers are kept and nearly collinear sets triangulate.
   function delaunay(points) {
-    var pts = [], idx = [], seen = {};
+    var raw = [], idx = [], seen = {};
     (points || []).forEach(function (p, i) {
       if (!p || !isFinite(p.x) || !isFinite(p.y)) return;
       var key = p.x + ',' + p.y;
       if (seen[key]) return;
-      seen[key] = true; pts.push([p.x, p.y]); idx.push(i);
+      seen[key] = true; raw.push(p); idx.push(i);
     });
-    var n = pts.length;
+    var n = raw.length;
     if (n < 3) return [];
     var minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
-    pts.forEach(function (p) { minX = Math.min(minX, p[0]); maxX = Math.max(maxX, p[0]); minY = Math.min(minY, p[1]); maxY = Math.max(maxY, p[1]); });
-    var span = Math.max(maxX - minX, maxY - minY) || 1, mx = (minX + maxX) / 2, my = (minY + maxY) / 2, M = 64 * span;
-    // the super-triangle's corners, far outside every point
-    pts.push([mx - M, my - M], [mx + M, my - M], [mx, my + M]);
+    raw.forEach(function (p) { minX = Math.min(minX, p.x); maxX = Math.max(maxX, p.x); minY = Math.min(minY, p.y); maxY = Math.max(maxY, p.y); });
+    var span = Math.max(maxX - minX, maxY - minY) || 1, cx0 = (minX + maxX) / 2, cy0 = (minY + maxY) / 2;
+    var X = new Float64Array(n + 3), Y = new Float64Array(n + 3);
+    raw.forEach(function (p, i) { X[i] = (p.x - cx0) / span; Y[i] = (p.y - cy0) / span; });   // within [-0.5, 0.5]
+    X[n] = -10; Y[n] = -10; X[n + 1] = 10; Y[n + 1] = -10; X[n + 2] = 0; Y[n + 2] = 10;   // the super-triangle
+    // the direction from super corner i to super corner j (exact small numbers)
+    function sdir(i, j) { return [(X[j] - X[i]) / 10, (Y[j] - Y[i]) / 10]; }
+    function orient(ax, ay, bx, by, px, py) { return (bx - ax) * (py - ay) - (by - ay) * (px - ax); }
     var tris = [];
     function addTri(a, b, c) {
-      var A = pts[a], B = pts[b], C = pts[c];
-      var d = 2 * (A[0] * (B[1] - C[1]) + B[0] * (C[1] - A[1]) + C[0] * (A[1] - B[1]));
-      if (d === 0) return;
-      if (d < 0) { var t = b; b = c; c = t; B = pts[b]; C = pts[c]; d = -d; }   // counter-clockwise
-      var a2 = A[0] * A[0] + A[1] * A[1], b2 = B[0] * B[0] + B[1] * B[1], c2 = C[0] * C[0] + C[1] * C[1];
-      var ux = (a2 * (B[1] - C[1]) + b2 * (C[1] - A[1]) + c2 * (A[1] - B[1])) / d;
-      var uy = (a2 * (C[0] - B[0]) + b2 * (A[0] - C[0]) + c2 * (B[0] - A[0])) / d;
-      tris.push({ a: a, b: b, c: c, x: ux, y: uy, r2: (A[0] - ux) * (A[0] - ux) + (A[1] - uy) * (A[1] - uy) });
+      // counter-clockwise (by real coordinates; the super corners' places only set the order)
+      if (orient(X[a], Y[a], X[b], Y[b], X[c], Y[c]) < 0) { var t = b; b = c; c = t; }
+      var T = { a: a, b: b, c: c, ghosts: (a >= n) + (b >= n) + (c >= n) };
+      if (!T.ghosts) {
+        var ax = X[a], ay = Y[a], bx = X[b], by = Y[b], qx = X[c], qy = Y[c];
+        var d = 2 * (ax * (by - qy) + bx * (qy - ay) + qx * (ay - by));
+        if (d === 0) return;   // three points on a line make no triangle
+        var a2 = ax * ax + ay * ay, b2 = bx * bx + by * by, c2 = qx * qx + qy * qy;
+        T.x = (a2 * (by - qy) + b2 * (qy - ay) + c2 * (ay - by)) / d;
+        T.y = (a2 * (qx - bx) + b2 * (ax - qx) + c2 * (bx - ax)) / d;
+        T.r2 = (ax - T.x) * (ax - T.x) + (ay - T.y) * (ay - T.y);
+      }
+      tris.push(T);
+    }
+    // Is point i inside triangle T's circumcircle (strictly)?
+    function inside(T, i) {
+      var px = X[i], py = Y[i];
+      if (T.ghosts === 3) return true;
+      if (T.ghosts === 0) { var dx = px - T.x, dy = py - T.y; return dx * dx + dy * dy < T.r2 * (1 - 1e-12); }
+      var v = [T.a, T.b, T.c];
+      if (T.ghosts === 1) {   // the half-plane beyond the real edge (u, w), the side the ghost corner is on
+        var k = v[0] >= n ? 0 : v[1] >= n ? 1 : 2, u = v[(k + 1) % 3], w = v[(k + 2) % 3];
+        var o = orient(X[u], Y[u], X[w], Y[w], px, py);
+        if (o > 1e-15) return true;
+        if (o < -1e-15) return false;
+        // on the edge's line: inside only between its ends (the edge is split there)
+        var t = (px - X[u]) * (X[w] - X[u]) + (py - Y[u]) * (Y[w] - Y[u]), len = (X[w] - X[u]) * (X[w] - X[u]) + (Y[w] - Y[u]) * (Y[w] - Y[u]);
+        return t > 0 && t < len;
+      }
+      // two ghosts and real point r: the half-plane through r, parallel to the ghosts' direction, on their side. With
+      // (r, g1, g2) counter-clockwise the ghosts lie to the right of the line r -> r + (g2 - g1).
+      var ri = v[0] < n ? 0 : v[1] < n ? 1 : 2, r = v[ri], g1 = v[(ri + 1) % 3], g2 = v[(ri + 2) % 3], dd = sdir(g1, g2);
+      return orient(X[r], Y[r], X[r] + dd[0], Y[r] + dd[1], px, py) < -1e-15;
     }
     addTri(n, n + 1, n + 2);
     for (var i = 0; i < n; i++) {
-      var px = pts[i][0], py = pts[i][1], edges = {}, keep = [];
+      var edges = {}, keep = [];
       for (var t = 0; t < tris.length; t++) {
-        var T = tris[t], ddx = px - T.x, ddy = py - T.y;
-        if (ddx * ddx + ddy * ddy < T.r2 * (1 - 1e-12)) {   // inside the circumcircle: this triangle goes
+        var T = tris[t];
+        if (inside(T, i)) {
           [[T.a, T.b], [T.b, T.c], [T.c, T.a]].forEach(function (e) {
             var k = e[0] < e[1] ? e[0] + ':' + e[1] : e[1] + ':' + e[0];
             if (edges[k]) edges[k].n++; else edges[k] = { n: 1, a: e[0], b: e[1] };
@@ -329,7 +363,7 @@
       for (var k in edges) if (edges[k].n === 1) addTri(edges[k].a, edges[k].b, i);
     }
     var out = [];
-    tris.forEach(function (T) { if (T.a < n && T.b < n && T.c < n) out.push([idx[T.a], idx[T.b], idx[T.c]]); });
+    tris.forEach(function (T) { if (!T.ghosts) out.push([idx[T.a], idx[T.b], idx[T.c]]); });
     return out;
   }
 
@@ -339,23 +373,27 @@
   //   add(points, t): points [{x, y}] in frame pixels; t: when (ms)
   //   snapshot() -> { vertices: [{x, y, t}], triangles: delaunay(vertices), coverage: 0-1 share of cells visited,
   //                   visited: Uint8Array(cols x rows), cols, rows }
+  // Age is kept as a queue of cells in the order they were last refreshed (a refresh queues the cell again and the
+  // older entry is skipped later), so dropping the oldest never sorts.
   function createMesh(opts) {
     opts = opts || {};
     var w = opts.w || 320, h = opts.h || 240, cell = opts.cell || 16, maxV = opts.maxVertices || 600;
     var cols = Math.ceil(w / cell), rows = Math.ceil(h / cell), visited = new Uint8Array(cols * rows), seen = 0;
-    var byCell = {}, order = 0;
+    var byCell = {}, count = 0, order = 0, queue = [], head = 0;
     function add(points, t) {
       (points || []).forEach(function (p) {
         if (!p || !(p.x >= 0 && p.x < w && p.y >= 0 && p.y < h)) return;
         var c = Math.floor(p.y / cell) * cols + Math.floor(p.x / cell);
         if (!visited[c]) { visited[c] = 1; seen++; }
-        byCell[c] = { x: p.x, y: p.y, t: t, n: order++ };
+        if (!byCell[c]) count++;
+        byCell[c] = { x: p.x, y: p.y, t: t, n: order };
+        queue.push({ c: c, n: order++ });
       });
-      var keys = Object.keys(byCell);
-      if (keys.length > maxV) {
-        keys.sort(function (a, b) { return byCell[a].t - byCell[b].t || byCell[a].n - byCell[b].n; });
-        for (var i = 0; i < keys.length - maxV; i++) delete byCell[keys[i]];
+      while (count > maxV && head < queue.length) {
+        var q = queue[head++], v = byCell[q.c];
+        if (v && v.n === q.n) { delete byCell[q.c]; count--; }   // else a stale entry: the cell was refreshed since
       }
+      if (head > 1024 && head * 2 > queue.length) { queue = queue.slice(head); head = 0; }
     }
     function snapshot() {
       var vertices = Object.keys(byCell).map(function (k) { return byCell[k]; })
@@ -465,7 +503,72 @@
     return { update: update, state: state };
   }
 
-  var DeskVision = { toGray: toGray, light: light, sharpness: sharpness, features: features, track: track, motion: motion, delaunay: delaunay, createMesh: createMesh, createAlign: createAlign, coverage: coverage, cameraHeightCm: cameraHeightCm };
+  // ---- the Room Scan's steps (#147) -------------------------------------------------------------------------------
+
+  // createScan({ steps = ['left','right','up','down'], stepTimeoutMs = 2000, holdMs = 300, minStepMs = 1200 })
+  //   -> { update(input), state() }
+  //   input: { t (ms), motion: { dir, mag }, light: { mean, level }, sharpness, featureCount, mesh: snapshot,
+  //            lidDeg?, features?: [{x, y}], h?: frame height }
+  // A step is done when motion.dir has matched it for holdMs in a row and the step has lasted minStepMs, or at
+  // stepTimeoutMs (timedOut: true), so the scan never gets stuck: four steps take 4 x 1.2 s to 4 x 2 s (plus a hold).
+  function createScan(opts) {
+    opts = opts || {};
+    var steps = opts.steps || ['left', 'right', 'up', 'down'], timeout = opts.stepTimeoutMs != null ? opts.stepTimeoutMs : 2000;
+    var holdMs = opts.holdMs != null ? opts.holdMs : 300, minStep = opts.minStepMs != null ? opts.minStepMs : 1200;
+    var cur = 0, start = null, match = null, completed = [], stepProgress = 0, lines = [], facts = {};
+    var lid = null, lower = 0, plane = { pitchDeg: 0, conf: 0 };
+    function say(key, value, text) {   // a status line, once per fact and again only when it changes meaningfully
+      if (facts[key] === value) return;
+      facts[key] = value;
+      lines.push(text);
+      if (lines.length > 4) lines.shift();
+    }
+    function facts_(input) {
+      if (input.light && input.light.level) say('light', input.light.level, '> sampling light… ' + (input.light.level === 'good' ? 'ok' : input.light.level));
+      var f = input.featureCount;
+      if (f > 0) say('features', Math.round(f / 25) * 25 || 25, '> tracking ' + f + ' features');   // again only per 25
+      var cov = input.mesh && input.mesh.coverage;
+      if (cov > 0) say('mesh', Math.floor(cov * 10), '> building mesh… ' + Math.round(cov * 100) + '%');   // per 10%
+      if (input.sharpness != null && isFinite(input.sharpness)) say('focus', input.sharpness >= 100 ? 'sharp' : 'soft', '> checking focus… ' + (input.sharpness >= 100 ? 'ok' : 'soft'));
+    }
+    function deskPlane(input) {
+      if (input.lidDeg != null && isFinite(input.lidDeg)) lid = input.lidDeg;
+      var pts = input.features || (input.mesh && input.mesh.vertices), H = input.h || 240;
+      if (pts) lower = Math.max(lower, pts.filter(function (p) { return p.y >= H * 2 / 3; }).length);
+      else if (input.lowerFeatures != null) lower = Math.max(lower, input.lowerFeatures);
+      var fromFeatures = Math.min(1, lower / 40);
+      plane = lid != null ? { pitchDeg: lid - 90, conf: 0.5 + 0.5 * fromFeatures } : { pitchDeg: 0, conf: 0.3 * fromFeatures };
+    }
+    function update(input) {
+      input = input || {};
+      var t = input.t || 0;
+      facts_(input); deskPlane(input);
+      if (cur >= steps.length) return state();
+      if (start == null) start = t;
+      var step = steps[cur], elapsed = t - start;
+      if (input.motion && input.motion.dir === step) { if (match == null) match = t; } else match = null;
+      var held = match != null ? t - match : 0;
+      // a running max over the step: a match that breaks must not pull the bar back
+      stepProgress = Math.max(stepProgress, Math.min(1, Math.max(elapsed / timeout, match != null ? Math.min(elapsed / minStep, held / holdMs) : 0)));
+      var done = match != null && held >= holdMs && elapsed >= minStep, timedOut = !done && elapsed >= timeout;
+      if (done || timedOut) {
+        completed.push({ step: step, timedOut: timedOut });
+        cur++; start = t; match = null; stepProgress = 0;
+      }
+      return state();
+    }
+    function state() {
+      var done = cur >= steps.length;
+      return {
+        step: done ? 'done' : steps[cur], stepProgress: done ? 1 : stepProgress,
+        progress: done ? 100 : Math.min(100, (completed.length + stepProgress) / steps.length * 100),
+        completed: completed.slice(), deskPlane: { pitchDeg: plane.pitchDeg, conf: plane.conf }, status: lines.slice(),
+      };
+    }
+    return { update: update, state: state };
+  }
+
+  var DeskVision = { toGray: toGray, light: light, sharpness: sharpness, features: features, track: track, motion: motion, delaunay: delaunay, createMesh: createMesh, createAlign: createAlign, coverage: coverage, cameraHeightCm: cameraHeightCm, createScan: createScan };
   global.DeskVision = DeskVision;
   if (typeof module !== 'undefined' && module.exports) module.exports = DeskVision;
 })(typeof window !== 'undefined' ? window : globalThis);

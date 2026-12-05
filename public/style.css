@@ -616,7 +616,7 @@ main.phase-scan .viewfinder.sflow-open { height: auto; min-height: 0; }   /* the
   font: 12px/1.35 ui-monospace, "SF Mono", Menlo, monospace; color: rgba(var(--amber-rgb),.92); font-variant-numeric: tabular-nums; }
 .sflow-hud b { display: inline-block; min-width: 6ch; font-weight: 600; opacity: .7; }
 .sflow-stage .sflow-badge { position: absolute; left: 50%; bottom: 16px; transform: translateX(-50%); background: rgba(var(--espresso-rgb),.85); }
-.sflow-panel { display: flex; flex-direction: column; justify-content: center; gap: 16px; min-width: 0; }
+.sflow-panel { display: flex; flex-direction: column; justify-content: flex-start; gap: 16px; min-width: 0; padding-top: 8px; }
 .sflow-panel .sflow-angle { justify-content: flex-start; }
 .sflow-panel .sflow-actions { justify-content: flex-start; }
 @media (max-width: 760px) { .sflow-align { grid-template-columns: 1fr; } }

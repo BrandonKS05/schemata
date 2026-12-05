@@ -124,7 +124,7 @@
   function init() {
     paper = document.getElementById('paper'); if (!paper) return;
     wrap = paper.parentElement; wrap.classList.add('pp-wrap');
-    card = document.createElement('div'); card.id = 'partCard'; card.className = 'pp-card'; card.setAttribute('aria-hidden', 'true'); card.hidden = true;
+    card = document.createElement('div'); card.id = 'partCard'; card.className = 'pp-card theme-dark';   // dark in both themes (#313) card.setAttribute('aria-hidden', 'true'); card.hidden = true;
     card.innerHTML = '<div class="pp-line"></div><div class="pp-check" hidden></div><div class="pp-more" hidden>(more in the inspector)</div>';
     wrap.appendChild(card);
     if (!paper.hasAttribute('tabindex')) paper.setAttribute('tabindex', '-1');   // where Esc puts focus: the next Tab goes on from the drawing

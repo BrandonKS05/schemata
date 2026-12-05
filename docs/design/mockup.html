@@ -1,0 +1,407 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Schemata: drafting-table direction (mockup)</title>
+<script>
+  /* ?theme=dark | ?theme=light (else the system), ?state=chat shows a two-message chat */
+  (function () {
+    var q = new URLSearchParams(location.search), t = q.get('theme'), s = q.get('state');
+    if (t) document.documentElement.dataset.theme = t;
+    if (s) document.documentElement.dataset.state = s;
+  })();
+</script>
+<style>
+/* ===== Fonts: bundled OFL files, no CDN. Atkinson Hyperlegible Next (UI) + Atkinson Hyperlegible Mono (values).
+   The bundled copies add cmap entries U+00B5 (micro sign) -> mu and U+2126 (ohm sign) -> Omega, which
+   Simulate.format() and hand-typed values use. */
+@font-face { font-family: "Atkinson Next"; src: url("../../public/fonts/AtkinsonHyperlegibleNext-Variable.woff2") format("woff2"); font-weight: 200 800; font-display: swap; }
+@font-face { font-family: "Atkinson Mono"; src: url("../../public/fonts/AtkinsonHyperlegibleMono-Variable.woff2") format("woff2"); font-weight: 200 800; font-display: swap; }
+
+/* ===== Tokens. Light is the default; dark via the system or data-theme. Every colour the rules use is here. */
+:root {
+  color-scheme: light;
+  /* the desk: everything that is not the drawing sits on it, printed, not boxed */
+  --desk: #E3E6E0;
+  --raised: #F2F4EF;      /* inputs, menus, dialogs, the selected-row wash base */
+  --sunk: #D8DCD5;        /* table head band, pressed states */
+  --rule: #C9CEC6;        /* hairlines: decorative, separates regions */
+  --rule-strong: #727D75; /* control borders: 3.4:1 on --desk */
+  --ink: #1B2420;         /* text, 12.6:1 on --desk */
+  --ink-2: #4A5550;       /* secondary text, 6.2:1 on --desk */
+  --accent: #2C47B8;      /* cobalt drafting ink: primary action, selection, live state */
+  --accent-hover: #233A9A;
+  --on-accent: #FFFFFF;
+  --accent-wash: rgba(44, 71, 184, .10);
+  --sel-row: #D5DBEF;
+  --warn-text: #7A500E;   /* amber, the existing warning semantics */
+  --warn-wash: rgba(168, 112, 26, .12);
+  --danger: #A63E29;
+  --ok: #2F6B33;
+  /* the drawing sheet */
+  --paper: #FFFFFF;
+  --grid-minor: #E4EDF5;  /* non-photo blue, as on drafting vellum */
+  --grid-major: #C9DCEB;
+  --paper-ink: #24211E;   /* = schematic.js INK */
+  --paper-ink-2: #514941;
+  --accent-ink: #2C47B8;  /* selection on the sheet: 7.8:1 on white */
+  /* voltage legend: unchanged from app.js voltColor() */
+  --v-neg: #D94A3D; --v-zero: #8A8580; --v-pos: #2E9E52;
+  /* shadows: only the sheet and floating surfaces have one */
+  --shadow-sheet: 0 1px 1px rgba(27, 36, 32, .06), 0 10px 28px -14px rgba(27, 36, 32, .28);
+  --shadow-float: 0 1px 2px rgba(27, 36, 32, .10), 0 16px 40px -12px rgba(27, 36, 32, .30);
+  --focus: 0 0 0 2px var(--desk), 0 0 0 4px var(--accent);
+
+  /* type */
+  --font-ui: "Atkinson Next", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --font-mono: "Atkinson Mono", ui-monospace, "SF Mono", Menlo, monospace;
+  --fs-11: 11px; --fs-12: 12px; --fs-13: 13px; --fs-15: 15px; --fs-18: 18px; --fs-22: 22px;
+  /* space */
+  --s1: 4px; --s2: 8px; --s3: 12px; --s4: 16px; --s5: 24px; --s6: 32px; --s7: 48px;
+  /* radii: by role, not one size for everything */
+  --r-sheet: 2px; --r-input: 4px; --r-btn: 6px; --r-float: 10px; --r-pill: 999px;
+  /* layout */
+  --bar-h: 48px; --status-h: 28px; --rail-w: 248px; --inst-w: 320px;
+}
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --desk: #1F2523; --raised: #29302D; --sunk: #181D1B;
+  --rule: #343C38; --rule-strong: #6F7A74;
+  --ink: #E4E9E4; --ink-2: #A3AEA8;
+  --accent: #93A8FF; --accent-hover: #AFBEFF; --on-accent: #0F1A45;
+  --accent-wash: rgba(147, 168, 255, .12); --sel-row: #2B3550;
+  --warn-text: #E8B45A; --warn-wash: rgba(232, 180, 90, .12);
+  --danger: #F08A74; --ok: #8CC88A;
+  --paper: #E9ECE6; --grid-minor: #DAE2E6; --grid-major: #C3D2DD;
+  --accent-ink: #2C47B8;
+  --shadow-sheet: 0 1px 1px rgba(0, 0, 0, .25), 0 14px 36px -16px rgba(0, 0, 0, .6);
+  --shadow-float: 0 1px 2px rgba(0, 0, 0, .3), 0 18px 44px -12px rgba(0, 0, 0, .6);
+}
+
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; }
+body {
+  background: var(--desk); color: var(--ink);
+  font: 400 var(--fs-13)/1.45 var(--font-ui);
+  -webkit-font-smoothing: antialiased;
+  display: grid; grid-template-rows: var(--bar-h) minmax(0, 1fr) var(--status-h);
+  overflow: hidden;
+}
+button, input, select { font: inherit; color: inherit; }
+button { cursor: pointer; }
+:focus-visible { outline: none; box-shadow: var(--focus); }
+.mono { font-family: var(--font-mono); }
+.vh { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+kbd { font: 500 var(--fs-11)/1 var(--font-mono); color: var(--ink-2); padding: 2px 4px; border: 1px solid var(--rule); border-bottom-width: 2px; border-radius: var(--r-sheet); }
+
+/* ===== Buttons: primary (one per screen), secondary, quiet */
+.btn { display: inline-flex; align-items: center; gap: var(--s2); height: 30px; padding: 0 var(--s3); border-radius: var(--r-btn);
+  border: 1px solid var(--rule-strong); background: transparent; color: var(--ink); font-weight: 500; font-size: var(--fs-13); white-space: nowrap; }
+.btn:hover { background: var(--raised); }
+.btn.primary { background: var(--accent); border-color: var(--accent); color: var(--on-accent); font-weight: 600; }
+.btn.primary:hover { background: var(--accent-hover); border-color: var(--accent-hover); }
+.btn.quiet { border-color: transparent; color: var(--ink-2); padding: 0 var(--s2); }
+.btn.quiet:hover { color: var(--ink); background: var(--sunk); }
+.btn.quiet:disabled { opacity: .5; cursor: default; background: none; }
+.btn.danger { color: var(--danger); }
+.btn.sm { height: 26px; font-size: var(--fs-12); padding: 0 var(--s2); }
+.btn svg { flex: none; }
+/* split group: Save PNG + Export, one object */
+.split { display: inline-flex; }
+.split .btn:first-child { border-top-right-radius: 0; border-bottom-right-radius: 0; }
+.split .btn + .btn { border-top-left-radius: 0; border-bottom-left-radius: 0; margin-left: -1px; }
+.split .btn.primary + .btn { border-left-color: var(--accent); }
+.caret { width: 10px; height: 6px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
+/* the Simulate switch: an instrument toggle with a lamp */
+.toggle-btn[aria-pressed="true"] { border-color: var(--accent); color: var(--accent); background: var(--accent-wash); }
+.lamp { width: 8px; height: 8px; border-radius: var(--r-pill); background: transparent; box-shadow: inset 0 0 0 1.5px var(--rule-strong); flex: none; }
+[aria-pressed="true"] .lamp, .lamp.on { background: var(--accent); box-shadow: 0 0 0 3px var(--accent-wash); }
+.lamp.still { background: var(--ink-2); box-shadow: none; }
+
+/* ===== Command bar (topbar + the old .result-h actions, one row) */
+.bar { display: flex; align-items: center; gap: var(--s2); padding: 0 var(--s4) 0 var(--s5); border-bottom: 1px solid var(--rule); }
+.brand { display: flex; align-items: center; gap: 9px; font-weight: 700; font-size: var(--fs-15); letter-spacing: -.005em; margin-right: var(--s4); }
+.brand svg { color: var(--accent); }
+.bar .sep { width: 1px; height: 20px; background: var(--rule); margin: 0 var(--s2); }
+.bar .spacer { flex: 1; }
+.cam-chip { display: none; align-items: center; gap: var(--s2); height: 30px; padding: 0 var(--s2) 0 3px; border: 1px solid var(--rule); border-radius: var(--r-btn); font-size: var(--fs-12); color: var(--ink-2); }
+.cam-chip .thumb { width: 32px; height: 24px; border-radius: 3px; overflow: hidden; }
+.icon-btn { width: 30px; height: 30px; display: grid; place-items: center; border: 0; border-radius: var(--r-btn); background: none; color: var(--ink-2); }
+.icon-btn:hover { background: var(--sunk); color: var(--ink); }
+.bar .ic-only { display: none; }
+
+/* ===== Workspace: rail | sheet | instruments. No cards: hairline column rules. */
+.work { display: grid; grid-template-columns: var(--rail-w) minmax(0, 1fr) var(--inst-w); min-height: 0; }
+.rail, .inst { min-height: 0; overflow: auto; }
+.rail { padding: var(--s4) var(--s4) var(--s4) var(--s5); border-right: 1px solid var(--rule); display: flex; flex-direction: column; gap: var(--s5); }
+.inst { border-left: 1px solid var(--rule); }
+.center { display: grid; grid-template-rows: auto minmax(0, 1fr) auto auto; min-width: 0; min-height: 0; padding: 0 var(--s5); }
+
+/* section heads: sentence case, one weight step up, a hairline under */
+.sec { padding: var(--s4) var(--s5) var(--s5) var(--s4); border-bottom: 1px solid var(--rule); }
+.sec-h { display: flex; align-items: baseline; justify-content: space-between; gap: var(--s3); margin: 0 0 var(--s3); font-size: var(--fs-13); font-weight: 700; }
+.sec-h .aside { font-weight: 400; color: var(--ink-2); font-size: var(--fs-12); }
+
+/* camera: a compact frozen thumbnail, not a dead black box */
+.cam figure { margin: 0; }
+.cam .shot { position: relative; aspect-ratio: 4 / 3; border-radius: var(--r-input); overflow: hidden; background: #26241F; }
+.cam .shot svg { display: block; width: 100%; height: 100%; }
+.cam .shot-cap { display: flex; align-items: center; justify-content: space-between; gap: var(--s2); margin-top: var(--s2); }
+.cam .state { display: flex; align-items: center; gap: var(--s2); font-size: var(--fs-12); color: var(--ink-2); }
+.cam .state b { color: var(--ink); font-weight: 600; }
+.notes p, .titleblock, .status { font-variant-numeric: tabular-nums; }
+.notes p { margin: 0 0 var(--s2); color: var(--ink); font-size: var(--fs-13); line-height: 1.55; max-width: 34ch; }
+.notes .q { color: var(--ink-2); }
+
+/* the add-part strip above the sheet */
+.editbar { display: flex; align-items: center; gap: var(--s2); height: 48px; font-size: var(--fs-12); color: var(--ink-2); }
+.editbar label { display: flex; align-items: center; gap: var(--s2); }
+.select, .field input { height: 28px; padding: 0 var(--s2); border: 1px solid var(--rule-strong); border-radius: var(--r-input); background: var(--raised); color: var(--ink); font-size: var(--fs-13); }
+.select { appearance: none; padding-right: 26px; background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 6'%3E%3Cpath d='M1 1l4 4 4-4' fill='none' stroke='%234A5550' stroke-width='1.6' stroke-linecap='round'/%3E%3C/svg%3E"); background-repeat: no-repeat; background-position: right 9px center; background-size: 10px 6px; }
+:root[data-theme="dark"] .select { background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 6'%3E%3Cpath d='M1 1l4 4 4-4' fill='none' stroke='%23A3AEA8' stroke-width='1.6' stroke-linecap='round'/%3E%3C/svg%3E"); }
+.editbar .right { margin-left: auto; display: flex; align-items: center; gap: var(--s3); }
+
+/* ===== The sheet: the one raised object on the desk */
+.sheet { position: relative; display: grid; grid-template-rows: minmax(0, 1fr) auto; min-height: 0; background: var(--paper); border-radius: var(--r-sheet); box-shadow: var(--shadow-sheet); overflow: hidden; }
+.sheet .draw { min-height: 0; }
+.sheet .draw svg { display: block; width: 100%; height: 100%; user-select: none; }
+.paper-grid-minor { stroke: var(--grid-minor); stroke-width: 1; }
+.paper-grid-major { stroke: var(--grid-major); stroke-width: 1; }
+/* the selection: cobalt ink and a faint wash, on the drawing itself */
+.sheet g.comp.sel line, .sheet g.comp.sel polyline, .sheet g.comp.sel path { stroke: var(--accent-ink) !important; }
+.sheet g.comp.sel rect.hit { fill: var(--accent-wash) !important; stroke: var(--accent-ink) !important; stroke-width: 1.2; stroke-dasharray: 4 4; }
+.sheet g.lbl.sel text { fill: var(--accent-ink) !important; }
+.sim-v { font: 700 21px var(--font-mono); paint-order: stroke; stroke: var(--paper); stroke-width: 6px; stroke-linejoin: round; }
+.sim-flow { fill: none; stroke: var(--accent-ink); stroke-opacity: .7; stroke-width: 4; stroke-linecap: round; stroke-dasharray: 0 28; animation: flow 1.4s linear infinite; }
+@keyframes flow { to { stroke-dashoffset: -56; } }
+/* title strip: the drawing's title and facts, along the sheet's foot, never over the drawing */
+.titleblock { display: grid; grid-template-columns: minmax(0, 1fr) repeat(4, auto); border-top: 1px solid var(--grid-major); color: var(--paper-ink); }
+.titleblock > div { padding: 7px 14px 8px; border-left: 1px solid var(--grid-major); min-width: 0; }
+.titleblock > div:first-child { border-left: 0; }
+.titleblock small { display: block; font-size: var(--fs-11); color: var(--paper-ink-2); line-height: 1.3; }
+.titleblock h1 { margin: 0; font-size: var(--fs-15); font-weight: 700; line-height: 1.3; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.titleblock .v { font: 500 var(--fs-13)/1.3 var(--font-mono); }
+
+/* ===== Ask bar + chat (transcript, not bubbles) */
+.ask { padding: var(--s3) 0 var(--s4); }
+.askbar { display: flex; align-items: center; gap: var(--s2); height: 40px; padding: 0 4px 0 var(--s3); border: 1px solid var(--rule-strong); border-radius: var(--r-btn); background: var(--raised); }
+.askbar svg { color: var(--ink-2); flex: none; }
+.askbar input { flex: 1; min-width: 0; border: 0; background: none; outline: none; font-size: var(--fs-13); color: var(--ink); }
+.askbar input::placeholder { color: var(--ink-2); }
+.askbar:focus-within { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-wash); }
+.chatlog { display: none; max-height: 232px; overflow: auto; padding: var(--s4) 0 0; }
+:root[data-state="chat"] .chatlog { display: grid; gap: var(--s3); }
+.turn { display: grid; grid-template-columns: 56px minmax(0, 1fr); gap: var(--s3); font-size: var(--fs-13); line-height: 1.55; }
+.turn .who { font-size: var(--fs-12); color: var(--ink-2); padding-top: 1px; }
+.turn.user .says { font-weight: 600; }
+.turn.ai .says { max-width: 72ch; }
+.turn .says .num { font-variant-numeric: tabular-nums; font-weight: 600; }
+.turn .chg { display: inline-flex; align-items: center; gap: 6px; margin-top: 6px; font-size: var(--fs-12); color: var(--accent); }
+
+/* ===== Instruments: inspector + DC operating point */
+.insp-head { display: flex; align-items: baseline; gap: var(--s2); margin-bottom: var(--s3); }
+.insp-head .ref { font: 700 var(--fs-22)/1 var(--font-mono); letter-spacing: -.01em; }
+.insp-head .kind { color: var(--ink-2); }
+.insp-head .acts { margin-left: auto; display: flex; gap: 2px; }
+.fields { display: grid; grid-template-columns: 52px minmax(0, 1fr); align-items: center; gap: var(--s2) var(--s3); }
+.fields label { font-size: var(--fs-12); color: var(--ink-2); }
+.field input, .fields .select { width: 100%; }
+.field input.mono, .fields input.mono { font-family: var(--font-mono); }
+.readout { display: grid; grid-template-columns: repeat(3, 1fr); margin-top: var(--s4); border-top: 1px solid var(--rule); }
+.readout div { padding: var(--s2) 0 0; }
+.readout small { display: block; font-size: var(--fs-11); color: var(--ink-2); }
+.readout b { font: 600 var(--fs-15)/1.3 var(--font-mono); }
+.readout b i { font-style: normal; font-weight: 400; color: var(--ink-2); margin-left: 2px; font-size: var(--fs-12); }
+
+.legend { display: grid; grid-template-columns: auto 1fr auto; align-items: center; gap: var(--s2); margin: 0 0 var(--s3); font: 400 var(--fs-11)/1 var(--font-ui); font-variant-numeric: tabular-nums; color: var(--ink-2); }
+.legend .ramp { height: 6px; border-radius: var(--r-pill); background: linear-gradient(90deg, var(--v-neg), var(--v-zero) 50%, var(--v-pos)); position: relative; }
+.legend .ramp::after { content: ""; position: absolute; left: 50%; top: -3px; bottom: -3px; width: 1px; background: var(--ink-2); }
+.sw { display: flex; align-items: center; gap: var(--s2); margin-bottom: var(--s3); font-size: var(--fs-12); color: var(--ink-2); }
+.seg { display: inline-flex; border: 1px solid var(--rule-strong); border-radius: var(--r-btn); padding: 2px; }
+.seg button { height: 22px; padding: 0 10px; border: 0; border-radius: 4px; background: none; font-size: var(--fs-12); color: var(--ink-2); }
+.seg button[aria-pressed="true"] { background: var(--ink); color: var(--desk); font-weight: 600; }
+
+.simtable { width: 100%; border-collapse: collapse; font-size: var(--fs-13); }
+.simtable th { text-align: right; font-weight: 500; font-size: var(--fs-11); color: var(--ink-2); padding: 6px 6px; background: var(--sunk); }
+.simtable th:last-child, .simtable td:last-child { padding-right: 10px; }
+.simtable th:first-child { text-align: left; padding-left: 10px; }
+.simtable td { padding: 7px 6px; border-bottom: 1px solid var(--rule); text-align: right; font-family: var(--font-mono); white-space: nowrap; }
+.simtable td:first-child { text-align: left; font-weight: 700; padding-left: 10px; }
+.simtable td u { text-decoration: none; display: inline-block; min-width: 2.2em; text-align: left; margin-left: 3px; color: var(--ink-2); font-weight: 400; }
+.simtable tr.sel td { background: var(--sel-row); }
+.simtable tr.sel td:first-child { box-shadow: inset 3px 0 0 var(--accent); color: var(--accent); }
+.simtable .sw-dot { display: inline-block; width: 7px; height: 7px; border-radius: 2px; margin-right: 7px; vertical-align: 1px; }
+.simtable tr.hot td { color: var(--warn-text); }
+.foot { margin: var(--s3) 0 0; font-size: var(--fs-12); color: var(--ink-2); max-width: 40ch; }
+
+/* ===== Status line: replaces the floating toast. Never covers content. */
+.status { display: flex; align-items: center; gap: var(--s3); padding: 0 var(--s4) 0 var(--s5); border-top: 1px solid var(--rule); font-size: var(--fs-12); color: var(--ink-2); }
+.status .msg { display: flex; align-items: center; gap: var(--s2); color: var(--ink); min-width: 0; }
+.status .msg span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.status .msg .tick { color: var(--ok); }
+.status .when { color: var(--ink-2); }
+.status .keys { margin-left: auto; display: flex; align-items: center; gap: var(--s3); white-space: nowrap; }
+.status .keys span { display: inline-flex; align-items: center; gap: 5px; }
+
+/* ===== Breakpoints */
+@media (max-width: 1279px) {
+  :root { --inst-w: 288px; }
+  .work { grid-template-columns: minmax(0, 1fr) var(--inst-w); }
+  .rail { display: none; }
+  .cam-chip { display: inline-flex; }
+  .center { padding: 0 var(--s4); }
+  .bar .lbl-long { display: none; }
+  .status .keys .k-extra { display: none; }
+  .titleblock > div.opt { display: none; }
+  .titleblock { grid-template-columns: minmax(0, 1fr) repeat(2, auto); }
+  .sec { padding: var(--s3) var(--s4) var(--s4) var(--s4); }
+}
+@media (max-width: 800px) {
+  body { overflow: auto; grid-template-rows: auto auto auto; height: auto; }
+  .work { grid-template-columns: minmax(0, 1fr); }
+  .inst { border-left: 0; border-top: 1px solid var(--rule); }
+  .sheet { min-height: 56vw; }
+  .bar { flex-wrap: wrap; height: auto; padding: var(--s2) var(--s4); }
+  .bar .hist { display: none; }
+  .bar .ic-only { display: grid; }
+  .status .keys { display: none; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .sim-flow { animation: none; stroke-dasharray: 0 28; }
+  * { transition: none !important; }
+}
+</style>
+</head>
+<body>
+
+<!-- ================= Command bar: header.topbar absorbs .result-h .tools ================= -->
+<header class="bar topbar">
+  <div class="brand"><svg viewBox="0 0 28 28" width="20" height="20" aria-hidden="true"><g fill="none" stroke="currentColor" stroke-linecap="round"><rect x="1" y="1" width="26" height="26" rx="3.5" stroke-width="2"/><path d="M14 21L8.5 14M14 21L19.5 14M8.5 14L5.5 7M8.5 14L11.5 7M19.5 14L16.5 7M19.5 14L22.5 7" stroke-width="1.5"/></g><g fill="currentColor"><circle cx="5.5" cy="7" r="1.9"/><circle cx="8.5" cy="14" r="1.9"/><circle cx="11.5" cy="7" r="1.9"/><circle cx="14" cy="21" r="1.9"/><circle cx="16.5" cy="7" r="1.9"/><circle cx="19.5" cy="14" r="1.9"/><circle cx="22.5" cy="7" r="1.9"/></g></svg>Schemata</div>
+
+  <!-- compact camera (≤1279 px): the frozen frame as a chip -->
+  <button class="cam-chip" id="camChip" title="Back to live (space)">
+    <span class="thumb"><svg viewBox="0 0 160 120" preserveAspectRatio="xMidYMid slice" aria-hidden="true"><defs><linearGradient id="dkb" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#3A3631"/><stop offset="1" stop-color="#23211D"/></linearGradient></defs><rect width="160" height="120" fill="url(#dkb)"/><polygon points="20,13 141,8 147,109 15,113" fill="#DAD6CB"/><g fill="none" stroke="#45423D" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"><path d="M41 52 C40.6 42 41.4 36 41 31.5 L58 31"/><path d="M58.5 31.2 l9 -5"/><circle cx="58" cy="31" r="1.3"/><circle cx="69" cy="30.8" r="1.3"/><path d="M70 30.8 L82 30.5 l2 -3 l2.6 6 l2.6 -6 l2.6 6 l2.6 -6 l2 3 L120.5 30 C121 40 120.4 46 120.8 53"/><path d="M114.5 53 h12.6 l-6.3 9.5 z M114.6 62.6 h12.6"/><path d="M124 58 l4 -3 M126 61 l4 -3"/><path d="M120.8 62.6 C121 75 120.6 85 121 91.5 L82 92 L41.4 92.3 C41 80 41.3 72 41 66"/><path d="M34 52.5 h14 M37 56.5 h8 M34 60.5 h14 M37 64.5 h8"/><path d="M81.5 92 v6 M75 98 h13 M77.5 101.5 h8 M80 105 h3"/><circle cx="81.5" cy="92" r="1.5" fill="#45423D"/></g><g fill="#45423D" font-family="Bradley Hand, Segoe Print, cursive" font-size="7"><text x="47" y="60">9V</text><text x="85" y="22">330Ω</text><text x="129" y="70">red</text><text x="58" y="21">S1</text></g></svg></span><span class="lamp still"></span>Frozen<span style="color:var(--ink)">Back to live</span>
+  </button>
+
+  <span class="spacer"></span>
+  <span class="hist">
+    <button class="btn quiet" id="recentBtn" title="Recent drawings (⌘O)"><svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><circle cx="8" cy="8" r="6"/><path d="M8 4.5V8l2.5 1.5"/></svg><span class="lbl-long">Recent</span></button>
+    <button class="btn quiet" id="undoBtn" title="Undo edits (⌘Z)"><svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M5 3L2 6l3 3"/><path d="M2 6h7.5a4 4 0 010 8H6"/></svg><span class="lbl-long">Undo edits</span></button>
+    <button class="btn quiet" id="clearBtn" title="Forget this drawing and start a new one"><svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M8 2.5v3M13.2 8a5.2 5.2 0 11-2.2-4.3"/></svg><span class="lbl-long">Start over</span></button>
+  </span>
+  <span class="sep hist"></span>
+  <button class="btn toggle-btn" id="simBtn" aria-pressed="true" title="Simulate (S)"><span class="lamp"></span>Simulate</button>
+  <span class="split" style="margin-left:var(--s2)">
+    <button class="btn primary" id="pngBtn" title="Save PNG (⌘S)">Save PNG</button>
+    <button class="btn" id="exportBtn" aria-haspopup="menu" aria-expanded="false">Export<svg class="caret" viewBox="0 0 10 6" aria-hidden="true"><path d="M1 1l4 4 4-4"/></svg></button>
+  </span>
+  <button class="icon-btn ic-only" aria-label="More">⋯</button>
+  <button class="icon-btn" id="settingsBtn" aria-label="Settings" title="Settings (⌘,)" style="margin-left:var(--s1)"><svg viewBox="0 0 24 24" width="17" height="17" aria-hidden="true"><circle cx="12" cy="12" r="3" fill="none" stroke="currentColor" stroke-width="1.7"/><path d="M12 2.8v2.4M12 18.8v2.4M2.8 12h2.4M18.8 12h2.4M5.5 5.5l1.7 1.7M16.8 16.8l1.7 1.7M5.5 18.5l1.7-1.7M16.8 7.2l1.7-1.7" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg></button>
+</header>
+
+<main class="work">
+  <!-- ================= Rail: section.panel.camera, compact ================= -->
+  <aside class="rail">
+    <section class="cam" aria-label="Camera">
+      <figure>
+        <div class="shot"><svg viewBox="0 0 160 120" preserveAspectRatio="xMidYMid slice" aria-hidden="true"><defs><linearGradient id="dka" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#3A3631"/><stop offset="1" stop-color="#23211D"/></linearGradient></defs><rect width="160" height="120" fill="url(#dka)"/><polygon points="20,13 141,8 147,109 15,113" fill="#DAD6CB"/><g fill="none" stroke="#45423D" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"><path d="M41 52 C40.6 42 41.4 36 41 31.5 L58 31"/><path d="M58.5 31.2 l9 -5"/><circle cx="58" cy="31" r="1.3"/><circle cx="69" cy="30.8" r="1.3"/><path d="M70 30.8 L82 30.5 l2 -3 l2.6 6 l2.6 -6 l2.6 6 l2.6 -6 l2 3 L120.5 30 C121 40 120.4 46 120.8 53"/><path d="M114.5 53 h12.6 l-6.3 9.5 z M114.6 62.6 h12.6"/><path d="M124 58 l4 -3 M126 61 l4 -3"/><path d="M120.8 62.6 C121 75 120.6 85 121 91.5 L82 92 L41.4 92.3 C41 80 41.3 72 41 66"/><path d="M34 52.5 h14 M37 56.5 h8 M34 60.5 h14 M37 64.5 h8"/><path d="M81.5 92 v6 M75 98 h13 M77.5 101.5 h8 M80 105 h3"/><circle cx="81.5" cy="92" r="1.5" fill="#45423D"/></g><g fill="#45423D" font-family="Bradley Hand, Segoe Print, cursive" font-size="7"><text x="47" y="60">9V</text><text x="85" y="22">330Ω</text><text x="129" y="70">red</text><text x="58" y="21">S1</text></g></svg></div>
+        <figcaption class="shot-cap">
+          <span class="state"><span class="lamp still"></span><span><b>Frozen</b> 12 s ago</span></span>
+          <button class="btn sm" id="retakeBtn" title="Back to live (space)">Back to live</button>
+        </figcaption>
+      </figure>
+    </section>
+    <section class="notes" aria-labelledby="notesH">
+      <h2 class="sec-h" id="notesH" style="margin-bottom:var(--s2)">Notes <button class="btn quiet sm" id="descRefresh">Refresh</button></h2>
+      <p>A 9 V battery drives a red LED through a 330 Ω resistor, with a single-pole switch in series. The battery negative is tied to ground.</p>
+      <p class="q">R1 sets the current: about (9 − 1.8) V ÷ 330 Ω, so roughly 22 mA.</p>
+    </section>
+  </aside>
+
+  <!-- ================= Center: editbar, the sheet, the ask bar ================= -->
+  <section class="center" aria-label="Schematic">
+    <div class="editbar">
+      <label>Add part <select class="select" aria-label="Part to add"><option>Resistor</option></select></label>
+      <button class="btn sm" id="addBtn"><svg width="12" height="12" viewBox="0 0 12 12" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M6 1.5v9M1.5 6h9"/></svg>Add</button>
+      <span class="right"><span>5 parts, 6 wires</span></span>
+    </div>
+
+    <div class="sheet paper" id="paper">
+      <div class="draw"><svg xmlns="http://www.w3.org/2000/svg" viewBox="80 60 850 545" preserveAspectRatio="xMidYMid meet" role="img" aria-label="Schematic: 9 V battery V1, switch S1, resistor R1 330 ohm, red LED D1, ground" font-family='"Helvetica Neue", Helvetica, Arial, sans-serif'><defs><pattern id="gMinor" width="20" height="20" patternUnits="userSpaceOnUse"><path d="M20 0H0V20" fill="none" class="paper-grid-minor" vector-effect="non-scaling-stroke"/></pattern><pattern id="gMajor" width="100" height="100" patternUnits="userSpaceOnUse"><rect width="100" height="100" fill="url(#gMinor)"/><path d="M100 0H0V100" fill="none" class="paper-grid-major" vector-effect="non-scaling-stroke"/></pattern></defs><rect class="grid" x="-3000" y="-3000" width="7000" height="7000" fill="url(#gMajor)"/><g fill="none" stroke="#24211e" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline class="wire" data-w="0" style="stroke:rgb(46,158,82);stroke-width:3" points="140,260 140,140 280,140"/><polyline class="wire-hit" data-w="0" points="140,260 140,140 280,140" stroke="transparent" stroke-width="14"/><polyline class="wire" data-w="1" style="stroke:rgb(46,158,82);stroke-width:3" points="400,140 480,140"/><polyline class="wire-hit" data-w="1" points="400,140 480,140" stroke="transparent" stroke-width="14"/><polyline class="wire" data-w="2" style="stroke:rgb(119,138,119);stroke-width:3" points="600,140 740,140 740,260"/><polyline class="wire-hit" data-w="2" points="600,140 740,140 740,260" stroke="transparent" stroke-width="14"/><polyline class="wire" data-w="3" style="stroke:rgb(138,133,128);stroke-width:3" points="740,380 740,500 440,500"/><polyline class="wire-hit" data-w="3" points="740,380 740,500 440,500" stroke="transparent" stroke-width="14"/><polyline class="wire" data-w="4" style="stroke:rgb(138,133,128);stroke-width:3" points="140,380 140,500 440,500"/><polyline class="wire-hit" data-w="4" points="140,380 140,500 440,500" stroke="transparent" stroke-width="14"/><polyline class="wire" data-w="5" style="stroke:rgb(138,133,128);stroke-width:3" points="440,500 440,540"/><polyline class="wire-hit" data-w="5" points="440,500 440,540" stroke="transparent" stroke-width="14"/><g class="comp" data-id="V1" transform="translate(140 320) rotate(90)"><rect x="-70" y="-70" width="140" height="140" class="hit" fill="transparent" stroke="none"/><line x1="-60" y1="0" x2="-24" y2="0"/><line x1="-24" y1="-30" x2="-24" y2="30"/><line x1="-8" y1="-15" x2="-8" y2="15" stroke-width="5.28"/><line x1="8" y1="-30" x2="8" y2="30"/><line x1="24" y1="-15" x2="24" y2="15" stroke-width="5.28"/><line x1="24" y1="0" x2="60" y2="0"/><line x1="-51" y1="-28" x2="-37" y2="-28"/><line x1="-44" y1="-35" x2="-44" y2="-21"/></g><g class="lbl" data-id="V1"><text x="184" y="312" font-size="26" text-anchor="start" fill="#24211e" stroke="none" font-weight="700">V1</text><text x="184" y="344" font-size="24" text-anchor="start" fill="#514941" stroke="none">9 V</text></g><g class="comp" data-id="S1" transform="translate(340 140) rotate(0)"><rect x="-70" y="-70" width="140" height="140" class="hit" fill="transparent" stroke="none"/><line x1="-60" y1="0" x2="-30" y2="0"/><line x1="30" y1="0" x2="60" y2="0"/><line x1="-26" y1="-4" x2="27" y2="-29"/><circle cx="-30" cy="0" r="5.5" fill="#fff"/><circle cx="30" cy="0" r="5.5" fill="#fff"/></g><g class="lbl" data-id="S1"><text x="340" y="106" font-size="26" text-anchor="middle" fill="#24211e" stroke="none" font-weight="700">S1</text><text x="340" y="192" font-size="24" text-anchor="middle" fill="#514941" stroke="none">SPST</text></g><g class="comp sel" data-id="R1" transform="translate(540 140) rotate(0)"><rect x="-70" y="-70" width="140" height="140" class="hit" fill="transparent" stroke="none"/><line x1="-60" y1="0" x2="-40" y2="0"/><line x1="40" y1="0" x2="60" y2="0"/><polyline points="-40,0 -33.3,-13 -20,13 -6.7,-13 6.7,13 20,-13 33.3,13 40,0"/></g><g class="lbl sel" data-id="R1"><text x="540" y="106" font-size="26" text-anchor="middle" fill="#24211e" stroke="none" font-weight="700">R1</text><text x="540" y="192" font-size="24" text-anchor="middle" fill="#514941" stroke="none">330 Ω</text></g><g class="comp" data-id="D1" transform="translate(740 320) rotate(90)"><rect x="-70" y="-70" width="140" height="140" class="hit" fill="transparent" stroke="none"/><line x1="-60" y1="0" x2="-20" y2="0"/><line x1="20" y1="0" x2="60" y2="0"/><polygon points="-20,-22 -20,22 20,0" fill="#24211e"/><line x1="20" y1="-22" x2="20" y2="22"/><line x1="4" y1="-26" x2="13.53" y2="-39.1"/><polygon points="20,-48 18.38,-35.57 8.68,-42.63" fill="#24211e"/><line x1="20" y1="-19" x2="29.53" y2="-32.1"/><polygon points="36,-41 34.38,-28.57 24.68,-35.63" fill="#24211e"/></g><g class="lbl" data-id="D1"><text x="806" y="312" font-size="26" text-anchor="start" fill="#24211e" stroke="none" font-weight="700">D1</text><text x="806" y="344" font-size="24" text-anchor="start" fill="#514941" stroke="none">red LED</text></g><g class="comp" data-id="J1" transform="translate(440 500) rotate(0)"><rect x="-20" y="-20" width="40" height="40" class="hit" fill="transparent" stroke="none"/><circle cx="0" cy="0" r="7" fill="#24211e"/></g><g class="lbl" data-id="J1"></g><g class="comp" data-id="GND1" transform="translate(440 540) rotate(0)"><rect x="-70" y="-70" width="140" height="140" class="hit" fill="transparent" stroke="none"/><line x1="0" y1="0" x2="0" y2="20"/><line x1="-26" y1="20" x2="26" y2="20"/><line x1="-17" y1="31" x2="17" y2="31"/><line x1="-8" y1="42" x2="8" y2="42"/></g><g class="lbl" data-id="GND1"></g><circle cx="440" cy="500" r="7" fill="#24211e" stroke="none"/></g><g class="sim-layer"><polyline class="sim-flow" points="140,260 140,140 280,140"/><polyline class="sim-flow" points="400,140 480,140"/><polyline class="sim-flow" points="600,140 740,140 740,260"/><polyline class="sim-flow" points="740,380 740,500 440,500"/><polyline class="sim-flow" points="440,500 140,500 140,380"/><text class="sim-v" x="210" y="128" text-anchor="middle" fill="#1F6E39">9.00 V</text><text class="sim-v" x="670" y="128" text-anchor="middle" fill="#566A56">1.84 V</text></g></svg></div>
+      <div class="titleblock">
+        <div><small>Title</small><h1 id="title">Switched LED with current-limiting resistor</h1></div>
+        <div class="opt"><small>Parts</small><span class="v">5</span></div>
+        <div class="opt"><small>Wires</small><span class="v">6</span></div>
+        <div><small>Read</small><span class="v">just now</span></div>
+        <div><small>Sheet</small><span class="v">1 / 1</span></div>
+      </div>
+    </div>
+
+    <div class="chatlog" id="chatLog" aria-live="polite">
+      <div class="turn user"><span class="who">You</span><span class="says">Why is the LED current about 22 mA?</span></div>
+      <div class="turn ai"><span class="who">Claude</span><span class="says">With S1 closed, the battery drives R1 and D1 in series. The red LED drops about <span class="num">1.84 V</span>, which leaves <span class="num">7.16 V</span> across R1, so I = 7.16 V ÷ 330 Ω ≈ <span class="num">21.7 mA</span>. That is near the top of a typical 20 mA rating; a 390 Ω resistor would bring it to about 18 mA.</span></div>
+    </div>
+    <div class="ask chat">
+      <form class="askbar" id="askbar" onsubmit="return false">
+        <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 3.5h11v7h-6l-3 2.5v-2.5h-2z"/></svg>
+        <input id="askInput" placeholder="Ask about the circuit, or change it: “R1 is 470 Ω”" autocomplete="off">
+        <button class="btn sm" id="askBtn" type="submit">Send <kbd style="border:0;padding:0">↵</kbd></button>
+      </form>
+    </div>
+  </section>
+
+  <!-- ================= Instruments: #inspector + #simPanel ================= -->
+  <aside class="inst" aria-label="Selection and simulation">
+    <section class="sec inspector" id="inspector" aria-labelledby="inspRef">
+      <div class="insp-head">
+        <span class="ref" id="inspRef">R1</span><span class="kind">Resistor</span>
+        <span class="acts">
+          <button class="btn quiet sm" id="popRotate" title="Rotate 90° (R)">Rotate <kbd>R</kbd></button>
+          <button class="btn quiet sm danger" id="popDelete" title="Delete (⌫)">Delete</button>
+        </span>
+      </div>
+      <div class="fields">
+        <label for="popType">Type</label><select class="select" id="popType"><option>Resistor</option></select>
+        <label for="popId">ID</label><span class="field"><input class="mono" id="popId" value="R1"></span>
+        <label for="popValue">Value</label><span class="field"><input class="mono" id="popValue" value="330 Ω"></span>
+      </div>
+      <div class="readout" aria-label="R1 at the operating point">
+        <div><small>Across</small><b>7.16<i>V</i></b></div>
+        <div><small>Through</small><b>21.7<i>mA</i></b></div>
+        <div><small>Power</small><b>155<i>mW</i></b></div>
+      </div>
+    </section>
+
+    <section class="sec sim" id="simPanel" aria-labelledby="simH">
+      <h2 class="sec-h" id="simH">DC operating point <span class="aside">Ideal parts</span></h2>
+      <div class="legend" aria-label="Wire colour: voltage from −9 V to +9 V"><span>−9 V</span><span class="ramp"></span><span>+9 V</span></div>
+      <div class="sw" id="simControls">S1 <span class="seg" role="group" aria-label="S1"><button aria-pressed="false">Open</button><button aria-pressed="true">Closed</button></span></div>
+      <table class="simtable" id="simTable">
+        <thead><tr><th scope="col">Part</th><th scope="col">Voltage</th><th scope="col">Current</th><th scope="col">Power</th></tr></thead>
+        <tbody>
+          <tr><td>V1</td><td>9.00<u>V</u></td><td>21.7<u>mA</u></td><td>−195<u>mW</u></td></tr>
+          <tr><td>S1</td><td>0<u>V</u></td><td>21.7<u>mA</u></td><td>0<u>W</u></td></tr>
+          <tr class="sel"><td>R1</td><td>7.16<u>V</u></td><td>21.7<u>mA</u></td><td>155<u>mW</u></td></tr>
+          <tr><td>D1</td><td>1.84<u>V</u></td><td>21.7<u>mA</u></td><td>39.9<u>mW</u></td></tr>
+        </tbody>
+      </table>
+      <p class="foot">Negative power is a source delivering energy. Wire colours on the sheet follow the scale above.</p>
+    </section>
+  </aside>
+</main>
+
+<!-- ================= Status line: #toast becomes this ================= -->
+<footer class="status" id="toast" role="status" aria-live="polite">
+  <span class="msg"><svg class="tick" width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 8.5l3 3 7-7"/></svg><span>Opened Switched LED with current-limiting resistor</span></span>
+  <span class="when">just now</span>
+  <span class="keys">
+    <span>Click a part to change it, drag to move</span>
+    <span><kbd>R</kbd> rotate</span>
+    <span><kbd>⌫</kbd> delete</span>
+    <span class="k-extra"><kbd>S</kbd> simulate</span>
+    <span class="k-extra"><kbd>Space</kbd> back to live</span>
+  </span>
+</footer>
+</body>
+</html>

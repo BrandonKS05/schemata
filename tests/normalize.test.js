@@ -206,3 +206,35 @@ test('normalize leaves a well-formed result unchanged (deep-equal)', () => {
   assert.equal(n.confidence, 0.8);
   assert.equal(n.title, 'LED');
 });
+
+// ---- the entry checks are shared, so the streaming path can use them (#143) ----
+// Assumed exports of lib/normalize.js: normComponent(c) -> the kept, cleaned component or null; isWire(w) -> boolean;
+// isObject(o) -> boolean (the label rule). They are the very functions normalize() itself uses.
+test('lib/normalize exports the entry checks the streaming path shares', () => {
+  const m = require('../lib/normalize');
+  for (const name of ['normComponent', 'isWire', 'isObject']) assert.equal(typeof m[name], 'function', name + ' is exported');
+});
+
+test('normComponent keeps only objects with a non-empty string id, and fills type and value', () => {
+  const { normComponent } = require('../lib/normalize');
+  for (const bad of [null, undefined, 'x', 7, [], {}, { id: '' }, { id: '  ' }, { id: 5 }, { id: null, type: 'resistor' }]) assert.equal(normComponent(bad), null, JSON.stringify(bad));
+  const good = { id: 'R1', type: 'resistor', value: '1k', x: 10, y: 20, rotation: 0, notes: '' };
+  assert.deepEqual(normComponent(good), good);
+  const filled = normComponent({ id: 'X1' });
+  assert.equal(filled.id, 'X1'); assert.equal(filled.type, ''); assert.equal(filled.value, '');
+});
+
+test('normComponent gives what normalize() puts in circuit.components', () => {
+  const { normComponent } = require('../lib/normalize');
+  const input = [null, { id: 'X1' }, { id: 'R1', type: 'resistor', value: 'R1 4.7u' }, { id: 'C1', type: 'capacitor', value: 47 }];
+  assert.deepEqual(normalize({ circuit: { components: input } }).circuit.components, input.map(normComponent).filter(Boolean));
+});
+
+test('isWire needs a string from and a string to; isObject rejects null, arrays and primitives', () => {
+  const { isWire, isObject } = require('../lib/normalize');
+  assert.equal(isWire({ from: 'R1.1', to: 'R1.2' }), true);
+  assert.equal(isWire({ from: 'R1.1', to: 'R1.2', via: [] }), true);
+  for (const bad of [null, 'w', { from: 'R1.1' }, { to: 'R1.2' }, { from: 1, to: 2 }, { from: 'a', to: null }]) assert.equal(isWire(bad), false, JSON.stringify(bad));
+  assert.equal(isObject({ net: 'GND' }), true);
+  for (const bad of [null, undefined, 7, 'a', []]) assert.equal(isObject(bad), false, JSON.stringify(bad));
+});

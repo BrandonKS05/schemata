@@ -164,7 +164,7 @@
         <table class="sim-table" id="simTable"></table>
         <details class="sim-assume" id="simAssumeBox" hidden><summary>Assumed</summary><ul id="simAssume"></ul></details>
       </div>
-      <div class="error" id="errorBox" hidden><span class="err-text"></span><button class="btn small" id="errRetry">Try again</button></div>
+      <div class="error" id="errorBox" role="alert" hidden><span class="err-ic" aria-hidden="true"></span><span class="err-body"><b class="err-h"></b><span class="err-text"></span></span><span class="err-acts"><button class="btn small" id="errSettings" type="button" hidden>Open settings</button><button class="btn small" id="errRetry">Try again</button></span></div>
       <div class="inspector" id="inspector" hidden>
         <span class="insp-hint" id="inspHint"></span>
         <div class="insp-tools" id="inspComp" hidden>
@@ -333,6 +333,7 @@
   <script src="/lid-angle-view.js"></script>
   <script src="/vendor/katex/katex.min.js"></script>
   <script src="/keyshape.js"></script>
+  <script src="/states.js"></script>
   <script src="/app.js"></script>
   <script src="/parts.js"></script>
 </body>

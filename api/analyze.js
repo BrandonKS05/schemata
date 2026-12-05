@@ -271,9 +271,10 @@ module.exports = async (req, res) => {
     // Fast mode has its own rate limit: when it is busy (or a fast request fails on its way), read at standard speed
     // rather than wait or give up. `restart` tells the app to drop what the failed request had streamed.
     return run(p).catch((err) => {
+      if (gone) throw err;   // the client left: no second request
       const retry = err instanceof Anthropic.RateLimitError || err instanceof Anthropic.APIConnectionError ||
         (err instanceof Anthropic.BadRequestError && /speed|fast/i.test(err.message)) || (err instanceof Anthropic.APIError && err.status >= 500);
-      if (!p.speed || !retry || gone) throw err;
+      if (!p.speed || !retry) throw err;
       const { speed, ...rest } = p;
       taps = streaming ? { strings: taps.strings.map((f) => ({ field: f.field, tap: new JsonStringTap(f.field) })), components: taps.components && new JsonArrayTap('components'), wires: new JsonArrayTap('wires'), labels: new JsonArrayTap('labels') } : null;
       wroteStatus = false;

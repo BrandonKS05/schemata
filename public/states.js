@@ -28,6 +28,11 @@
     network: { kind: 'net', heading: 'Can’t reach Anthropic', help: 'Check the internet connection, then try again.', settings: true, retry: true },
     bad_request: { kind: 'other', heading: 'The request was refused', help: 'Try again; if it keeps happening, try another shot.', settings: false, retry: true, detail: true },
     api_error: { kind: 'other', heading: 'Anthropic had a problem', help: 'It’s on Anthropic’s side. Try again in a moment.', settings: false, retry: true, detail: true },
+    // the analyze endpoint's own codes (api/analyze.js), not the API's
+    cut_off: { kind: 'cut', heading: 'Claude’s answer was cut off', help: 'Your drawing is unchanged. Try a closer shot or a shorter question.', settings: false, retry: true },
+    refused: { kind: 'other', heading: 'Claude declined to read this', help: 'Try another shot of the drawing.', settings: false, retry: true, detail: true },
+    bad_json: { kind: 'other', heading: 'Couldn’t read Claude’s answer', help: 'It came back garbled. Try again.', settings: false, retry: true },
+    server_error: { kind: 'other', heading: 'Something went wrong in Schemata', help: 'An unexpected error on our side. Try again.', settings: false, retry: true },
   };
   function errorView(msg, code) {
     var known = typeof code === 'string' && Object.prototype.hasOwnProperty.call(CODES, code) ? CODES[code] : null;

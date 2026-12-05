@@ -32,7 +32,13 @@
     return n + ' part' + (n === 1 ? '' : 's') + ' · ' + w + ' wire' + (w === 1 ? '' : 's') +
       (m.readAgo ? ' · read ' + m.readAgo : '') + (m.frozen ? ' · editing' : '');
   }
-  var api = { errorView: errorView, emptyFor: emptyFor, metaLine: metaLine };
+  // The Ask bar (#228): questions are about a photo, so with none (a drawing reopened from Recent) it stays where it is
+  // but is off, with the reason beside it, instead of a Send that only answers with a toast.
+  function askBar(s) {
+    if (s && s.hasPhoto) return { hidden: false, disabled: false, reason: '' };
+    return { hidden: false, disabled: true, reason: 'Questions are about a photo. Go back to live and freeze the page to ask.' };
+  }
+  var api = { errorView: errorView, emptyFor: emptyFor, metaLine: metaLine, askBar: askBar };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else global.States = api;
 })(typeof window !== 'undefined' ? window : globalThis);

@@ -230,3 +230,24 @@ test('a resistor valued only "5%" gets the not-a-number assumption, not 5 ohms',
   assert.ok(r.assumptions.some(x => /R1/.test(x)), 'R1 has an assumption: ' + JSON.stringify(r.assumptions));
   assert.ok(Math.abs(r.parts.R1.i) < 0.5, 'R1 is not simulated as 5 ohms (1.8 A): ' + r.parts.R1.i);
 });
+
+// ---- space-grouped thousands (#109) ----
+test('digits grouped in threes by a space, NBSP or thin space read as one number', () => {
+  assert.equal(parseValue('1 000 Ω'), 1000);
+  assert.equal(parseValue('2 200 000'), 2.2e6);
+  assert.equal(parseValue('1 000'), 1000);
+  assert.equal(parseValue('10 000'), 10000);
+  assert.equal(parseValue('1 000 Ω'), 1000);
+  assert.equal(parseValue('1 000 Ω'), 1000);
+  assert.equal(parseValue('2 200 000'), 2.2e6);
+  near(parseValue('10 000 µF', 'F'), 0.01, 1e-9, '10 000 µF');
+});
+
+test('space grouping leaves other space-separated values unchanged', () => {
+  assert.equal(parseValue('4 7k'), 4);          // not groups of three: the first number, as before
+  // today this is null (the 5 is read as RKM digits of the 100, then skipped as a tolerance); 100 would be fine too, 1005 or 5 would not
+  const t = parseValue('100 5%');
+  assert.ok(t === null || t === 100, 'got ' + t);
+  assert.equal(parseValue('R1 220'), 1);
+  assert.equal(parseValue('10k 1/4W'), 10000);
+});

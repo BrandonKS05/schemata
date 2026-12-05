@@ -85,6 +85,9 @@
   // ends in a non-word character, so the names are bounded by anything that is not a letter or digit, not by \b.
   var GROUND_NAME = /^(gnd|agnd|dgnd|ground|com|vss)$/i;
   var NEG_NAME = /(^|[^a-z0-9])(vee|vneg|v-)(?![a-z0-9])|^-/i;
+  function isGroundPart(p) {   // the ground symbol, or a supply or terminal named like it
+    return p.type === 'ground' || ((isRail(p.type) || p.type === 'terminal') && GROUND_NAME.test(String(p.value == null ? '' : p.value).trim()));
+  }
   function isRail(type) { return type === 'supply' || type === 'supply_bar' || type === 'supply_circle' || type === 'supply_arrow'; }
   function railVolts(p) {   // a rail's written voltage, or null when it is only a name
     var v = parseValue(p.value, 'V');
@@ -167,7 +170,7 @@
     var groundRoots = {};
     // a supply or terminal named GND, AGND, DGND, GROUND, COM or VSS is the ground: 0 V and the reference, like the symbol
     parts.forEach(function (p) {
-      if (p.type === 'ground' || ((isRail(p.type) || p.type === 'terminal') && GROUND_NAME.test(String(p.value == null ? '' : p.value).trim()))) groundRoots[find(p.id + '.1')] = true;
+      if (isGroundPart(p)) groundRoots[find(p.id + '.1')] = true;
     });
     // nets that already have a source (a battery, a voltage source, a rail with a number) or a ground: a rail there that
     // is only a name ("VCC") is a label on that net, not a second source
@@ -349,7 +352,8 @@
     nets.forEach(function (n, i) { if (i && !n.name) n.name = 'N' + (++count); });
 
     // No ground drawn: measure from the - side of the first source.
-    var grounds = parts.filter(function (p) { return p.type === 'ground'; }), hasGround = grounds.length > 0, refNet = 0;
+    // a GND, COM or VSS rail is a ground drawn, like the symbol (#212)
+    var grounds = parts.filter(isGroundPart), hasGround = grounds.length > 0, refNet = 0;
     var src = els.filter(function (e) { return e.kind === 'V' && e.source && !e.rail; })[0] || els.filter(function (e) { return e.kind === 'I'; })[0];
     var warnings = [];
     // A ground drawn but with no DC path to any source (wired to nothing, or only to parts off the circuit) would

@@ -137,23 +137,32 @@
     return pts.length > max ? pts.slice(0, max) : pts;
   }
 
-  // An image pyramid: level 0 is the frame (as floats), each next level half the size by 2x2 averaging.
+  // An image pyramid of a frame normalised to mean 128 and spread 40, so a camera that changes its exposure (gain)
+  // or brightness (bias) between two frames gives the same picture to track. Level 0 is the frame, each next level
+  // half the size by 2x2 averaging, each with central-difference gradients.
   function pyramid(frame, levels) {
-    var out = [{ w: frame.w, h: frame.h, d: Float32Array.from(frame.data) }];
+    var src = frame.data, n = src.length, mean = 0, sd = 0, i;
+    for (i = 0; i < n; i++) mean += src[i];
+    mean /= n || 1;
+    for (i = 0; i < n; i++) sd += (src[i] - mean) * (src[i] - mean);
+    sd = Math.sqrt(sd / (n || 1)) || 1;
+    var d0 = new Float32Array(n), k = 40 / sd;
+    for (i = 0; i < n; i++) d0[i] = 128 + (src[i] - mean) * k;
+    var out = [{ w: frame.w, h: frame.h, d: d0 }];
     for (var l = 1; l < levels; l++) {
       var p = out[l - 1], w = p.w >> 1, h = p.h >> 1;
-      if (w < 8 || h < 8) break;
+      if (w < 16 || h < 16) break;
       var d = new Float32Array(w * h);
       for (var y = 0; y < h; y++) for (var x = 0; x < w; x++) {
-        var i = 2 * y * p.w + 2 * x;
+        i = 2 * y * p.w + 2 * x;
         d[y * w + x] = (p.d[i] + p.d[i + 1] + p.d[i + p.w] + p.d[i + p.w + 1]) / 4;
       }
       out.push({ w: w, h: h, d: d });
     }
-    out.forEach(function (p) {   // central-difference gradients per level
+    out.forEach(function (p) {
       var w = p.w, h = p.h, gx = new Float32Array(w * h), gy = new Float32Array(w * h);
-      for (var y = 1; y < h - 1; y++) for (var x = 1, i = y * w + 1; x < w - 1; x++, i++) {
-        gx[i] = (p.d[i + 1] - p.d[i - 1]) / 2; gy[i] = (p.d[i + w] - p.d[i - w]) / 2;
+      for (var y = 1; y < h - 1; y++) for (var x = 1, j = y * w + 1; x < w - 1; x++, j++) {
+        gx[j] = (p.d[j + 1] - p.d[j - 1]) / 2; gy[j] = (p.d[j + w] - p.d[j - w]) / 2;
       }
       p.gx = gx; p.gy = gy;
     });
@@ -164,72 +173,114 @@
     return (a[i] * (1 - fx) + a[i + 1] * fx) * (1 - fy) + (a[i + w] * (1 - fx) + a[i + w + 1] * fx) * fy;
   }
 
-  // Pyramidal Lucas-Kanade: where each point of `prev` went in `next`. A window of (2 win + 1)^2 pixels around the
-  // point, coarse to fine over `levels` pyramid levels, up to 20 Gauss-Newton steps per level.
+  // One point through the pyramids A -> B: Lucas-Kanade on mean-subtracted windows of (2 win + 1)^2 pixels, coarse
+  // to fine, starting from the guess (gx0, gy0) in level-0 pixels. -> [dx, dy] in level-0 pixels, or null when the
+  // point is too close to the border or its window at full size is flat or one-directional.
+  function lk(A, B, x, y, gx0, gy0, win) {
+    var L = Math.min(A.length, B.length), side = 2 * win + 1, cnt = side * side;
+    var Ix = new Float32Array(cnt), Iy = new Float32Array(cnt), I0 = new Float32Array(cnt), I1 = new Float32Array(cnt);
+    var gx = gx0 / (1 << (L - 1)), gy = gy0 / (1 << (L - 1));
+    for (var l = L - 1; l >= 0; l--) {
+      var p = A[l], q = B[l], s = 1 / (1 << l), px = x * s, py = y * s;
+      if (px < win + 1 || py < win + 1 || px > p.w - win - 2 || py > p.h - win - 2) {
+        if (l === 0) return null;
+        gx *= 2; gy *= 2; continue;
+      }
+      var G11 = 0, G12 = 0, G22 = 0, m0 = 0, k = 0, wy, wx;
+      for (wy = -win; wy <= win; wy++) for (wx = -win; wx <= win; wx++, k++) {
+        var X = px + wx, Y = py + wy, a = sample(p.gx, p.w, X, Y), b = sample(p.gy, p.w, X, Y);
+        Ix[k] = a; Iy[k] = b; I0[k] = sample(p.d, p.w, X, Y); m0 += I0[k];
+        G11 += a * a; G12 += a * b; G22 += b * b;
+      }
+      m0 /= cnt;
+      var tr = G11 + G22, det = G11 * G22 - G12 * G12, minEig = (tr - Math.sqrt(Math.max(0, tr * tr - 4 * det))) / 2;
+      if (minEig / cnt < 0.5 || det <= 0) {   // nothing to lock onto at this level
+        if (l === 0) return null;
+        gx *= 2; gy *= 2; continue;
+      }
+      var vx = 0, vy = 0;
+      for (var it = 0; it < 12; it++) {
+        var cx = px + gx + vx, cy = py + gy + vy;
+        if (cx < win || cy < win || cx > q.w - win - 2 || cy > q.h - win - 2) break;
+        var m1 = 0;
+        for (k = 0, wy = -win; wy <= win; wy++) for (wx = -win; wx <= win; wx++, k++) { I1[k] = sample(q.d, q.w, cx + wx, cy + wy); m1 += I1[k]; }
+        m1 /= cnt;
+        var b1 = 0, b2 = 0;
+        for (k = 0; k < cnt; k++) { var dI = (I0[k] - m0) - (I1[k] - m1); b1 += dI * Ix[k]; b2 += dI * Iy[k]; }
+        var ex = (G22 * b1 - G12 * b2) / det, ey = (G11 * b2 - G12 * b1) / det;
+        vx += ex; vy += ey;
+        if (ex * ex + ey * ey < 1e-3) break;
+      }
+      gx += vx; gy += vy;
+      if (l > 0) { gx *= 2; gy *= 2; }
+    }
+    return [gx, gy];
+  }
+  // Normalised cross-correlation of the full-size windows around (x, y) in A and (x2, y2) in B: 1 is the same
+  // pattern, whatever the brightness or contrast.
+  function ncc(A, B, x, y, x2, y2, win) {
+    var p = A[0], q = B[0], sa = 0, sb = 0, saa = 0, sbb = 0, sab = 0, n = 0;
+    for (var wy = -win; wy <= win; wy++) for (var wx = -win; wx <= win; wx++, n++) {
+      var a = sample(p.d, p.w, x + wx, y + wy), b = sample(q.d, q.w, x2 + wx, y2 + wy);
+      sa += a; sb += b; saa += a * a; sbb += b * b; sab += a * b;
+    }
+    var va = saa - sa * sa / n, vb = sbb - sb * sb / n;
+    return va > 0 && vb > 0 ? (sab - sa * sb / n) / Math.sqrt(va * vb) : 0;
+  }
+
+  // Pyramidal Lucas-Kanade: where each point of `prev` went in `next`.
   //   -> [{ x, y, dx, dy, ok, conf }] in the order of `points`; x, y is the point as given, dx, dy where it moved.
-  // ok is false for a point too close to the border (in either frame), in a flat or one-directional area (the
-  // window's gradient matrix has no strong smallest eigenvalue), or whose window no longer matches (mean error
-  // over 25 grey levels). conf, 0-1, falls with that error: 1 at a perfect match, 0.5 at 8 levels.
+  // Each frame is normalised first and each window compared without its mean, so a change of exposure between the
+  // frames does not matter. A track is ok only when:
+  //   - the point is clear of the border, and its window has texture in two directions (not flat, not one edge);
+  //   - tracking it back from where it landed returns within 1 px of where it started (forward-backward check),
+  //     which throws out the wrong local minima a large move can fall into;
+  //   - the two windows match: normalised cross-correlation of at least 0.8.
+  // conf (0-1) falls with the round-trip error and the mismatch: 1 for an exact match that comes back exactly.
+  // levels defaults to 3, so the coarsest level of a 320 px frame is 80 px and a move of 10 px is 2.5 px there.
   function track(prev, next, points, opts) {
     opts = opts || {};
-    var win = opts.win || 7, levels = Math.max(1, opts.levels || 2);
-    var P = pyramid(prev, levels), N = pyramid(next, levels), L = Math.min(P.length, N.length);
+    var win = opts.win || 7, levels = Math.max(1, opts.levels || 3);
+    var P = pyramid(prev, levels), N = pyramid(next, levels);
     return points.map(function (pt) {
       var fail = { x: pt.x, y: pt.y, dx: 0, dy: 0, ok: false, conf: 0 };
       if (pt.x < win + 1 || pt.y < win + 1 || pt.x > prev.w - win - 2 || pt.y > prev.h - win - 2) return fail;
-      var gx = 0, gy = 0;   // the displacement guess, at the current level's scale
-      for (var l = L - 1; l >= 0; l--) {
-        var p = P[l], q = N[l], s = 1 / (1 << l), px = pt.x * s, py = pt.y * s;
-        if (px < win + 1 || py < win + 1 || px > p.w - win - 2 || py > p.h - win - 2) { gx *= 2; gy *= 2; continue; }
-        var G11 = 0, G12 = 0, G22 = 0, cnt = 0, Ix = [], Iy = [], I0 = [];
-        for (var wy = -win; wy <= win; wy++) for (var wx = -win; wx <= win; wx++) {
-          var X = px + wx, Y = py + wy, a = sample(p.gx, p.w, X, Y), b = sample(p.gy, p.w, X, Y);
-          Ix.push(a); Iy.push(b); I0.push(sample(p.d, p.w, X, Y));
-          G11 += a * a; G12 += a * b; G22 += b * b; cnt++;
-        }
-        var tr = G11 + G22, det = G11 * G22 - G12 * G12, minEig = (tr - Math.sqrt(Math.max(0, tr * tr - 4 * det))) / 2;
-        if (minEig / cnt < 0.5 || det <= 0) { if (l === 0) return fail; gx *= 2; gy *= 2; continue; }
-        var vx = 0, vy = 0;
-        for (var it = 0; it < 20; it++) {
-          var b1 = 0, b2 = 0, cx = px + gx + vx, cy = py + gy + vy;
-          if (cx < win || cy < win || cx > q.w - win - 2 || cy > q.h - win - 2) break;
-          for (var k = 0, yy2 = -win; yy2 <= win; yy2++) for (var xx2 = -win; xx2 <= win; xx2++, k++) {
-            var dI = I0[k] - sample(q.d, q.w, cx + xx2, cy + yy2);
-            b1 += dI * Ix[k]; b2 += dI * Iy[k];
-          }
-          var ex = (G22 * b1 - G12 * b2) / det, ey = (G11 * b2 - G12 * b1) / det;
-          vx += ex; vy += ey;
-          if (ex * ex + ey * ey < 1e-4) break;
-        }
-        gx += vx; gy += vy;
-        if (l > 0) { gx *= 2; gy *= 2; }
-      }
-      var nx = pt.x + gx, ny = pt.y + gy;
-      if (nx < win || ny < win || nx > next.w - win - 2 || ny > next.h - win - 2) return fail;
-      var err = 0, c = 0, P0 = P[0], N0 = N[0];   // mean absolute difference of the matched windows
-      for (var yy3 = -win; yy3 <= win; yy3++) for (var xx3 = -win; xx3 <= win; xx3++, c++) err += Math.abs(sample(P0.d, P0.w, pt.x + xx3, pt.y + yy3) - sample(N0.d, N0.w, nx + xx3, ny + yy3));
-      err /= c;
-      if (!isFinite(err) || err > 25) return fail;
-      return { x: pt.x, y: pt.y, dx: gx, dy: gy, ok: true, conf: 1 / (1 + err / 8) };
+      var f = lk(P, N, pt.x, pt.y, 0, 0, win);
+      if (!f) return fail;
+      var nx = pt.x + f[0], ny = pt.y + f[1];
+      if (nx < win + 1 || ny < win + 1 || nx > next.w - win - 2 || ny > next.h - win - 2) return fail;
+      var b = lk(N, P, nx, ny, -f[0], -f[1], win);
+      if (!b) return fail;
+      var fb = Math.hypot(f[0] + b[0], f[1] + b[1]);
+      if (!(fb <= 1)) return fail;
+      var c = ncc(P, N, pt.x, pt.y, nx, ny, win);
+      if (!(c >= 0.8)) return fail;
+      return { x: pt.x, y: pt.y, dx: f[0], dy: f[1], ok: true, conf: Math.max(0, Math.min(1, (c - 0.8) / 0.2)) * (1 - fb / 2) };
     });
   }
 
   function median(a) { if (!a.length) return 0; var s = a.slice().sort(function (p, q) { return p - q; }), m = s.length >> 1; return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2; }
 
-  // How the laptop (its camera) turned, from the median of the good tracks: { dx, dy, mag, dir }. The scene moves the
-  // other way from the camera. In the helper's set-up picture, which is mirrored (renderSetup in native/deskview.swift),
-  // the scene moving right (dx > 0) means the camera turned to the user's left, and the scene moving down (dy > 0) that
-  // it tilted up. mirrored: false flips left and right. dir is null under 0.75 px, else the larger axis.
+  // How the laptop (its camera) turned, from the good tracks: { dx, dy, mag, dir, agree }. The scene moves the other
+  // way from the camera. In the helper's set-up picture, which is mirrored (renderSetup in native/deskview.swift), the
+  // scene moving right (dx > 0) means the camera turned to the user's left, and the scene moving down (dy > 0) that it
+  // tilted up. mirrored: false flips left and right.
+  // The shift is the median of the ok tracks, refined to the mean of those within 1 px of it (the inliers); agree is
+  // the inliers' share of the ok tracks. dir is null under 0.75 px, or when fewer than half the tracks agree (they
+  // point different ways, so no prompt is better than a wrong one); else it names the larger axis.
   function motion(tracks, opts) {
     var mirrored = !opts || opts.mirrored !== false;
     var good = (tracks || []).filter(function (t) { return t && t.ok; });
-    var dx = median(good.map(function (t) { return t.dx; })), dy = median(good.map(function (t) { return t.dy; }));
+    if (!good.length) return { dx: 0, dy: 0, mag: 0, dir: null, agree: 0 };
+    var mx = median(good.map(function (t) { return t.dx; })), my = median(good.map(function (t) { return t.dy; }));
+    var inl = good.filter(function (t) { return Math.hypot(t.dx - mx, t.dy - my) <= 1; });
+    var agree = inl.length / good.length, dx = mx, dy = my;
     var mag = Math.hypot(dx, dy), dir = null;
-    if (good.length && mag >= 0.75) {
+    if (agree >= 0.5 && mag >= 0.75) {
       if (Math.abs(dx) >= Math.abs(dy)) dir = (dx > 0) === mirrored ? 'left' : 'right';
       else dir = dy > 0 ? 'up' : 'down';
     }
-    return { dx: dx, dy: dy, mag: mag, dir: dir };
+    return { dx: dx, dy: dy, mag: mag, dir: dir, agree: agree };
   }
 
   // ---- the room mesh (#146) ---------------------------------------------------------------------------------------
@@ -414,7 +465,71 @@
     return { update: update, state: state };
   }
 
-  var DeskVision = { toGray: toGray, light: light, sharpness: sharpness, features: features, track: track, motion: motion, delaunay: delaunay, createMesh: createMesh, createAlign: createAlign, coverage: coverage, cameraHeightCm: cameraHeightCm };
+  // ---- the Room Scan's steps (#147) -------------------------------------------------------------------------------
+
+  // createScan({ steps = ['left','right','up','down'], stepTimeoutMs = 2000, holdMs = 300, minStepMs = 1200 })
+  //   -> { update(input), state() }
+  //   input: { t (ms), motion: { dir, mag }, light: { mean, level }, sharpness, featureCount, mesh: snapshot,
+  //            lidDeg?, features?: [{x, y}], h?: frame height }
+  // A step is done when motion.dir has matched it for holdMs in a row and the step has lasted minStepMs, or at
+  // stepTimeoutMs (timedOut: true), so the scan never gets stuck: four steps take 4 x 1.2 s to 4 x 2 s (plus a hold).
+  function createScan(opts) {
+    opts = opts || {};
+    var steps = opts.steps || ['left', 'right', 'up', 'down'], timeout = opts.stepTimeoutMs != null ? opts.stepTimeoutMs : 2000;
+    var holdMs = opts.holdMs != null ? opts.holdMs : 300, minStep = opts.minStepMs != null ? opts.minStepMs : 1200;
+    var cur = 0, start = null, match = null, completed = [], stepProgress = 0, lines = [], facts = {};
+    var lid = null, lower = 0, plane = { pitchDeg: 0, conf: 0 };
+    function say(key, value, text) {   // a status line, once per fact and again only when it changes meaningfully
+      if (facts[key] === value) return;
+      facts[key] = value;
+      lines.push(text);
+      if (lines.length > 4) lines.shift();
+    }
+    function facts_(input) {
+      if (input.light && input.light.level) say('light', input.light.level, '> sampling light… ' + (input.light.level === 'good' ? 'ok' : input.light.level));
+      var f = input.featureCount;
+      if (f > 0) say('features', Math.round(f / 25) * 25 || 25, '> tracking ' + f + ' features');   // again only per 25
+      var cov = input.mesh && input.mesh.coverage;
+      if (cov > 0) say('mesh', Math.floor(cov * 10), '> building mesh… ' + Math.round(cov * 100) + '%');   // per 10%
+      if (input.sharpness != null && isFinite(input.sharpness)) say('focus', input.sharpness >= 100 ? 'sharp' : 'soft', '> checking focus… ' + (input.sharpness >= 100 ? 'ok' : 'soft'));
+    }
+    function deskPlane(input) {
+      if (input.lidDeg != null && isFinite(input.lidDeg)) lid = input.lidDeg;
+      var pts = input.features || (input.mesh && input.mesh.vertices), H = input.h || 240;
+      if (pts) lower = Math.max(lower, pts.filter(function (p) { return p.y >= H * 2 / 3; }).length);
+      else if (input.lowerFeatures != null) lower = Math.max(lower, input.lowerFeatures);
+      var fromFeatures = Math.min(1, lower / 40);
+      plane = lid != null ? { pitchDeg: lid - 90, conf: 0.5 + 0.5 * fromFeatures } : { pitchDeg: 0, conf: 0.3 * fromFeatures };
+    }
+    function update(input) {
+      input = input || {};
+      var t = input.t || 0;
+      facts_(input); deskPlane(input);
+      if (cur >= steps.length) return state();
+      if (start == null) start = t;
+      var step = steps[cur], elapsed = t - start;
+      if (input.motion && input.motion.dir === step) { if (match == null) match = t; } else match = null;
+      var held = match != null ? t - match : 0;
+      stepProgress = Math.min(1, Math.max(elapsed / timeout, match != null ? Math.min(elapsed / minStep, held / holdMs) : 0));
+      var done = match != null && held >= holdMs && elapsed >= minStep, timedOut = !done && elapsed >= timeout;
+      if (done || timedOut) {
+        completed.push({ step: step, timedOut: timedOut });
+        cur++; start = t; match = null; stepProgress = 0;
+      }
+      return state();
+    }
+    function state() {
+      var done = cur >= steps.length;
+      return {
+        step: done ? 'done' : steps[cur], stepProgress: done ? 1 : stepProgress,
+        progress: done ? 100 : Math.min(100, (completed.length + stepProgress) / steps.length * 100),
+        completed: completed.slice(), deskPlane: { pitchDeg: plane.pitchDeg, conf: plane.conf }, status: lines.slice(),
+      };
+    }
+    return { update: update, state: state };
+  }
+
+  var DeskVision = { toGray: toGray, light: light, sharpness: sharpness, features: features, track: track, motion: motion, delaunay: delaunay, createMesh: createMesh, createAlign: createAlign, coverage: coverage, cameraHeightCm: cameraHeightCm, createScan: createScan };
   global.DeskVision = DeskVision;
   if (typeof module !== 'undefined' && module.exports) module.exports = DeskVision;
 })(typeof window !== 'undefined' ? window : globalThis);

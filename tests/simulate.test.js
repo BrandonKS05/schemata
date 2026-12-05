@@ -39,15 +39,20 @@ test('voltage divider', () => {
   Object.values(r.wires).forEach(x => near(Math.abs(x.i), 4e-3, 1e-9, 'wire current'));
 });
 
-test('sample: 9 V battery, closed switch, 330 Ω, red LED', () => {
-  const r = run(sample);
+test('sample: 9 V battery, switch (drawn open), 330 Ω, red LED', () => {
+  // the sample's switch is drawn open (#192): it starts open, so nothing flows, and closing it lights the LED
+  const off = run(sample);
+  assert.ok(off.ok);
+  near(off.parts.R1.i, 0, 1e-9, 'current with the switch drawn open');
+  near(off.parts.D1.i, 0, 1e-9, 'LED current with the switch drawn open');
+  const r = run(sample, { switches: { S1: false } });
   assert.ok(r.ok);
   const i = r.parts.R1.i;
   assert.ok(i > 0.020 && i < 0.023, 'LED current ' + i);
   near(r.parts.D1.v, 1.8, 0.1, 'red LED drop');
-  // opening the switch kills the current
-  const off = run(sample, { switches: { S1: true } });
-  near(off.parts.R1.i, 0, 1e-9, 'current with switch open');
+  // opening the switch by hand kills the current as well
+  const open = run(sample, { switches: { S1: true } });
+  near(open.parts.R1.i, 0, 1e-9, 'current with switch open');
 });
 
 test('inverting op-amp gain of -10', () => {
@@ -629,4 +634,52 @@ test('resistors warn exactly as before (guard)', () => {
   assert.match(ws('10')[0], /more than a ¼ W resistor can take/);
   assert.match(ws('1W 10')[0], /\b1 W rating/);
   assert.deepEqual(ws('5W 10'), []);
+});
+
+// ---- a switch drawn open starts open (#192) ----
+const switched = (value, notes = '') => ({
+  components: [c('V1', 'battery', 10, 30, '9 V', 90), Object.assign(c('S1', 'switch', 30, 10, value), { notes }), c('R1', 'resistor', 50, 10, '330'), c('G', 'ground', 30, 50)],
+  wires: [w('V1.1', 'S1.1'), w('S1.2', 'R1.1'), w('R1.2', 'G.1'), w('V1.2', 'G.1')],
+});
+
+test('a switch whose value or notes say open, off or drawn open starts open', () => {
+  for (const [value, notes] of [['open', ''], ['SPST', 'Drawn open'], ['SPST', 'drawn open'], ['OFF', ''], ['SPST', 'Switch OFF'], ['SPST open', ''], ['', 'OPEN'], ['SPST', 'off']]) {
+    const r = run(switched(value, notes));
+    assert.ok(r.ok, `${value} / ${notes}`);
+    near(r.parts.R1.i, 0, 1e-9, `${JSON.stringify(value)} / ${JSON.stringify(notes)} starts open`);
+  }
+});
+
+test('a switch that says closed or on, or nothing, starts closed as before (guard)', () => {
+  // 9 V / 330 ohm = 27.3 mA
+  for (const [value, notes] of [['closed', ''], ['SPST', 'Drawn closed'], ['on', ''], ['SPST', 'ON'], ['', ''], ['SPST', ''], ['SPDT', 'a toggle switch'], ['SPST', 'Closed']]) {
+    const r = run(switched(value, notes));
+    near(r.parts.R1.i, 9 / 330, 1e-5, `${JSON.stringify(value)} / ${JSON.stringify(notes)} starts closed`);
+  }
+});
+
+test('the hand toggle still decides: switches[id] true opens, false closes, whatever was drawn', () => {
+  near(run(switched('SPST', 'Drawn open'), { switches: { S1: false } }).parts.R1.i, 9 / 330, 1e-5, 'closed by hand');
+  near(run(switched('SPST', 'Drawn open'), { switches: { S1: true } }).parts.R1.i, 0, 1e-9, 'still open');
+  near(run(switched('SPST', ''), { switches: { S1: true } }).parts.R1.i, 0, 1e-9, 'opened by hand');
+  near(run(switched('SPST', ''), { switches: { S1: false } }).parts.R1.i, 9 / 330, 1e-5, 'closed by hand');
+  near(run(switched('SPST', 'Drawn open'), { switches: { S2: true } }).parts.R1.i, 0, 1e-9, 'a toggle for another switch changes nothing');
+});
+
+test('the SPICE export starts a drawn-open switch open too, and the toggle overrides it', () => {
+  const open = toSpice(render(switched('SPST', 'Drawn open')), 'T');
+  assert.match(open, /^\* S1: open switch between/m);
+  assert.doesNotMatch(open, /^VS1 /m);
+  const closed = toSpice(render(switched('SPST', '')), 'T');
+  assert.match(closed, /^VS1 \S+ \S+ DC 0/m);
+  assert.doesNotMatch(closed, /open switch/);
+  const byHand = toSpice(render(switched('SPST', 'Drawn open')), 'T', { switches: { S1: false } });
+  assert.match(byHand, /^VS1 \S+ \S+ DC 0/m);
+  assert.match(toSpice(render(switched('SPST', '')), 'T', { switches: { S1: true } }), /open switch/);
+});
+
+test('the bundled sample simulates with the LED off, at 0 A', () => {
+  const r = run(sample);
+  near(r.parts.D1.i, 0, 1e-9, 'LED');
+  near(r.parts.R1.i, 0, 1e-9, 'R1');
 });

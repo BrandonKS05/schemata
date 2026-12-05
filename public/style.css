@@ -324,6 +324,8 @@ main { max-width: 1400px; margin: 0 auto; padding: 16px 18px 0; display: grid; g
 .error .err-body { flex: 1; min-width: 0; display: grid; gap: 2px; overflow-wrap: anywhere; }
 .error .err-h { font-weight: 600; }
 .error .err-text { color: var(--muted); font-size: 12.5px; }
+.error .err-help { font-size: 12.5px; }   /* what to do about it, from the error code (#260) */
+.error .err-help[hidden] { display: none; }
 .error .err-acts { flex: none; display: flex; gap: 8px; }
 @media (max-width: 520px) { .error { flex-wrap: wrap; } .error .err-acts { width: 100%; justify-content: flex-end; } }
 .problems { padding: 0 14px 12px; color: var(--danger); font-size: 12.5px; }

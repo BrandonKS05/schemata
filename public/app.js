@@ -2597,7 +2597,7 @@
         hudLog('✗ ' + escapeHtml(msg.slice(0, 60)), 'bad');
         if (opts.chat) { if (turn) { turn.a = msg; turn.error = true; turn.pending = false; renderChat(); } }
         else if (opts.live) { LV.failedAt = Date.now(); els.meta.textContent = 'Last read failed: ' + msg; keepMeta = true; }
-        else showError(msg);
+        else showError(msg, err && err.code);
         // only a refused key (bad_key) or a missing one (no_key) opens Settings, from the server's code, not from the wording
         if (desktop && err && (err.code === 'bad_key' || err.code === 'no_key')) { setLive(false); openSettings('Add your Anthropic API key to read circuits.'); }
       })
@@ -2772,13 +2772,20 @@
     if (els.meta.innerHTML !== html) els.meta.innerHTML = html;   // unchanged, the button stays put under the pointer
     checksFollow();
   }
-  function showError(msg) {
-    var box = els.errorBox, v = States.errorView(msg), text = $('.err-text', box);
-    if (!v) { box.hidden = true; text.textContent = ''; return; }
-    if (!box.hidden && text.textContent === msg) return;   // the same error again: no second announcement
+  // code: the API's error code (#253), which picks the heading, the help and the actions (#260); without one, the message does
+  function showError(msg, code) {
+    var box = els.errorBox, v = code ? States.errorView(msg, code) : States.errorView(msg), text = $('.err-text', box), help = $('.err-help', box);
+    if (!v) { box.hidden = true; text.textContent = ''; box.removeAttribute('data-key'); return; }
+    var key = (code || '') + '|' + (msg || '');
+    if (!box.hidden && box.getAttribute('data-key') === key) return;   // the same error again: no second announcement
     box.hidden = true;   // role=alert: write heading and message while hidden, then show once, so it's announced once and whole
-    $('.err-h', box).textContent = v.heading; text.textContent = msg;
+    box.setAttribute('data-key', key);
+    $('.err-h', box).textContent = v.heading;
+    text.textContent = v.code && !v.detail ? '' : msg || '';   // a coded error's stock sentence: the heading and help say it (#260)
+    text.hidden = !text.textContent;
+    help.textContent = v.help || ''; help.hidden = !v.help;
     $('#errSettings').hidden = !v.settings || !desktop;   // key or network trouble: settings is where it's fixed
+    els.errRetry.hidden = v.retry === false;   // a new key, credit or a smaller shot, not a retry, fixes those
     box.hidden = false;
   }
   // The empty drawing area: a small drawing (style.css), one line saying why, and the one action that helps.

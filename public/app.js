@@ -3867,7 +3867,7 @@
   function openSettings(note) {
     if (!desktop) return;
     if (sheet.hidden) sheetOpener = document.activeElement !== document.body ? document.activeElement : null;
-    desktop.getSettings().then(function (st) { renderSettings(st, note); showKeyTest(null); sheet.hidden = false; $('#setKey').focus(); }).catch(function (e) { toast(e.message); });
+    desktop.getSettings().then(function (st) { renderSettings(st, note); showKeyTest(null); $('#setAlert').hidden = true; sheet.hidden = false; $('#setKey').focus(); }).catch(function (e) { toast(SettingsActions.plain(e)); });
   }
   function closeSettings() {
     if (sheet.hidden) return;
@@ -3884,6 +3884,7 @@
     e.preventDefault();
     if (i >= 0) list[i].focus();
   }
+  var SET = { actions: null, keepForm: false };
   function saveSettings() {
     var patch = { model: $('#setModel').value, effort: $('#setEffort').value, liveFast: $('#setLive').value === '1', fastFirst: $('#setFast').checked, showThinking: $('#setThinking').checked };
     // these two live in this window, not in the config file
@@ -3898,15 +3899,19 @@
     renderDesc();
     var k = KeyShape.forSave($('#setKey').value), keyOdd = k.odd;   // the other settings still save; the key waits until it looks like one
     if (k.key) patch.key = k.key;
-    desktop.saveSettings(patch).then(function (st) {
+    SET.keepForm = keyOdd;   // an odd key stays in the field for the user to fix: no re-render of the form
+    SET.actions.save(patch).then(function (r) {
+      SET.keepForm = false;
+      if (!r.ok) return;   // the sheet's alert line says why, in plain words
+      var st = r.result;
       if (keyOdd) { $('#keyHint').hidden = false; $('#setKey').focus(); toast('Other settings saved. The key wasn’t: it doesn’t look like an Anthropic key' + (st.hasKey ? '. Your saved key is still in use.' : '.')); }
-      else { renderSettings(st, null); closeSettings(); showError(null); toast(st.hasKey ? 'Settings saved' : 'Saved, but no API key yet'); }
+      else { closeSettings(); showError(null); toast(st.hasKey ? 'Settings saved' : 'Saved, but no API key yet'); }
       if (st.hasKey && !state.live) setLive(true);
       if (st.capture !== state.source || (st.camera || '') !== CAM.device) {   // a new picture source: switch over now
         state.source = st.capture; CAM.device = st.camera || '';
         if (!state.frozen) startSource(); else state.running = false;
       }
-    }).catch(function (e) { toast((e && e.message || 'Could not save').replace(/^Error invoking remote method '[^']+': Error: /, '')); });
+    });
   }
   function showKeyTest(r) {
     var box = $('#keyTest');
@@ -3917,14 +3922,19 @@
   function testKey() {
     var btn = $('#setTest');
     btn.disabled = true; showKeyTest({ busy: true, message: 'Checking with Anthropic…' });
-    desktop.testKey(KeyShape.clean($('#setKey').value), $('#setModel').value)
-      .then(showKeyTest)
-      .catch(function (e) { showKeyTest({ ok: false, message: e && e.message || 'Could not check the key' }); })
-      .then(function () { btn.disabled = false; });
+    SET.actions.test(KeyShape.clean($('#setKey').value), $('#setModel').value).then(function (r) {
+      showKeyTest(r.ok ? r.result : null);   // a failure to check at all is in the alert line, in plain words
+      btn.disabled = false;
+    });
   }
   function initDesktop() {
     if (!desktop) return;
     sheet = $('#settingsSheet');
+    SET.actions = SettingsActions.create({   // public/settingsactions.js: failures in plain words, in the sheet (#227)
+      api: desktop,
+      show: function (m) { var a = $('#setAlert'); a.textContent = m || ''; a.hidden = !m; },
+      render: function (st) { if (!SET.keepForm) renderSettings(st, null); },
+    });
     els.settingsBtn.hidden = false;
     els.settingsBtn.addEventListener('click', function () { openSettings(null); });
     sheet.addEventListener('click', function (e) { if (e.target === sheet || e.target.closest('[data-close]')) closeSettings(); });
@@ -3935,7 +3945,7 @@
     $('#setKey').addEventListener('keydown', function (e) { if (e.key === 'Enter') saveSettings(); });
     els.privacyBtn.addEventListener('click', function () { desktop.openPrivacy(state.source === 'camera' ? 'camera' : 'screen'); });
     $('#setRemove').addEventListener('click', function () {
-      desktop.saveSettings({ key: '' }).then(function (st) { renderSettings(st, null); toast('Key removed'); });
+      SET.actions.remove().then(function (r) { if (r.ok) toast('Key removed'); });   // a failure leaves the key status as it was
     });
     document.addEventListener('keydown', function (e) {
       if (e.key === 'Escape' && !sheet.hidden) closeSettings();

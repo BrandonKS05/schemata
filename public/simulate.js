@@ -514,19 +514,30 @@
   }
   function toSpice(drawn, title, opts) {
     var net = build(drawn, opts), names = net.nets.map(function (n, i) {
-      if (i === 0) return '0';
+      // node 0 is what voltages are measured from: the ground net, or with no ground drawn the − side of a source
+      if (i === (net.hasGround ? 0 : net.refNet)) return '0';
       var s = String(n.name).replace(/[^A-Za-z0-9_]/g, '_').replace(/^_+|_+$/g, '') || 'N' + i;
       return /^\d/.test(s) ? 'N' + s : s;
     });
     // keep names unique
     var taken = {}; names = names.map(function (s) { var t = s, k = 2; while (taken[t.toLowerCase()] && t !== '0') t = s + '_' + (k++); taken[t.toLowerCase()] = true; return t; });
     function nn(i) { return names[i]; }
-    function ref(prefix, id) { var s = String(id).replace(/[^A-Za-z0-9_]/g, '_'); return s.charAt(0).toUpperCase() === prefix ? s : prefix + s; }
-    var lines = ['* ' + (title || 'Schemata circuit'), '* Netlist exported by Schemata from a hand-drawn schematic', ''], models = {}, sub = false;
+    // element names are unique ignoring case, as SPICE reads them: "R1", "1" and "r1" become R1, R1_2, r1_3
+    var used = {};
+    function ref(prefix, id, part) {
+      var s = String(id).replace(/[^A-Za-z0-9_]/g, '_');
+      s = (s.charAt(0).toUpperCase() === prefix ? s : prefix + s) + (part ? '_' + part : '');
+      var t = s, k = 2;
+      while (used[t.toLowerCase()]) t = s + '_' + (k++);
+      used[t.toLowerCase()] = true;
+      return t;
+    }
+    // the title is a comment line: a line break in it would start a line of its own in the deck
+    var lines = ['* ' + (String(title || 'Schemata circuit').replace(/\s*[\r\n]+\s*/g, ' ').trim() || 'Schemata circuit'), '* Netlist exported by Schemata from a hand-drawn schematic', ''], models = {}, sub = false;
     net.els.forEach(function (e) {
       var n = e.nodes;
       switch (e.kind) {
-        case 'R': lines.push(ref('R', e.id) + (e.part ? '_' + e.part : '') + ' ' + nn(n[0]) + ' ' + nn(n[1]) + ' ' + spiceNum(e.r)); break;
+        case 'R': lines.push(ref('R', e.id, e.part) + ' ' + nn(n[0]) + ' ' + nn(n[1]) + ' ' + spiceNum(e.r)); break;
         case 'C': lines.push(ref('C', e.id) + ' ' + nn(n[0]) + ' ' + nn(n[1]) + ' ' + spiceNum(e.c)); break;
         case 'meter': lines.push('* ' + e.id + ': voltmeter across ' + nn(n[0]) + ' and ' + nn(n[1]) + ' (print V(' + nn(n[0]) + ',' + nn(n[1]) + '))'); break;
         case 'open': lines.push('* ' + e.id + ': open switch between ' + nn(n[0]) + ' and ' + nn(n[1])); break;
@@ -534,7 +545,7 @@
         case 'V':
           if (e.l) lines.push(ref('L', e.id) + ' ' + nn(n[0]) + ' ' + nn(n[1]) + ' ' + spiceNum(e.l));
           else if (e.ac != null) lines.push(ref('V', e.id) + ' ' + nn(n[0]) + ' ' + nn(n[1]) + ' DC 0 AC ' + spiceNum(e.ac) + ' SIN(0 ' + spiceNum(e.ac) + ' 1k)');
-          else if (e.short) lines.push(ref('V', e.id) + ' ' + nn(n[0]) + ' ' + nn(n[1]) + ' DC 0 ; ' + ({ switch: 'closed switch', ammeter: 'ammeter (reads I(' + ref('V', e.id) + '))', fuse: 'fuse' }[e.type] || 'short'));
+          else if (e.short) { var vn = ref('V', e.id); lines.push(vn + ' ' + nn(n[0]) + ' ' + nn(n[1]) + ' DC 0 ; ' + ({ switch: 'closed switch', ammeter: 'ammeter (reads I(' + vn + '))', fuse: 'fuse' }[e.type] || 'short')); }
           else lines.push(ref('V', e.id) + ' ' + nn(n[0]) + ' ' + nn(n[1]) + ' DC ' + spiceNum(e.v));
           break;
         case 'D': {

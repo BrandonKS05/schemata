@@ -1,8 +1,15 @@
 name: LaTeX exporter
 
 on:
+  # On main only when the OCaml side or this file changes: caches are scoped by branch and a pull request can read
+  # main's, so this keeps the OCaml cache warm on main for every new pull request (otherwise each pull request's
+  # first run would be cold). workflow_dispatch refills it by hand; GitHub drops caches unused for 7 days.
   push:
-    branches: [latex-export]
+    branches: [latex-export, main]
+    paths:
+      - 'ocaml/**'
+      - '.github/workflows/latex-export.yml'
+  workflow_dispatch:
   pull_request:
     paths:
       - 'ocaml/**'
@@ -18,6 +25,11 @@ on:
 permissions:
   contents: read
 
+# A newer push to the same branch or pull request cancels the run still going for the older one.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   build-and-test:
     runs-on: ubuntu-24.04
@@ -30,6 +42,18 @@ jobs:
         with:
           ocaml-compiler: '5.4.0'
           opam-pin: false
+      # setup-ocaml caches the compiler, not what is installed after it: dune, melange and ocamlformat took ~5 min
+      # to build on every run. The switch with them installed (and the opam root) is cached here, keyed on the pinned versions in
+      # ocaml/*.opam, so a warm run only checks that they are there. A change to the opam file builds them afresh.
+      - name: Restore OCaml dependencies
+        id: opam-deps
+        uses: actions/cache@v4
+        with:
+          # setup-ocaml makes a local switch in the checkout (_opam): the packages go there, the opam root holds its index
+          path: |
+            ~/.opam
+            ${{ github.workspace }}/_opam
+          key: opam-deps-v2-${{ runner.os }}-ocaml-5.4.0-${{ hashFiles('ocaml/*.opam') }}
       - name: Install OCaml dependencies
         working-directory: ocaml
         run: opam install . --deps-only --yes

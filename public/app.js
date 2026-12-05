@@ -2361,7 +2361,7 @@
   var USAGE = { session: Usage.empty() };
   function usageDay() {
     var d = null, day = Usage.dayKey(new Date()); try { d = JSON.parse(localStorage.getItem(USAGE_KEY) || 'null'); } catch (e) {}
-    return d && d.day === day ? d : Usage.empty(day);
+    return Usage.valid(d, day) ? d : Usage.empty(day);   // a malformed record counts as none
   }
   function addUsage(u, model) {
     if (!u || model === 'mock') return;
@@ -2469,6 +2469,7 @@
     if (opts.chat) {
       // a change from the conversation: the layout stays as the user has it; new parts land where they sit in the picture
       var fixed = {};
+      ScanMath.carryNotes(before, list);   // which notes are ours, and what "Looks right" confirmed, survive the reply
       list.forEach(function (c) { var k = before[c.id]; if (k) { c.x = k.x; c.y = k.y; fixed[c.id] = true; } else placeOne(c, state.layout); });
       var had = {}; labels().forEach(function (l) { had[labelKey(l.text)] = l; });
       labelsIn.forEach(function (l) { var k = had[labelKey(l.text)]; if (k) { l.x = k.x; l.y = k.y; } else placeOne(l, state.layout); });
@@ -2493,7 +2494,7 @@
     if (typeof r.confidence === 'number' && !opts.chat) state.confidence = r.confidence;
     if (shot.crop) setTags(r.circuit.components, shot); else setTags([], { crop: { x: 0, y: 0, w: 1, h: 1 } });
     setStale(false);
-    if (opts.chat) histPush(); else histReset();   // a change the conversation made can be undone; a new read starts over
+    if (opts.chat) { recheckNotes(); histPush(); } else histReset();   // a change the conversation made can be undone; a new read starts over
     saveRecentSoon();
     renderPaper();
     if (fresh.length && comps().length > fresh.length) {   // parts added by this read light up briefly
@@ -2511,7 +2512,19 @@
     if (els.meta.innerHTML !== html) els.meta.innerHTML = html;   // unchanged, the button stays put under the pointer
     checksFollow();
   }
-  function showError(msg) { els.errorBox.hidden = !msg; $('.err-text', els.errorBox).textContent = msg || ''; }
+  function showError(msg) {
+    var box = els.errorBox, v = States.errorView(msg), text = $('.err-text', box);
+    if (!v) { box.hidden = true; text.textContent = ''; return; }
+    if (!box.hidden && text.textContent === msg) return;   // the same error again: no second announcement
+    box.hidden = true;   // role=alert: write heading and message while hidden, then show once, so it's announced once and whole
+    $('.err-h', box).textContent = v.heading; text.textContent = msg;
+    $('#errSettings').hidden = !v.settings || !desktop;   // key or network trouble: settings is where it's fixed
+    box.hidden = false;
+  }
+  // The empty drawing area: a small drawing (style.css), one line saying why, and the one action that helps.
+  function emptyState(msg, act) {
+    return '<div class="empty"><div class="empty-pic" aria-hidden="true"></div><p>' + msg + '</p>' + (act ? '<button class="btn small" type="button" data-empty-act="' + act + '">' + { add: 'Add a part', settings: 'Open settings' }[act] + '</button>' : '') + '</div>';
+  }
 
   // ---------- freeze → edit, back to live
   function freeze(o) {
@@ -2556,28 +2569,23 @@
     els.undoBtn.hidden = !on;
     if (on) renderInspector();
   }
-  // ---------- recent drawings: the last RECENT_MAX schematics (with their notes), kept on this computer so a quit or
+  // ---------- recent drawings: the last Recent.MAX schematics (with their notes), kept on this computer so a quit or
   // Start over loses nothing. The drawing on screen is saved a moment after each read or edit; Start over begins a new one.
-  var RECENT_KEY = 'cs.recent', RECENT_MAX = 20, recentTimer = null;
-  function recentList() { try { var l = JSON.parse(localStorage.getItem(RECENT_KEY) || '[]'); return Array.isArray(l) ? l : []; } catch (e) { return []; } }
-  function recentWrite(list) {
-    for (var n = list.length; n > 0; n--) {   // when storage is full, drop the oldest until it fits
-      try { localStorage.setItem(RECENT_KEY, JSON.stringify(list.slice(0, n))); return; } catch (e) {}
-    }
-  }
+  // The list itself (reading, saving, keeping the newest RECENT_MAX) is public/recent.js.
+  var recentTimer = null;
+  function recentList() { return Recent.read(localStorage); }
+  function recentWrite(list) { Recent.write(localStorage, list); }
   function saveRecentSoon() { clearTimeout(recentTimer); recentTimer = setTimeout(saveRecent, 800); }
   function saveRecent() {
     if (!state.circuit || !comps().length) return;
-    if (!state.drawId && state.forkFrom && state.forkFrom === JSON.stringify(state.circuit)) return;   // gone back to live from a reopened drawing, nothing new yet
+    if (Recent.unchanged(state.drawId, state.forkFrom, state.circuit)) return;   // gone back to live from a reopened drawing, nothing new yet
     state.forkFrom = null;
     if (!state.drawId) state.drawId = Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
     var list = recentList(), old = list.filter(function (x) { return x && x.id === state.drawId; })[0];
-    var item = { id: state.drawId, title: state.title || 'Schematic', at: Date.now(), circuit: copy(state.circuit),
-      // the notes on screen; when there are none (Back to live and Start over clear them) the ones saved before stay
-      notes: state.description ? { description: state.description, question: state.question, answer: state.answer } : (old && old.notes) || null };
-    list = list.filter(function (x) { return x && x.id !== item.id; });
-    list.unshift(item);
-    recentWrite(list.slice(0, RECENT_MAX));
+    // the notes on screen; when there are none (Back to live and Start over clear them) the ones saved before stay
+    var item = Recent.entry(state.drawId, state.title, Date.now(), copy(state.circuit),
+      state.description ? { description: state.description, question: state.question, answer: state.answer } : null, old);
+    recentWrite(Recent.put(list, item, Recent.MAX));
   }
   function openRecent(item) {
     if (state.busy) { toast('Still reading, one moment'); return; }
@@ -2725,7 +2733,20 @@
     var d; try { d = Schematic.render({ components: list, wires: wiresIn, labels: [] }); } catch (e) { return; }
     ScanMath.openPins(d.parts || [], d.connections || [], Schematic.PINS).forEach(function (o) {
       var c = list.filter(function (k) { return k.id === o.id; })[0];
-      if (c && !c.unclear) c.unclear = ScanMath.openPinNote(o, c, list);
+      if (!c || (c.unclear && c.unclearBy !== 'value')) return;   // the model already said what to check
+      var pin = ScanMath.openPinNote(o, c, list);
+      if (c.unclear) { c.unclear += '; ' + pin; c.unclearBy = 'value pins'; } else { c.unclear = pin; c.unclearBy = 'pins'; }
+    });
+  }
+  // After a hand edit, the notes our checks wrote follow the fix: a pin note goes once the pin is wired, a value note
+  // once the value is sane, and a value typed in that cannot be right is flagged. The model's notes and "Looks right"
+  // stay as they are (ScanMath.recheckNotes has the rule). Run before the edit is kept, so undo brings a note back.
+  function recheckNotes() {
+    if (!state.circuit || !comps().length) return;
+    var d; try { d = Schematic.render(state.circuit); } catch (e) { return; }
+    ScanMath.recheckNotes(comps(), ScanMath.openPins(d.parts || [], d.connections || [], Schematic.PINS)).forEach(function (n) {
+      var c = findComp(n.id); if (!c) return;
+      if (n.note) { c.unclear = n.note; c.unclearBy = n.by; } else { c.unclear = ''; delete c.unclearBy; }
     });
   }
   // The parts of the schematic a text can name: their ids, longest first so "R10" is not read as "R1".
@@ -2918,8 +2939,7 @@
       });
     }
     else if (state.busy && TR.tracer && TR.tracer.count) { els.paper.innerHTML = ''; els.paper.appendChild(TR.paperGhost); TR.pctx.putImageData(TR.tracer.image([120, 88, 62], 1, null), 0, 0); }   // the ink skeleton while the first read is in flight
-    else if (state.noKey && !state.circuit && !state.busy) els.paper.innerHTML = '<div class="empty key-empty"><p>Add your Anthropic API key to start reading circuits.</p><button class="btn small primary" type="button" data-open-settings>Open settings</button></div>';
-    else els.paper.innerHTML = '<div class="empty">' + (state.busy ? 'Reading the drawing…' : state.circuit ? 'Nothing to draw. Add a part to start.' : state.live ? 'Waiting for the first read.' : 'Live reading is paused.') + '</div>';
+    else { var es = States.emptyFor({ busy: state.busy, circuit: !!state.circuit, live: state.live, noKey: state.noKey, canEdit: state.frozen || !!state.frames }); els.paper.innerHTML = emptyState(es.msg, es.act); }
     if (d && inc) {
       var cls = function (t) { var age = now - t; return age < GHOST_MS ? 'ghost' : age < GHOST_MS + 700 ? 'settle' : ''; };
       shown.components.forEach(function (c) {
@@ -2987,6 +3007,7 @@
       if (document.activeElement !== els.popValue) els.popValue.value = comp.value || '';
       els.popRole.textContent = comp.role || ''; els.popRole.hidden = !comp.role;
       els.popUnsure.hidden = !comp.unclear; if (comp.unclear) els.popUnsureText.textContent = comp.unclear;
+      els.popUnsure.classList.toggle('ours', ScanMath.isOurNote(comp));   // our checks' notes say "Check:", the model's "Check on the paper:"
     } else if (wire) {
       els.wireLabel.textContent = wire.from + ' → ' + wire.to;
     } else if (label) {
@@ -3002,7 +3023,7 @@
     var html = types.map(function (t) { return '<option value="' + t + '">' + typeLabel(t) + '</option>'; }).join('');
     if (sel.innerHTML !== html) sel.innerHTML = html;
   }
-  function changed() { renderPaper(); renderMeta(); histPush(); saveRecentSoon(); }
+  function changed() { recheckNotes(); renderPaper(); renderMeta(); histPush(); saveRecentSoon(); }
 
   // ---------- edit history: every hand edit (and every change the conversation makes) can be stepped back and forward
   var HIST = { stack: [], i: -1 };
@@ -3092,8 +3113,8 @@
 
     // inspector
     els.popType.addEventListener('change', function () { var c = state.sel && findComp(state.sel.id); if (c) { c.type = els.popType.value; changed(); } });
-    els.popValue.addEventListener('input', function () { var c = state.sel && findComp(state.sel.id); if (c) { c.value = els.popValue.value; if (c.unclear) { c.unclear = ''; renderInspector(); } changed(); } });   // a value typed in is checked
-    els.popSure.addEventListener('click', function () { var c = state.sel && findComp(state.sel.id); if (c) { c.unclear = ''; renderInspector(); changed(); toast(c.id + ' checked'); } });
+    els.popValue.addEventListener('input', function () { var c = state.sel && findComp(state.sel.id); if (c) { var had = c.unclear; c.value = els.popValue.value; if (c.unclear && !ScanMath.isOurNote(c)) c.unclear = ''; changed(); if (had || c.unclear) renderInspector(); } });   // a value typed in is checked
+    els.popSure.addEventListener('click', function () { var c = state.sel && findComp(state.sel.id); if (c) { c.unclear = ''; delete c.unclearBy; c.sureValue = c.value || ''; renderInspector(); changed(); toast(c.id + ' checked'); } });
     els.popId.addEventListener('change', function () { var c = state.sel && findComp(state.sel.id); if (c) renameComp(c, els.popId.value); });
     els.popId.addEventListener('keydown', function (e) { if (e.key === 'Enter') { e.preventDefault(); els.popId.blur(); } });
     els.popRotate.addEventListener('click', rotateSelected);
@@ -3201,14 +3222,20 @@
     els.paper.classList.toggle('simulating', !!on);
     els.simPanel.hidden = !on;
     if (!on) return;
-    var r = simulate(d), svg = $('svg', els.paper), fmt = Simulate.format;
+    // a transistor or op-amp with a pin no wire reaches has no defined state: say so plainly instead of showing voltages
+    var open = ScanMath.openPins(d.parts, d.connections, Schematic.PINS), pre = ScanMath.simNotes(shown.components || [], open);
+    var r = pre.blocked ? { ok: false, error: pre.blocked, assumptions: [] } : simulate(d), svg = $('svg', els.paper), fmt = Simulate.format;
     els.simError.hidden = r.ok; els.simError.textContent = r.ok ? '' : r.error;
     els.simAssumeBox.hidden = !(r.assumptions && r.assumptions.length);
     els.simAssume.innerHTML = (r.assumptions || []).map(function (a) { return '<li>' + escapeHtml(a) + '</li>'; }).join('');
     renderSimControls(d);
     if (!r.ok || !svg) { els.simTable.innerHTML = ''; els.simWarn.hidden = true; return; }
-    els.simWarn.hidden = !r.warnings.length;
-    els.simWarn.innerHTML = r.warnings.map(function (w) { return '<li>' + escapeHtml(w) + '</li>'; }).join('');
+    // the numbers rest on parts still marked to check: that goes first
+    var unsure = ScanMath.simNotes(shown.components || [], [], function (id) { return !!r.parts[id]; }).unsure;
+    var loose = ScanMath.simNotes(shown.components || [], open).loose;   // an open collector or drain: the numbers still stand
+    var warn = (unsure ? [unsure] : []).concat(loose ? [loose] : [], r.warnings);
+    els.simWarn.hidden = !warn.length;
+    els.simWarn.innerHTML = warn.map(function (w) { return '<li>' + escapeHtml(w) + '</li>'; }).join('');
 
     var vmax = 0;
     r.nets.forEach(function (n) { if (!n.floating) vmax = Math.max(vmax, Math.abs(n.v)); });
@@ -3534,7 +3561,6 @@
     $('#setTest').addEventListener('click', testKey);
     $('#setReveal').addEventListener('click', function () { desktop.revealConfig(); });
     $('#setKey').addEventListener('input', function () { showKeyTest(null); var v = KeyShape.clean(this.value), bad = !!v && !KeyShape.ok(v); $('#keyHint').hidden = !bad; });   // the main process saves only this shape
-    els.paper.addEventListener('click', function (e) { if (e.target.closest('[data-open-settings]')) openSettings(null); });
     $('#setKey').addEventListener('keydown', function (e) { if (e.key === 'Enter') saveSettings(); });
     els.privacyBtn.addEventListener('click', function () { desktop.openPrivacy(state.source === 'camera' ? 'camera' : 'screen'); });
     $('#setRemove').addEventListener('click', function () {
@@ -3564,6 +3590,8 @@
     initSetup();
     els.shutterBtn.addEventListener('click', freeze);
     els.retakeBtn.addEventListener('click', retake);
+    $('#errSettings').addEventListener('click', function () { openSettings(null); });
+    els.paper.addEventListener('click', function (e) { var b = e.target.closest('[data-empty-act]'), a = b && b.getAttribute('data-empty-act'); if (a === 'add') { if (!state.frozen) freeze(); if (state.frozen) els.addType.focus(); } else if (a === 'settings') openSettings(null); });
     els.errRetry.addEventListener('click', function () { if (state.frozen) scan({ frozen: true, thumb: thumbOf() }).then(function () { if (state.frozen && comps().length) autoDescribe(); }); else { LV.failedAt = 0; LV.scanned = null; } showError(null); });
     els.descRefresh.addEventListener('click', function () { describe(true); });
     try { state.words = localStorage.getItem(WORDS_KEY) === '1'; els.descInPng.checked = localStorage.getItem(DESC_PNG_KEY) !== '0'; } catch (e) {}

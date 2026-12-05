@@ -90,3 +90,22 @@ test('cost: the same as the code it replaced, for every kind of usage', () => {
     }
   }
 });
+
+test('valid: a stored tally is used only when it is a sound one for today; anything else starts afresh', () => {
+  const { valid } = globalThis.Usage;
+  const ok = { day: '2026-12-4', calls: 2, tokens: 900, usd: 0.05, priced: true };
+  assert.equal(valid(ok, '2026-12-4'), true);
+  assert.equal(valid(empty('2026-12-4'), '2026-12-4'), true);
+  assert.equal(valid(ok, '2026-12-5'), false);                          // another day
+  assert.equal(valid(null, '2026-12-4'), false);
+  assert.equal(valid('x', '2026-12-4'), false);
+  assert.equal(valid({ ...ok, usd: '0.05' }, '2026-12-4'), false);      // usd saved as a string
+  assert.equal(valid({ ...ok, calls: undefined }, '2026-12-4'), false); // calls missing
+  assert.equal(valid({ ...ok, tokens: NaN }, '2026-12-4'), false);
+  assert.equal(valid({ ...ok, calls: -1 }, '2026-12-4'), false);
+  assert.equal(valid({ ...ok, priced: 'yes' }, '2026-12-4'), false);
+  // what the settings would have shown for such records before: line() threw or said NaN
+  assert.throws(() => line({ ...ok, usd: '0.05' }));
+  assert.match(line({ ...ok, tokens: undefined }), /undefined tokens/);
+  assert.match(line(add({ ...ok, tokens: undefined }, 100, 0.01)), /NaN tokens/);   // and NaN once a reply is added to it
+});

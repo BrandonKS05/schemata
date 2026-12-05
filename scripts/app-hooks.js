@@ -46,11 +46,18 @@ if (i >= 0 && j > i) text = text.slice(0, i).replace(/\n+$/, '\n') + text.slice(
 const SCRIPTS = ['app-quick.js', 'app-master.js', 'appinstall.js', 'app-from-main.sh'];
 const PIDFILE = path.join(tools, 'app-from-main.pid');
 // the live poller's pid, or 0
-function pollerPid() {
+// The pid file's process: { pid, poller } when it is alive (poller: it is app-from-main, checked with ps), else null.
+// Only a verified poller is ever named in a kill command; a pid reused by another program is a stale file.
+function pidFileProcess() {
   let pid = 0;
-  try { pid = parseInt(fs.readFileSync(PIDFILE, 'utf8'), 10) || 0; } catch (e) { return 0; }
-  try { process.kill(pid, 0); return pid; } catch (e) { return e.code === 'EPERM' ? pid : 0; }
+  try { pid = parseInt(fs.readFileSync(PIDFILE, 'utf8'), 10) || 0; } catch (e) { return null; }
+  if (!pid) return null;
+  try { process.kill(pid, 0); } catch (e) { if (e.code !== 'EPERM') return null; }
+  let poller = false;
+  try { poller = /app-from-main/.test(require('child_process').execFileSync('ps', ['-p', String(pid), '-o', 'command='], { encoding: 'utf8' })); } catch (e) {}
+  return { pid, poller };
 }
+const pollerPid = () => { const p = pidFileProcess(); return p && p.poller ? p.pid : 0; };
 // a new file renamed into place: a running poller keeps reading the copy it started with
 function install(f) {
   const to = path.join(tools, f), tmp = `${to}.${process.pid}.tmp`;
@@ -61,10 +68,14 @@ function install(f) {
 
 if (process.argv.includes('--remove')) {
   fs.writeFileSync(file, text);
-  const pid = pollerPid();
-  if (pid) {
-    console.log(`app:hooks: removed from ${file}; the main-branch poller is running (pid ${pid}), so ${tools} stays.`
-      + `\n  stop it with: kill ${pid}   then run npm run app:hooks -- --remove again`);
+  const live = pidFileProcess();
+  if (live && live.poller) {
+    console.log(`app:hooks: removed from ${file}; the main-branch poller is running (pid ${live.pid}), so ${tools} stays.`
+      + `\n  stop it with: kill ${live.pid}   then run npm run app:hooks -- --remove again`);
+  } else if (live) {
+    // a live process that is not a poller: most likely a reused pid, but not certain, so keep the scripts and name no kill
+    console.log(`app:hooks: removed from ${file}; ${tools} stays: its app-from-main.pid names pid ${live.pid}, which is running but is not`
+      + ` the poller (a reused pid?). If no poller runs (pgrep -fl app-from-main), delete ${PIDFILE} and run this again.`);
   } else {
     fs.rmSync(tools, { recursive: true, force: true });
     console.log(`app:hooks: removed from ${file}`);

@@ -9,17 +9,26 @@
 # Start:  npm run app:poller   (app:hooks, then this script in the background with nohup, unless one is running).
 #         It is not a launchd job or a login item: start it again after a reboot.
 # Stop:   kill "$(cat .git/schemata-apps/app-from-main.pid)"
-# Only one runs at a time: it writes its pid to .git/schemata-apps/app-from-main.pid and exits if a live one is there.
+# Only one runs at a time: it claims .git/schemata-apps/app-from-main.pid atomically (noclobber) and exits if another
+# poller holds it. A pid file whose process is gone, or is some other program (a reused pid), is stale and replaced.
 tools=$(cd "$(dirname "$0")" && pwd)
 repo=$(cd "$tools/../.." && pwd)
 pidfile="$tools/app-from-main.pid"
-if [ -f "$pidfile" ] && kill -0 "$(cat "$pidfile" 2>/dev/null)" 2>/dev/null; then
-  echo "app-from-main: already running (pid $(cat "$pidfile")); stop it with: kill $(cat "$pidfile")" >&2
-  exit 0
+# true when $1 is a live app-from-main poller (not just any process with that pid)
+is_poller() { [ -n "$1" ] && ps -p "$1" -o command= 2>/dev/null | grep -q 'app-from-main'; }
+claim() { ( set -C; echo $$ > "$pidfile" ) 2>/dev/null; }
+if ! claim; then
+  other=$(cat "$pidfile" 2>/dev/null)
+  if is_poller "$other"; then
+    echo "app-from-main: already running (pid $other); stop it with: kill $other" >&2
+    exit 0
+  fi
+  rm -f "$pidfile"                    # stale: its process is gone or is not a poller
+  if ! claim; then echo "app-from-main: another poller started at the same moment; leaving it to run" >&2; exit 0; fi
 fi
-echo $$ > "$pidfile"
+nap=""
 trap '[ "$(cat "$pidfile" 2>/dev/null)" = "$$" ] && rm -f "$pidfile"' EXIT
-trap 'exit 0' INT TERM
+trap '[ -n "$nap" ] && kill "$nap" 2>/dev/null; exit 0' INT TERM
 last=""
 while :; do
   git -C "$repo" fetch -q origin main 2>/dev/null
@@ -31,5 +40,7 @@ while :; do
     # app-master.js builds /Applications/Schemata.app (SCHEMATA_REAL) through app-quick.js and appinstall.js
     ( cd "$repo" && SCHEMATA_FROM="$repo" SCHEMATA_MASTER_BRANCHES=main node "$tools/app-master.js" --no-open --when-closed ) && last=$head
   fi
-  sleep 120
+  # in the background and waited for, so a TERM is handled at once rather than after the sleep
+  sleep 120 & nap=$!
+  wait "$nap"; nap=""
 done

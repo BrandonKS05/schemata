@@ -5,7 +5,7 @@ const { test } = require('node:test');
 require('../public/schematic');
 require('../public/simulate');
 const { render } = globalThis.Schematic;
-const { solve, toSpice, parseValue } = globalThis.Simulate;
+const { solve, toSpice, parseValue, format } = globalThis.Simulate;
 const sample = require('../public/sample.json').circuit;
 
 const c = (id, type, x, y, value = '', rotation = 0) => ({ id, type, x, y, rotation, value, notes: '' });
@@ -97,4 +97,492 @@ test('op-amp clips at the supply rails it is wired to', () => {
   assert.equal(high.parts.U1.region, 'saturated');
   assert.ok(high.warnings.some(x => /U1 is saturated/.test(x)));
   near(netV(run(amp('-3 V')), 'U1.out'), -12, 1e-6, 'clipped low');
+});
+
+// ---- shorted and parallel sources name the parts (#66) ----
+test('a battery whose two pins are joined is reported as shorted, by name', () => {
+  const r = run({
+    components: [c('V1', 'battery', 10, 30, '9 V', 90), c('G', 'ground', 30, 50)],
+    wires: [w('V1.1', 'V1.2'), w('V1.2', 'G.1')],
+  });
+  assert.equal(r.ok, false);
+  assert.match(r.error, /V1/);
+  assert.match(r.error, /short/i);
+  assert.doesNotMatch(r.error, /could not find a DC operating point/);
+});
+
+test('two batteries across the same pair of nets are reported as in parallel, by name', () => {
+  const r = run({
+    components: [c('V1', 'battery', 10, 30, '9 V', 90), c('V2', 'battery', 20, 30, '5 V', 90), c('R1', 'resistor', 40, 10, '1k'), c('G', 'ground', 30, 50)],
+    wires: [w('V1.1', 'V2.1'), w('V1.1', 'R1.1'), w('V1.2', 'V2.2'), w('V1.2', 'G.1'), w('R1.2', 'G.1')],
+  });
+  assert.equal(r.ok, false);
+  assert.match(r.error, /V1/);
+  assert.match(r.error, /V2/);
+  assert.match(r.error, /parallel/i);
+  assert.doesNotMatch(r.error, /could not find a DC operating point/);
+});
+
+test('other failures keep the generic message', () => {
+  // three sources in a triangle: no source is shorted and no pair is in parallel, yet the loop has no DC solution
+  const r = run({
+    components: [c('V1', 'battery', 10, 30, '9 V', 90), c('V2', 'battery', 20, 30, '5 V', 90), c('V3', 'battery', 30, 30, '1 V', 90), c('G', 'ground', 30, 50)],
+    wires: [w('V1.2', 'V2.1'), w('V2.2', 'V3.1'), w('V3.2', 'V1.1'), w('V1.1', 'G.1')],
+  });
+  assert.equal(r.ok, false);
+  assert.match(r.error, /could not find a DC operating point/);
+});
+
+// ---- LEDs whose forward drop is above about 2 V still conduct (#94) ----
+const ledLoop = (value) => run({
+  components: [c('V1', 'battery', 10, 30, '9 V', 90), c('R1', 'resistor', 30, 10, '330'), c('D1', 'led', 50, 30, value, 90), c('G', 'ground', 30, 50)],
+  wires: [w('V1.1', 'R1.1'), w('R1.2', 'D1.1'), w('D1.2', 'G.1'), w('V1.2', 'G.1')],
+});
+
+for (const [value, vf] of [['blue', 3.0], ['white', 3.0], ['3.3V', 3.3], ['red', 1.8]]) {
+  test(`${value} LED on 9 V and 330 ohm conducts about (9 - Vf)/330`, () => {
+    const r = ledLoop(value);
+    assert.ok(r.ok);
+    // expected: (9 - 3.0) / 330 = 18 mA for blue and white (3.3V: (9 - 3.3) / 330 = 17 mA); red (9 - 1.8) / 330 = 22 mA is the guard
+    const i = r.parts.R1.i;
+    if (vf === 1.8) assert.ok(i > 0.020 && i < 0.023, 'red LED current ' + i);
+    else assert.ok(i > 0.015 && i < 0.025, `${value} LED current ${i}`);
+    near(r.parts.D1.v, vf, 0.2, `${value} LED drop`);
+  });
+}
+
+// ---- a current source with no return path is reported (#96) ----
+const isrc = (extra, wires) => run({
+  components: [c('I1', 'current_source', 10, 30, '1mA', 90), c('G', 'ground', 10, 50), ...extra],
+  wires: [w('I1.2', 'G.1'), ...wires],
+});
+
+test('a current source with pin 1 open is reported by name', () => {
+  const r = isrc([c('J1', 'junction', 10, 10)], [w('I1.1', 'J1.1')]);
+  assert.ok(!r.ok || r.warnings.some(x => /I1/.test(x)), 'no warning or error names I1: ' + JSON.stringify(r.warnings));
+});
+
+test('a current source in a loop broken by an open switch is reported by name', () => {
+  const r = run({
+    components: [c('I1', 'current_source', 10, 30, '1mA', 90), c('S1', 'switch', 30, 10, 'SPST'), c('R1', 'resistor', 50, 30, '1k', 90), c('G', 'ground', 30, 50)],
+    wires: [w('I1.1', 'S1.1'), w('S1.2', 'R1.1'), w('R1.2', 'G.1'), w('I1.2', 'G.1')],
+  }, { switches: { S1: true } });
+  assert.ok(!r.ok || r.warnings.some(x => /I1/.test(x)), 'no warning or error names I1: ' + JSON.stringify(r.warnings));
+});
+
+test('a current source into a resistor gets no warning', () => {
+  const r = isrc([c('R1', 'resistor', 30, 10, '1k')], [w('I1.1', 'R1.1'), w('R1.2', 'G.1')]);
+  assert.ok(r.ok);
+  near(Math.abs(netV(r, 'R1.1')), 1, 1e-3, '1 mA through 1 k is 1 V in magnitude');
+  assert.deepEqual(r.warnings, []);
+});
+
+test('a current source with a parallel resistor gets no warning', () => {
+  const r = isrc([c('R1', 'resistor', 30, 10, '1k'), c('R2', 'resistor', 30, 20, '1k')],
+    [w('I1.1', 'R1.1'), w('I1.1', 'R2.1'), w('R1.2', 'G.1'), w('R2.2', 'G.1')]);
+  assert.ok(r.ok);
+  near(Math.abs(netV(r, 'R1.1')), 0.5, 1e-3, '1 mA through 500 ohm is 0.5 V in magnitude');
+  assert.deepEqual(r.warnings, []);
+});
+
+// ---- a rating or tolerance written first is not the value (#95) ----
+test('a rating or tolerance written before the value is skipped (no unit given)', () => {
+  assert.equal(parseValue('0.25W 10k'), 10000);   // quarter-watt rating, then 10 k
+  assert.equal(parseValue('1W 100'), 100);
+  assert.equal(parseValue('5% 10k'), 10000);
+  assert.equal(parseValue('±5% 10k'), 10000);
+  near(parseValue('50V 100µ'), 1e-4, 1e-12, '100 µ');
+  assert.equal(parseValue('250mW 1k'), 1000);
+  assert.equal(parseValue('2A 47'), 47);
+});
+
+test('with a unit argument a rating is never read as the value (the caller then retries with no unit)', () => {
+  // with unit Ω these inputs have no Ω-number, so null (caller falls back to the plain read) or the value are both fine
+  const ok = (got, want) => assert.ok(got === null || got === want, `got ${got}, wanted ${want} or null`);
+  ok(parseValue('0.25W 10k', 'Ω|ohm|r'), 10000);
+  ok(parseValue('5% 10k', 'Ω|ohm|r'), 10000);
+  ok(parseValue('±5% 10k', 'Ω|ohm|r'), 10000);
+  ok(parseValue('50V 100µ', 'F'), 1e-4);
+  assert.equal(parseValue('0.25W 10 kΩ', 'Ω'), 10000);
+  assert.equal(parseValue('5% 10 kΩ', 'Ω'), 10000);
+  near(parseValue('50V 100 µF', 'F'), 1e-4, 1e-12, '100 µF');
+});
+
+test('a number is still read when its own unit is asked for, and plain values are unchanged', () => {
+  assert.equal(parseValue('5 V', 'V'), 5);
+  assert.equal(parseValue('1W', 'W'), 1);
+  assert.equal(parseValue('10k'), 10000);
+  assert.equal(parseValue('4.7k'), 4700);
+  assert.equal(parseValue('1/4W 10k'), 10000);
+  assert.equal(parseValue('10 kΩ'), 10000);
+});
+
+test('"1.000.000" reads as one million, as valueNote accepts it', () => {
+  assert.equal(parseValue('1.000.000'), 1e6);
+});
+
+test('a resistor valued only "5%" gets the not-a-number assumption, not 5 ohms', () => {
+  const r = run({
+    components: [c('V1', 'battery', 10, 30, '9 V', 90), c('R1', 'resistor', 30, 10, '5%'), c('G', 'ground', 30, 50)],
+    wires: [w('V1.1', 'R1.1'), w('R1.2', 'G.1'), w('V1.2', 'G.1')],
+  });
+  assert.equal(parseValue('5%'), null);
+  assert.ok(r.assumptions.some(x => /R1/.test(x)), 'R1 has an assumption: ' + JSON.stringify(r.assumptions));
+  assert.ok(Math.abs(r.parts.R1.i) < 0.5, 'R1 is not simulated as 5 ohms (1.8 A): ' + r.parts.R1.i);
+});
+
+// ---- unreadable capacitor, inductor and AC values are noted (#110) ----
+const partCircuit = (type, value) => ({
+  components: [c('V1', 'battery', 10, 30, '5 V', 90), c('R1', 'resistor', 30, 10, '1k'), c('X1', type, 50, 30, value, 90), c('G', 'ground', 30, 50)],
+  wires: [w('V1.1', 'R1.1'), w('R1.2', 'X1.1'), w('X1.2', 'G.1'), w('V1.2', 'G.1')],
+});
+const noteFor = (r) => r.assumptions.filter(a => /^X1:/.test(a));
+
+for (const [type, shown] of [['capacitor', '1.00 µF'], ['inductor', '1.00 mH'], ['ac_source', '1.00 V']]) {
+  for (const value of ['', 'big']) {
+    test(`${type} valued ${JSON.stringify(value)} adds an assumption naming the part and the value assumed`, () => {
+      const r = run(partCircuit(type, value));
+      const notes = noteFor(r).filter(a => !/AC source is 0 V at DC/.test(a));
+      assert.equal(notes.length, 1, 'assumptions: ' + JSON.stringify(r.assumptions));
+      // e.g. "C1: no value, assumed 1.00 µF"; the value assumed is 1 µF / 1 mH / 1 V
+      assert.match(notes[0], /assumed/);
+      assert.ok(notes[0].includes(shown) || notes[0].includes(shown.replace(' ', '')), `names ${shown}: ${notes[0]}`);
+    });
+  }
+}
+
+test('every such assumption is also listed under "* Assumed:" in the SPICE deck', () => {
+  for (const [type, value] of [['capacitor', ''], ['inductor', 'big'], ['ac_source', '']]) {
+    const circuit = partCircuit(type, value);
+    const r = run(circuit);
+    const note = noteFor(r).find(a => /assumed/.test(a) && !/AC source is 0 V/.test(a));
+    assert.ok(note, `${type} has an assumption`);
+    const deck = toSpice(render(circuit));
+    assert.match(deck, /^\* Assumed:$/m);
+    assert.ok(deck.includes('*   ' + note), `deck lists "${note}"`);
+  }
+});
+
+test('a readable capacitor, inductor or AC value adds no assumed-value note', () => {
+  for (const [type, value] of [['capacitor', '100n'], ['inductor', '10 mH'], ['ac_source', '5 V']]) {
+    const r = run(partCircuit(type, value));
+    assert.deepEqual(noteFor(r).filter(a => !/AC source is 0 V at DC/.test(a)), [], type);
+  }
+});
+
+// ---- space-grouped thousands (#109) ----
+test('digits grouped in threes by a space, NBSP or thin space read as one number', () => {
+  assert.equal(parseValue('1 000 Ω'), 1000);
+  assert.equal(parseValue('2 200 000'), 2.2e6);
+  assert.equal(parseValue('1 000'), 1000);
+  assert.equal(parseValue('10 000'), 10000);
+  assert.equal(parseValue('1 000 Ω'), 1000);
+  assert.equal(parseValue('1 000 Ω'), 1000);
+  assert.equal(parseValue('2 200 000'), 2.2e6);
+  near(parseValue('10 000 µF', 'F'), 0.01, 1e-9, '10 000 µF');
+});
+
+test('space grouping leaves other space-separated values unchanged', () => {
+  assert.equal(parseValue('4 7k'), 4);          // not groups of three: the first number, as before
+  // today this is null (the 5 is read as RKM digits of the 100, then skipped as a tolerance); 100 would be fine too, 1005 or 5 would not
+  const t = parseValue('100 5%');
+  assert.ok(t === null || t === 100, 'got ' + t);
+  assert.equal(parseValue('R1 220'), 1);
+  assert.equal(parseValue('10k 1/4W'), 10000);
+});
+
+// ---- uppercase unit prefixes (#108) ----
+test('an uppercase P, N or U prefix before a unit reads as pico, nano or micro', () => {
+  // 22 PF = 22e-12, 10 UF = 10e-6, 4.7 NF = 4.7e-9, 10 UH = 10e-6
+  near(parseValue('22 PF', 'F|farad'), 2.2e-11, 1e-15, '22 PF');
+  near(parseValue('10 UF', 'F|farad'), 1e-5, 1e-9, '10 UF');
+  near(parseValue('4.7 NF', 'F|farad'), 4.7e-9, 1e-12, '4.7 NF');
+  near(parseValue('10 UH', 'H'), 1e-5, 1e-9, '10 UH');
+});
+
+test('M stays case-sensitive: mH is milli, MΩ is mega, and lowercase prefixes are unchanged', () => {
+  near(parseValue('10 mH', 'H'), 1e-2, 1e-9, '10 mH');
+  near(parseValue('22 pF', 'F'), 2.2e-11, 1e-15, '22 pF');
+  near(parseValue('10 uF', 'F'), 1e-5, 1e-9, '10 uF');
+  assert.equal(parseValue('1 MΩ'), 1e6);
+});
+
+test('parseValue never returns NaN: a finite number or null', () => {
+  const texts = ['22 PF', '10 UF', '4.7 NF', '10 UH', '', 'big', '?', '1 MΩ', '10 kΩ', '5%', '1.000.000', 'x PF'];
+  for (const t of texts) for (const u of [undefined, 'F|farad', 'H', 'V']) {
+    const v = parseValue(t, u);
+    assert.ok(v === null || Number.isFinite(v), `${JSON.stringify(t)} unit ${u} gave ${v}`);
+  }
+});
+
+test('toSpice writes a "22 PF" capacitor as 22p, not 1u', () => {
+  const deck = toSpice(render({
+    components: [c('V1', 'battery', 10, 30, '5 V', 90), c('R1', 'resistor', 30, 10, '1k'), c('C1', 'capacitor', 50, 30, '22 PF', 90), c('G', 'ground', 30, 50)],
+    wires: [w('V1.1', 'R1.1'), w('R1.2', 'C1.1'), w('C1.2', 'G.1'), w('V1.2', 'G.1')],
+  }));
+  assert.match(deck, /^C\S* \S+ \S+ 22p$/m);
+  assert.doesNotMatch(deck, /^C\S* \S+ \S+ 1u$/m);
+});
+
+// ---- a power rating written in the value replaces the 1/4 W default (#126) ----
+const powerWarns = (type, value, volts = '5 V') => run({
+  components: [c('V1', 'battery', 10, 30, volts, 90), c('R1', type === 'resistor' ? 'resistor' : 'potentiometer', 30, 10, value), c('G', 'ground', 30, 50)],
+  wires: [w('V1.1', 'R1.1'), w('R1.2', 'G.1'), w('V1.2', 'G.1')],
+}).warnings.filter(x => /^R1 dissipates/.test(x));
+
+test('a resistor with no rating keeps the 1/4 W wording (guard)', () => {
+  // 5 V across 10 ohm is 2.5 W
+  const ws = powerWarns('resistor', '10');
+  assert.equal(ws.length, 1);
+  assert.match(ws[0], /¼ W/);
+  assert.match(ws[0], /2\.50 W/);
+});
+
+test('a rating written before or after the resistance names that rating', () => {
+  // 2.5 W in a 1 W, 1/2 W or 2 W part: still too much, but the warning names the part rating
+  for (const [value, rating] of [['1W 10', /\b1 W rating/], ['10 1W', /\b1 W rating/], ['1/2W 10', /(0\.5|1\/2|½) W rating/], ['0.5 W 10', /(0\.5|1\/2|½) W rating/], ['2W 10', /\b2 W rating/]]) {
+    const ws = powerWarns('resistor', value);
+    assert.equal(ws.length, 1, value + ': ' + JSON.stringify(ws));
+    assert.match(ws[0], rating, value);
+    assert.doesNotMatch(ws[0], /¼ W/, value);
+  }
+});
+
+test('a resistor within its own rating gets no warning, even above 1/4 W', () => {
+  assert.deepEqual(powerWarns('resistor', '5W 10'), []);    // 2.5 W in a 5 W part
+  assert.deepEqual(powerWarns('resistor', '10 3W'), []);
+  assert.deepEqual(powerWarns('resistor', '0.5W 100'), []); // 5 V across 100 ohm is 0.25 W, within 0.5 W
+});
+
+test('a 1/8 W part at about 0.2 W is warned', () => {
+  // 6.6 V across 220 ohm: 6.6^2/220 = 0.198 W, above 1/8 W (and below the old 1/4 W)
+  const ws = powerWarns('resistor', '1/8W 220', '6.6 V');
+  assert.equal(ws.length, 1, JSON.stringify(ws));
+  assert.match(ws[0], /rating/);
+});
+
+test('a rating of zero or an unreadable one falls back to the 1/4 W default', () => {
+  for (const value of ['1/0W 10', '0W 10', 'W 10']) {
+    const ws = powerWarns('resistor', value);
+    assert.equal(ws.length, 1, value + ': ' + JSON.stringify(ws));
+    assert.match(ws[0], /¼ W/, value);
+  }
+});
+
+test('a potentiometer uses its written rating the same way', () => {
+  // 5 V across a 10 ohm pot at mid-travel: each half 5 ohm with 0.5 A, 1.25 W
+  assert.deepEqual(powerWarns('pot', '5W 10'), []);
+  const rated = powerWarns('pot', '1W 10');
+  assert.ok(rated.length >= 1, 'warned');
+  rated.forEach(x => assert.match(x, /\b1 W rating/));
+  const plain = powerWarns('pot', '10');
+  assert.ok(plain.length >= 1 && plain.every(x => /small potentiometer/.test(x)), JSON.stringify(plain));
+});
+
+// ---- format: three significant digits, rounding carries to the next prefix (#125) ----
+test('format rounds first, then picks the digits and the prefix', () => {
+  const table = [
+    [99.96, 'V', '100 V'], [9.996, 'V', '10.0 V'], [0.0099996, 'V', '10.0 mV'],
+    [999.96, 'V', '1.00 kV'], [0.99996, 'A', '1.00 A'], [999.96e-6, 'A', '1.00 mA'], [999.96e3, 'Ω', '1.00 MΩ'],
+    [-99.96, 'V', '-100 V'], [-9.996, 'V', '-10.0 V'], [-0.0099996, 'V', '-10.0 mV'], [-999.96, 'V', '-1.00 kV'],
+  ];
+  for (const [v, u, want] of table) assert.equal(format(v, u), want, `format(${v}, ${u})`);
+});
+
+test('format keeps ordinary values as they were (guards)', () => {
+  const table = [
+    [0.0047, 'A', '4.70 mA'], [5, 'V', '5.00 V'], [12.34, 'V', '12.3 V'], [123.4, 'V', '123 V'], [1234, 'Ω', '1.23 kΩ'],
+    [330, 'Ω', '330 Ω'], [1, 'V', '1.00 V'], [4.7e-6, 'A', '4.70 µA'], [0.001, 'A', '1.00 mA'], [0, 'V', '0 V'],
+    [-0.0047, 'A', '-4.70 mA'], [-12.34, 'V', '-12.3 V'], [-330, 'Ω', '-330 Ω'], [9.994, 'V', '9.99 V'], [99.94, 'V', '99.9 V'],
+  ];
+  for (const [v, u, want] of table) assert.equal(format(v, u), want, `format(${v}, ${u})`);
+});
+
+test('format always shows three significant digits', () => {
+  // 1-9.99 two decimals, 10-99.9 one decimal, 100 and up none; checked across many magnitudes, including just below each carry
+  const vals = [];
+  for (let e = -11; e <= 8; e++) for (const m of [1, 1.5, 2.2, 4.7, 9.5, 9.99, 9.996, 9.9996, 99.96, 99.5, 999.5, 999.96]) vals.push(m * 10 ** e);
+  for (const v of vals) for (const x of [v, -v]) {
+    const s = format(x, 'V');
+    assert.match(s, /^-?(\d\.\d\d|\d\d\.\d|\d\d\d) [GMkmµnp]?V$/, `format(${x}) = "${s}"`);
+  }
+});
+
+test('format never shows a negative zero', () => {
+  for (const v of [-0, -1e-13, -4e-13, -9e-13, -0.0000000000001]) {
+    const s = format(v, 'V');
+    assert.doesNotMatch(s, /^-/, `format(${v}) = "${s}"`);
+  }
+  assert.doesNotMatch(format(-1e-9 * 0.00001, 'A'), /^-0/);
+});
+
+test('format keeps huge values to three integer digits in G, or uses an exponent', () => {
+  for (const v of [1e12, 1e15, 5.5e14, -1e15]) {
+    const s = format(v, 'V');
+    assert.ok(/^-?\d{1,3}(\.\d+)? GV$/.test(s) || /e\+?\d+/i.test(s), `format(${v}) = "${s}"`);
+  }
+  assert.equal(format(999e9, 'V'), '999 GV');
+  assert.equal(format(1e9, 'V'), '1.00 GV');
+});
+
+// ---- a unit letter or a leading R marks the decimal point (#140) ----
+test('3V3, 1V8, 5V6 and 2A5 read as 3.3 V, 1.8 V, 5.6 V and 2.5 A', () => {
+  near(parseValue('3V3', 'V'), 3.3, 1e-9, '3V3');
+  near(parseValue('1V8', 'V'), 1.8, 1e-9, '1V8');
+  near(parseValue('5V6', 'V'), 5.6, 1e-9, '5V6');
+  near(parseValue('2A5', 'A'), 2.5, 1e-9, '2A5');
+});
+
+test('a leading R is the decimal point: R47 is 0.47, R022 is 0.022', () => {
+  near(parseValue('R47'), 0.47, 1e-9, 'R47');
+  near(parseValue('R022'), 0.022, 1e-9, 'R022');
+});
+
+test('other values read as before the RKM unit-letter change (guards)', () => {
+  assert.equal(parseValue('4k7'), 4700);
+  assert.equal(parseValue('4R7'), 4.7);
+  assert.equal(parseValue('2k2'), 2200);
+  assert.equal(parseValue('1M5'), 1500000);
+  assert.equal(parseValue('1/4W 10k'), 10000);
+  assert.equal(parseValue('R1 220'), 1);      // today: the 1 of R1 (a part name beside the value)
+  assert.equal(parseValue('10 1W'), 10);
+  near(parseValue('16V 100µF'), 1e-4, 1e-12, '16 V is a rating beside 100 µF');
+  near(parseValue('16V 100µF', 'F'), 1e-4, 1e-12, 'with unit F');
+  assert.equal(parseValue('5 V', 'V'), 5);
+  assert.equal(parseValue('+10 VDC', 'V'), 10);
+});
+
+test('a "3V3" supply rail is a 3.3 V net', () => {
+  const r = run({
+    components: [c('VCC', 'supply', 30, 10, '3V3'), c('R1', 'resistor', 30, 20, '1k', 90), c('G', 'ground', 30, 40)],
+    wires: [w('VCC.1', 'R1.1'), w('R1.2', 'G.1')],
+  });
+  assert.ok(r.ok);
+  near(netV(r, 'VCC.1'), 3.3, 1e-3, '3V3 rail');
+  near(r.parts.R1.i, 3.3e-3, 1e-5, 'current into 1k');
+});
+
+test('a "5V6" zener clamps within 0.1 V of 5.6 V', () => {
+  // 12 V through 470 ohm into a reverse zener: the cathode node sits at the zener voltage
+  const r = run({
+    components: [c('V1', 'battery', 10, 30, '12 V', 90), c('R1', 'resistor', 30, 10, '470'), c('Z1', 'zener', 50, 30, '5V6', 90), c('G', 'ground', 30, 50)],
+    wires: [w('V1.1', 'R1.1'), w('R1.2', 'Z1.2'), w('Z1.1', 'G.1'), w('V1.2', 'G.1')],
+  });
+  assert.ok(r.ok);
+  near(netV(r, 'R1.2'), 5.6, 0.1, 'zener clamp');
+});
+
+// ---- a ground part that no wire touches is not a reference (#141) ----
+const loop = (extra, wires = []) => ({
+  components: [c('V1', 'battery', 10, 30, '9 V', 90), c('R1', 'resistor', 30, 10, '1k'), c('R2', 'resistor', 50, 30, '2k', 90), ...extra],
+  wires: [w('V1.1', 'R1.1'), w('R1.2', 'R2.1'), ...wires],
+});
+
+test('an unwired ground: voltages are measured from the first source\'s minus side', () => {
+  const r = run(loop([c('GND1', 'ground', 70, 50)], [w('R2.2', 'V1.2')]));
+  assert.ok(r.ok);
+  // R1 + R2 = 3k across 9 V: 3 mA, V1+ = 9 V, the middle = 9 - 3 = 6 V, V1- = 0 V
+  near(netV(r, 'V1.2'), 0, 1e-3, 'V1 minus');
+  near(netV(r, 'V1.1'), 9, 1e-3, 'V1 plus');
+  near(netV(r, 'R1.2'), 6, 1e-3, 'middle');
+  near(r.parts.R1.i, 3e-3, 1e-6, 'current');
+  r.nets.filter(n => n.pins.length).forEach(n => assert.equal(n.floating, false, n.name + ' is not floating'));
+});
+
+test('an unwired ground is named in a warning', () => {
+  const r = run(loop([c('GND1', 'ground', 70, 50)], [w('R2.2', 'V1.2')]));
+  const ws = r.warnings.filter(x => /GND1/.test(x));
+  assert.equal(ws.length, 1, JSON.stringify(r.warnings));
+  assert.match(ws[0], /not connected/i);
+  assert.match(ws[0], /V1/);
+});
+
+test('a ground wired to nothing that has a source on it is also not the reference', () => {
+  // GND1 is wired, but only to a lone resistor that has no DC path to the battery loop
+  const r = run({
+    components: [c('V1', 'battery', 10, 30, '9 V', 90), c('R1', 'resistor', 30, 10, '1k'), c('R2', 'resistor', 50, 30, '2k', 90), c('R3', 'resistor', 70, 10, '1k'), c('GND1', 'ground', 90, 30)],
+    wires: [w('V1.1', 'R1.1'), w('R1.2', 'R2.1'), w('R2.2', 'V1.2'), w('R3.1', 'GND1.1')],
+  });
+  assert.ok(r.ok);
+  near(netV(r, 'V1.2'), 0, 1e-3, 'V1 minus');
+  near(netV(r, 'V1.1'), 9, 1e-3, 'V1 plus');
+  assert.ok(r.warnings.some(x => /GND1/.test(x)), JSON.stringify(r.warnings));
+});
+
+test('a normally grounded circuit is unchanged, with no ground warning (guard)', () => {
+  const r = run(loop([c('GND1', 'ground', 70, 50)], [w('R2.2', 'GND1.1'), w('V1.2', 'GND1.1')]));
+  assert.ok(r.ok);
+  near(netV(r, 'V1.1'), 9, 1e-6, 'V1 plus');
+  near(netV(r, 'R1.2'), 6, 1e-6, 'middle');
+  near(netV(r, 'V1.2'), 0, 1e-9, 'ground');
+  assert.deepEqual(r.warnings.filter(x => /ground|GND/i.test(x)), []);
+});
+
+test('several connected grounds give the same result (guard)', () => {
+  const r = run(loop([c('GND1', 'ground', 70, 50), c('GND2', 'ground', 10, 50)], [w('R2.2', 'GND1.1'), w('V1.2', 'GND2.1')]));
+  assert.ok(r.ok);
+  near(netV(r, 'V1.1'), 9, 1e-6, 'V1 plus');
+  near(netV(r, 'R1.2'), 6, 1e-6, 'middle');
+  assert.deepEqual(r.warnings.filter(x => /ground|GND/i.test(x)), []);
+});
+
+test('a connected ground plus a spare unwired one still measures from the connected ground (guard)', () => {
+  const r = run(loop([c('GND1', 'ground', 70, 50), c('GND2', 'ground', 10, 50)], [w('R2.2', 'GND1.1'), w('V1.2', 'GND1.1')]));
+  assert.ok(r.ok);
+  near(netV(r, 'V1.1'), 9, 1e-6, 'V1 plus');
+  near(netV(r, 'R1.2'), 6, 1e-6, 'middle');
+});
+
+test('a circuit with no ground part at all is unchanged (guard)', () => {
+  const r = run(loop([], [w('R2.2', 'V1.2')]));
+  near(netV(r, 'V1.1'), 9, 1e-6, 'V1 plus');
+  near(netV(r, 'V1.2'), 0, 1e-9, 'V1 minus');
+});
+
+// ---- a lamp is limited by its own rating, not the 1/4 W of a resistor (#172) ----
+const lampOn = (value, volts = '12 V') => {
+  const circuit = { components: [c('V1', 'battery', 10, 30, volts, 90), c('L1', 'lamp', 30, 10, value), c('G', 'ground', 30, 50)], wires: [w('V1.1', 'L1.1'), w('L1.2', 'G.1'), w('V1.2', 'G.1')] };
+  const r = solve(render(circuit));
+  assert.ok(r.ok);
+  return { circuit, r, warns: r.warnings.filter(x => /^L1 /.test(x)) };
+};
+
+test('a lamp "12V 5W" on 12 V runs at its rated 5 W with no warning', () => {
+  const { r, warns } = lampOn('12V 5W');
+  near(r.parts.L1.p, 5, 1e-6, '12 V, 5 W lamp power');   // R = 12^2 / 5 = 28.8 ohm, P = 12^2 / 28.8
+  assert.deepEqual(warns, []);
+});
+
+test('a lamp is warned only above its own rating, and the message names the lamp and the rating', () => {
+  // a 6 V 5 W lamp is 7.2 ohm; on 12 V it takes 20 W
+  const { r, warns } = lampOn('6V 5W');
+  near(r.parts.L1.p, 20, 1e-6, '6 V lamp on 12 V');
+  assert.equal(warns.length, 1, JSON.stringify(r.warnings));
+  assert.match(warns[0], /^L1 dissipates/);
+  assert.match(warns[0], /more than its 5 W rating/);
+  assert.doesNotMatch(warns[0], /¼ W|resistor/);
+});
+
+test('a lamp with no wattage gets no 1/4 W resistor warning', () => {
+  for (const value of ['', '100 Ω', '10 Ω', 'bulb']) {
+    const { warns } = lampOn(value);
+    assert.deepEqual(warns.filter(x => /dissipates/.test(x)), [], `"${value}"`);
+  }
+});
+
+test('the lamp row in the Simulate table is not hot at its rated power, and is hot above it', () => {
+  const SimRows = require('../public/simrows.js');
+  const rated = lampOn('12V 5W'), over = lampOn('6V 5W');
+  assert.equal(SimRows.rows(rated.circuit.components, rated.r).find(x => x.id === 'L1').hot, false);
+  assert.equal(SimRows.rows(over.circuit.components, over.r).find(x => x.id === 'L1').hot, true);
+});
+
+test('resistors warn exactly as before (guard)', () => {
+  const ws = (value) => run({
+    components: [c('V1', 'battery', 10, 30, '5 V', 90), c('R1', 'resistor', 30, 10, value), c('G', 'ground', 30, 50)],
+    wires: [w('V1.1', 'R1.1'), w('R1.2', 'G.1'), w('V1.2', 'G.1')],
+  }).warnings.filter(x => /^R1 dissipates/.test(x));
+  assert.match(ws('10')[0], /more than a ¼ W resistor can take/);
+  assert.match(ws('1W 10')[0], /\b1 W rating/);
+  assert.deepEqual(ws('5W 10'), []);
 });

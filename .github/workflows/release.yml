@@ -1,0 +1,55 @@
+name: Release (macOS app)
+
+# When a release is published, build the Mac app from the release's tag on a macOS runner and attach the
+# .dmg and .zip to that release. Nothing is signed or notarized (the install notes explain "Open Anyway").
+# macOS minutes cost about 10x Linux ones, so this runs only for releases (or by hand).
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Existing release tag to build and attach to (e.g. v1.1.0)'
+        required: true
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.event.release.tag_name || inputs.tag }}
+  cancel-in-progress: false
+
+jobs:
+  mac:
+    runs-on: macos-15
+    timeout-minutes: 40
+    env:
+      TAG: ${{ github.event.release.tag_name || inputs.tag }}
+      GH_TOKEN: ${{ github.token }}
+      CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.release.tag_name || inputs.tag }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - name: Tag matches package.json version
+        run: |
+          v="v$(node -p 'require("./package.json").version')"
+          if [ "$v" != "$TAG" ]; then echo "::error::tag $TAG does not match package.json $v"; exit 1; fi
+      - name: Install
+        run: npm ci --no-audit --no-fund
+      - name: Test
+        run: npm test
+      - name: Build the app (.dmg and .zip)
+        run: npm run build:mac -- --publish never
+      - name: Attach to the release
+        run: |
+          shopt -s nullglob
+          files=(dist/*.dmg dist/*.zip)
+          if [ ${#files[@]} -eq 0 ]; then echo "::error::no .dmg or .zip in dist/"; ls -la dist || true; exit 1; fi
+          ls -la "${files[@]}"
+          gh release upload "$TAG" "${files[@]}" --clobber --repo "$GITHUB_REPOSITORY"

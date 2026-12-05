@@ -78,7 +78,7 @@
   var els = {};
 
   function bindEls() {
-    ['frame', 'overlay', 'viewfinder', 'tags', 'cameraMsg', 'cameraMsgText', 'openDeskBtn', 'restartBtn', 'privacyBtn', 'dbg', 'dbgStat', 'dbgGrid', 'dbgForget', 'dbgDefaults', 'setup', 'setupCard', 'setupOutline', 'setupPoly', 'setupHint', 'setupBar', 'setupScore', 'setupUse', 'setupSkip', 'home', 'homeAngle', 'homeAngleRow', 'homeStart', 'homeBtn', 'homeLid', 'homeLidView', 'homeLidReadout', 'homeDeg', 'homeLidHint', 'homeMeter', 'homeMeterFill', 'phaseBadge', 'readCard', 'rcTitle', 'rcTime', 'rcSteps', 'rcThink', 'rcList', 'rcMini', 'rcFoot', 'fly', 'liveHint', 'liveHintText', 'liveHintBtn', 'setupBtn', 'hudStatus', 'hudMode', 'hudBar', 'hudInfo', 'hudStats', 'hudLog', 'zoomBar', 'zoomRange', 'zoomLabel', 'zoomReset',
+    ['frame', 'overlay', 'viewfinder', 'tags', 'cameraMsg', 'cameraMsgText', 'openDeskBtn', 'restartBtn', 'privacyBtn', 'dbg', 'dbgStat', 'dbgGrid', 'dbgForget', 'dbgDefaults', 'setup', 'setupCard', 'setupOutline', 'setupPoly', 'setupHint', 'setupBar', 'setupScore', 'setupUse', 'setupSkip', 'home', 'setupFlow', 'sfTitle', 'sfSkip', 'sfScan', 'sfScanStatus', 'sfScanCanvas', 'sfScanHud', 'sfPrompt', 'sfArrow', 'sfRing', 'sfLines', 'sfScanBar', 'sfScanFill', 'sfAlign', 'sfAngle', 'sfHint', 'sfMeter', 'sfMeterFill', 'sfChecks', 'sfBadge', 'sfScene', 'sfHud', 'sfStart', 'sfAnyway', 'homeAngle', 'homeAngleRow', 'homeStart', 'homeBtn', 'homeLid', 'homeLidView', 'homeLidReadout', 'homeDeg', 'homeLidHint', 'homeMeter', 'homeMeterFill', 'phaseBadge', 'readCard', 'rcTitle', 'rcTime', 'rcSteps', 'rcThink', 'rcList', 'rcMini', 'rcFoot', 'fly', 'liveHint', 'liveHintText', 'liveHintBtn', 'setupBtn', 'hudStatus', 'hudMode', 'hudBar', 'hudInfo', 'hudStats', 'hudLog', 'zoomBar', 'zoomRange', 'zoomLabel', 'zoomReset',
       'settingsBtn', 'liveControls', 'frozenControls', 'shutterBtn', 'retakeBtn',
       'resultCard', 'title', 'meta', 'clearBtn', 'undoBtn', 'pngBtn', 'svgBtn', 'pdfBtn', 'steadyMark', 'recentBtn', 'recentDialog', 'recentClose', 'recentList', 'recentEmpty', 'latexBtn', 'latexDialog', 'latexClose', 'latexAnnotations', 'latexCode', 'latexWarnings', 'latexStatus', 'latexCopy', 'simBtn', 'spiceBtn', 'simPanel', 'simControls', 'simError', 'simWarn', 'simTable', 'simAssumeBox', 'simAssume', 'editbar', 'addType', 'addBtn', 'paper', 'errorBox', 'errRetry',
       'inspector', 'inspHint', 'inspComp', 'inspWire', 'popType', 'popId', 'popValue', 'popRole', 'popRotate', 'popDelete', 'wireLabel', 'wireDelete',
@@ -86,10 +86,13 @@
   }
 
   // ---------- small helpers
-  var toastTimer = null;
-  function toast(msg) { els.toast.textContent = msg; els.toast.hidden = false; clearTimeout(toastTimer); toastTimer = setTimeout(function () { els.toast.hidden = true; }, 2400); }
+  // public/toast.js: a repeated message is cleared and set again, so screen readers say it again; hides 2.4 s after the last
+  var toaster = null;
+  function toast(msg) {
+    if (!toaster) toaster = Toast.createToast(els.toast, { setTimeout: setTimeout.bind(window), clearTimeout: clearTimeout.bind(window), ms: 2400 });
+    toaster.show(msg);
+  }
   function clamp(v, lo, hi) { return Math.max(lo, Math.min(hi, v)); }
-  function slug(s) { return String(s || 'circuit').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 48) || 'circuit'; }
   function copy(o) { return JSON.parse(JSON.stringify(o)); }
   function cameraMessage(msg, btn) {   // btn: 'open' (Desk View app) | 'restart' (this app) | 'privacy' (System Settings) | nothing
     els.cameraMsg.hidden = !msg;
@@ -156,7 +159,6 @@
     g.drawImage(source, 0, 0, w, h);
     return { dataUrl: c.toDataURL('image/jpeg', quality || 0.86), width: w, height: h };
   }
-  function ago(t) { var s = Math.round((Date.now() - t) / 1000); return s < 5 ? 'just now' : s < 60 ? s + ' s ago' : Math.round(s / 60) + ' min ago'; }
 
   // ---------- Desk View: the only video source
   // The app captures the Desk View app's window (Chromium window capture, picked by the main process; the
@@ -352,7 +354,7 @@
         var was = HOME.wait; HOME.wait = '';
         if (was === 'desk' && !SETUP.done && !state.frozen) openSetup();
       }
-      if (HOME.open) { renderHome(s); return; }
+      if (HOME.open) { renderFlow(s); return; }
       if (HOME.wait) return;
       deskNote(s);
       if (s.manual && SETUP.manual && SETUP.drag == null) SETUP.manual = null;   // the helper now holds the dragged corners
@@ -360,12 +362,12 @@
     }
     else if (s.type === 'lid') {   // the hinge, the moment it moves (the start screen only)
       if (CAM.status) CAM.status.lid = s.lid;
-      if (HOME.open) renderHome(CAM.status);
+      if (HOME.open) renderFlow(CAM.status);
     }
     else if (s.type === 'seen') {   // the helper's look at the set-up picture: the person's body points, and a page
       if (!HOME.open) return;
       if (LID.view) LID.view.setPerson(s.pts || null);
-      pageLook(s); renderHome(CAM.status);
+      pageLook(s); renderFlow(CAM.status);
     }
     else if (s.type === 'error') camFail(s.code, s.message);
     else if (s.type === 'exit' && !s.stopped) camFail('exit', 'The camera stopped (' + s.code + ').');
@@ -379,6 +381,7 @@
     if (d.out === 1 && !state.bitmap) cameraMessage('Starting Desk View…');
   }
   function camFail(code, msg) {
+    if (HOME.open) flowDispatch({ type: 'camera-fail', code: code });
     state.running = false; setChip(); clearTimeout(CAM.retry);
     if (code === 'nohelper') { cameraMessage('This build has no camera helper.'); return; }
     if (code === 'permission') {   // a camera grant applies at once: keep asking macOS and start when it is there
@@ -410,7 +413,7 @@
     var cam = state.source === 'camera';
     setFit(cam);
     els.setupBtn.hidden = !cam; els.homeBtn.hidden = !cam;
-    if (!cam && (HOME.open || HOME.wait)) { HOME.open = false; HOME.wait = ''; els.viewfinder.classList.remove('home'); els.home.hidden = true; }
+    if (!cam && (HOME.open || HOME.wait)) flowHide();
     if (!cam && SETUP.open) { SETUP.open = false; els.setup.hidden = true; els.setupCard.hidden = true; els.hudLog.hidden = false; els.zoomBar.hidden = false; els.shutterBtn.disabled = !els.cameraMsg.hidden; }
     if (cam) { clearTimeout(deskRetry); stopStream(); return startCamera(); }
     stopCamera();
@@ -439,17 +442,23 @@
     HPAGE.hits = 0; HPAGE.misses = 0; HPAGE.state = 'none'; HPAGE.uv = null;
     if (c) c.send({ cmd: 'view', v: 'setup' });
     state.zx = 0.5; state.zy = 0.5; setZoom(1); setFit(false);
-    els.viewfinder.classList.add('home'); els.home.hidden = false; els.shutterBtn.disabled = true; homeInert(true);
-    renderHome(CAM.status);
+    FLOW.f = SetupFlow.create({ checksOk: function () { return FLOW.all; }, reducedMotion: flowReduced() });
+    FLOW.align = null;
+    FLOW.scanAt = 0; FLOW.okSince = 0; FLOW.all = false; clearTimeout(FLOW.lockTimer); clearInterval(FLOW.tick); FLOW.tick = setInterval(flowTick, 100);
+    FLOW.opener = document.activeElement && document.activeElement !== document.body ? document.activeElement : null;
+    els.viewfinder.classList.add('sflow-open'); els.setupFlow.hidden = false; els.shutterBtn.disabled = true; homeInert(true);
+    scanStart(); els.sfTitle.focus({ preventScroll: true });
+    renderFlow(CAM.status);
   }
   function homeInert(on) {   // while the set-up screen covers the window, Tab stays in it: everything around it is inert
-    for (var e = els.home; e && e !== document.body; e = e.parentElement)
+    for (var e = els.setupFlow; e && e !== document.body; e = e.parentElement)
       [].forEach.call(e.parentElement.children, function (x) { if (x !== e && !/^(SCRIPT|DIALOG)$/.test(x.tagName) && x.id !== 'settingsSheet') x.inert = on; });
   }
   function closeHome() {
     if (!HOME.open) return;
     HOME.open = false; HOME.done = true; HOME.wait = 'desk';
-    els.viewfinder.classList.remove('home'); els.home.hidden = true; homeInert(false);
+    clearTimeout(FLOW.lockTimer); clearInterval(FLOW.tick); FLOW.tick = 0; flowSceneOff(); scanStop();
+    els.viewfinder.classList.remove('sflow-open'); els.setupFlow.hidden = true; homeInert(false); flowRefocus();
     if (state.bitmap) { state.bitmap.close(); state.bitmap = null; }
     state.frames = 0; els.frame.width = els.frame.width;   // the set-up picture is gone from the screen before the desk arrives
     setFit(SETUP.done ? SETUP.warp : false);
@@ -521,6 +530,7 @@
         if (near && area >= 0.03 && area <= 1.2 && pageWhite(s.page) >= 0.55) look = { uv: uv, inside: inside };
       }
     }
+    HPAGE.look = look ? look.uv : null; HPAGE.lookAt = Date.now();
     if (look) { HPAGE.hits++; HPAGE.misses = 0; HPAGE.uv = look.uv; if (HPAGE.hits >= 3) HPAGE.state = look.inside ? 'found' : 'outside'; }
     else { HPAGE.misses++; HPAGE.hits = 0; if (HPAGE.misses >= 6) { HPAGE.state = 'none'; HPAGE.uv = null; } }
     if (LID.view) LID.view.setPage({ state: HPAGE.state, uv: HPAGE.uv });
@@ -562,39 +572,227 @@
     if (Math.abs(HOMEK.target - HOMEK.k) > 0.002) HOMEK.k += (HOMEK.target - HOMEK.k) * 0.035;
     HOMEK.raf = requestAnimationFrame(homeTick);
   }
-  function renderHome(s) {
-    if (!HOME.open) return;
-    var $id = function (id) { return document.getElementById(id); };
-    var lid = s && s.lid != null ? s.lid : null, far = lid != null && lid > 100, angleOk = lid != null && !far;
-    els.homeAngle.textContent = lid == null ? 'Tilt the screen upright so the camera can see your desk.'
-      : far ? 'Tilt the screen toward you, to about 90°.' : 'Good: the camera can see your desk.';
-    els.homeAngleRow.classList.toggle('warn', far); els.homeAngleRow.classList.toggle('ok', angleOk);
-    LID.lid = lid;
-    els.homeLid.classList.toggle('no-sensor', lid == null);   // no hinge sensor (yet): the view waits at the target angle
-    if (lid != null && LID.view) LID.view.setAngle(lid);
-    if (LID.view) LID.view.setOutline(s && s.outline);   // what the camera's desk picture covers, for the 3D view
-    var m = homeMeasure();
-    var camOk = !!m && m.mean >= 12, paperOk = camOk && HPAGE.state === 'found', outside = camOk && HPAGE.state === 'outside';
-    $id('homeLight').textContent = !m ? 'Waiting for the camera…' : camOk ? 'Good: the camera is on and can see.' : 'The picture is black. Uncover the camera or turn on a light.';
-    $id('homeLightRow').classList.toggle('ok', camOk); $id('homeLightRow').classList.toggle('warn', !!m && !camOk);
-    $id('homePaper').textContent = paperOk ? 'Page found: the camera can see it.'
-      : outside ? 'There is a page, but outside what the camera sees. Slide it into the lit area.'
-      : 'No page on the desk yet. Lay a white sheet where the dashed outline is.';
-    $id('homePaperRow').classList.toggle('ok', paperOk); $id('homePaperRow').classList.toggle('warn', camOk && !paperOk);
-    var all = camOk && angleOk && paperOk;
-    els.homeStart.disabled = !all; $id('homeAnyway').hidden = all;
-    if (all && HOME.ready === false) {   // just turned ready: one soft glow on Start
-      els.homeStart.classList.remove('just-ready'); void els.homeStart.offsetWidth; els.homeStart.classList.add('just-ready');
+  // ----- the desk set-up (#149; its steps are public/setupflow.js): Room Scan, then Desk Alignment with three checks
+  // (the camera shows a picture, the screen's angle, a white page on the desk), "Locked" once all three have held for a
+  // second, then the hand-off closeHome() has always done (the camera to the desk, then the page's outline). Skip is
+  // there throughout, Start anyway in Desk Alignment, and Return once every check passes. A camera failure before or
+  // during the scan closes it without a hand-off: camFail's own message is what shows.
+  // Until DeskVision's scan and checks are in (#144-#148), the scan is a fixed few seconds from the first picture and
+  // the checks are the start screen's.
+  var FLOW = { f: null, scanAt: 0, okSince: 0, all: false, lockTimer: 0, tick: 0, align: null, scene: null, label: '', opener: null, STABLE_MS: 1000, LOCK_MS: 600 };
+  function flowReduced() { return !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches); }
+  function flowDispatch(ev) {
+    if (!FLOW.f || !HOME.open) return;
+    var was = FLOW.f.state().phase;
+    FLOW.f.dispatch(ev);
+    var st = FLOW.f.state();
+    if (st.phase === was) return;
+    if (st.phase === 'align') {   // Desk Alignment shows: its checks and the second they must hold start now, not during the scan
+      FLOW.align = window.DeskVision && DeskVision.createAlign ? DeskVision.createAlign({}) : null;
+      FLOW.okSince = 0;
     }
-    HOME.ready = all;
-    // the 3D view, in words, for screen readers (it's a picture otherwise)
-    var cm = LID.view && LID.view.reach ? LID.view.reach() : null;
-    var said = (lid == null ? 'Laptop screen angle not known yet.' : 'Laptop screen at ' + Math.round(lid) + ' degrees; best is about 90.')
-      + (paperOk ? ' The camera sees the page.' : outside ? ' There is a page, outside what the camera sees.' : ' No page on the desk yet.')
-      + (cm ? ' You are about ' + cm + ' cm from the screen.' : ' Nobody seen in front of the laptop yet.');
-    if (els.homeLidView.getAttribute('aria-label') !== said) els.homeLidView.setAttribute('aria-label', said);
+    if (st.phase === 'locked') { clearTimeout(FLOW.lockTimer); FLOW.lockTimer = setTimeout(function () { flowDispatch('lock-shown'); }, FLOW.LOCK_MS); }
+    if (st.phase !== 'done') { flowPaint(); return; }
+    if (st.reason === 'nocamera') flowHide();
+    else closeHome();
+  }
+  function flowHide() {   // the set-up screen off without the hand-off (no camera, or the picture source changed)
+    clearTimeout(FLOW.lockTimer); clearInterval(FLOW.tick); FLOW.tick = 0; flowSceneOff(); scanStop();
+    HOME.open = false; HOME.wait = '';
+    els.viewfinder.classList.remove('sflow-open'); els.setupFlow.hidden = true; homeInert(false); flowRefocus();
+  }
+  function flowTick() {
+    if (!HOME.open || !FLOW.f) return;
+    var ph = FLOW.f.state().phase, now = Date.now();
+    if (ph === 'align' && !FLOW.align) {
+      if (!FLOW.all) FLOW.okSince = 0;
+      else if (!FLOW.okSince) FLOW.okSince = now;
+      else if (now - FLOW.okSince >= FLOW.STABLE_MS) { flowDispatch('align-locked'); return; }
+    }
+  }
+  function flowPaint() {   // what changes with the phase
+    var st = FLOW.f.state(), ph = st.phase;
+    els.setupFlow.dataset.phase = ph;
+    els.setupFlow.classList.toggle('reduced', st.reducedMotion);
+    var title = ph === 'scan' ? 'Scanning the room' : 'Line up your desk';
+    if (els.sfTitle.textContent !== title) els.sfTitle.textContent = title;
+    els.sfScan.hidden = ph !== 'scan'; els.sfAlign.hidden = ph === 'scan';
+    if (ph !== 'scan' && !FLOW.scene && window.AlignView) FLOW.scene = AlignView.createScene(els.sfScene, { reducedMotion: st.reducedMotion });
+    if (FLOW.scene) FLOW.scene.set({ locked: ph === 'locked' });
+    if (ph !== 'scan') scanStop();
+    els.sfBadge.hidden = ph !== 'locked';
+    els.setupFlow.classList.toggle('locked', ph === 'locked');
+    els.sfAnyway.disabled = ph !== 'align';
+  }
+  function flowRefocus() {   // back to what opened the set-up (the Desk button), else the drawing
+    var o = FLOW.opener; FLOW.opener = null;
+    if (o && o.isConnected && !o.closest('[hidden]') && !o.disabled) o.focus({ preventScroll: true });
+    else if (els.paper && !els.paper.closest('[hidden]')) els.paper.focus({ preventScroll: true });
+  }
+  // ----- Room Scan (#150): the set-up picture, darkened, with the mesh DeskVision builds from it, the prompts one at a
+  // time, a HUD of real numbers and typed status lines. Analysis runs on its own clock at most 15 times a second on a
+  // 320 px grey copy, off the paint path; only the current and the previous grey frame are kept. The clock goes on
+  // when frames stop or are dark, so the scan always finishes: every step times out after 2 s.
+  var SCAN = { run: null, mesh: null, snap: null, prev: null, pts: [], tracks: [], size: [320, 240], cv: null, cx: null, thr: null, timer: 0, raf: 0,
+               overlay: null, lastBmp: null, frameAt: 0, times: [], live: {}, shown: null, lines: [], seen: {}, lastPaint: 0, state: null };
+  function scanStart() {
+    scanStop();
+    var DV = window.DeskVision, RV = window.RoomScanView;
+    if (!RV) return;
+    SCAN.run = DV && DV.createScan ? DV.createScan({}) : RV.fallbackScan({});
+    SCAN.thr = RV.throttle(15); SCAN.mesh = null; SCAN.snap = null; SCAN.prev = null; SCAN.pts = []; SCAN.tracks = [];
+    SCAN.lastBmp = null; SCAN.frameAt = Date.now(); SCAN.times = []; SCAN.live = {}; SCAN.shown = null; SCAN.lines = []; SCAN.seen = {}; SCAN.state = null; SCAN.lastPaint = 0;
+    SCAN.overlay = RV.createOverlay(els.sfScanCanvas, { reducedMotion: flowReduced() });
+    SCAN.timer = document.hidden ? 0 : setInterval(scanStep, 33);
+    SCAN.raf = requestAnimationFrame(scanPaint);
+  }
+  document.addEventListener('visibilitychange', function () {   // the analysis clock rests while the window is hidden, as painting does
+    if (!SCAN.overlay) return;
+    if (document.hidden) { clearInterval(SCAN.timer); SCAN.timer = 0; }
+    else if (!SCAN.timer) SCAN.timer = setInterval(scanStep, 33);
+  });
+  function scanStop() {
+    if (SCAN.timer) clearInterval(SCAN.timer); SCAN.timer = 0;
+    if (SCAN.raf) cancelAnimationFrame(SCAN.raf); SCAN.raf = 0;
+    if (SCAN.overlay) SCAN.overlay.destroy(); SCAN.overlay = null;
+    SCAN.prev = null; SCAN.lastBmp = null; SCAN.pts = []; SCAN.tracks = [];   // no picture kept past the scan,
+    if (SCAN.cv) { SCAN.cv.width = 0; SCAN.cv.height = 0; } SCAN.cv = null; SCAN.cx = null;   // not even the last 320 px copy
+  }
+  function scanGray() {   // the newest frame as a 320 px grey copy, or null when there is none new
+    var bmp = state.bitmap;
+    if (!bmp || bmp === SCAN.lastBmp || !window.DeskVision) return null;
+    var w = 320, h = Math.max(1, Math.round(bmp.height * 320 / bmp.width));
+    if (!SCAN.cv) { SCAN.cv = document.createElement('canvas'); SCAN.cx = SCAN.cv.getContext('2d', { willReadFrequently: true }); }
+    if (SCAN.cv.width !== w || SCAN.cv.height !== h) { SCAN.cv.width = w; SCAN.cv.height = h; }
+    try { SCAN.cx.drawImage(bmp, 0, 0, w, h); } catch (e) { return null; }
+    SCAN.lastBmp = bmp;
+    return DeskVision.toGray(SCAN.cx.getImageData(0, 0, w, h).data, w, h, 320);
+  }
+  function scanLine(text) { if (SCAN.seen[text] == null) SCAN.seen[text] = Date.now(); }   // when a status line first showed, for its typing
+  function scanLines(st) {   // the scan's status lines and the app's own notes, the newest four
+    var notes = SCAN.lines.map(function (l) { return { text: l, at: SCAN.seen[l] }; });
+    var all = (st.status || []).map(function (l) { scanLine(l); return { text: l, at: SCAN.seen[l] }; }).concat(notes);
+    var byFact = {};   // lines that differ only in their numbers ("building mesh… 75%", "… 91%") are one fact: the newest text, in the first one's place
+    all.forEach(function (l) {
+      var k = l.text.replace(/[\d.]+/g, '#'), was = byFact[k];
+      byFact[k] = was ? { text: l.at >= was.last ? l.text : was.text, at: Math.min(was.at, l.at), last: Math.max(was.last, l.at) } : { text: l.text, at: l.at, last: l.at };
+    });
+    return Object.keys(byFact).map(function (k) { return byFact[k]; }).sort(function (a, b) { return a.at - b.at; }).slice(-4);
+  }
+  function scanNote(text) { if (SCAN.lines.indexOf(text) < 0) { SCAN.lines.push(text); scanLine(text); } }
+  function scanStep() {
+    if (!HOME.open || !FLOW.f || FLOW.f.state().phase !== 'scan' || !SCAN.run) return;
+    var t = Date.now(), DV = window.DeskVision;
+    if (!SCAN.thr.due(t)) return;
+    var inp = { t: t, lidDeg: LID.lid }, g = DV ? scanGray() : null;
+    if (g) {
+      SCAN.frameAt = t;
+      var lt = DV.light(g), feats = lt.mean >= 20 ? DV.features(g, { max: 300 }) : [];
+      inp.light = lt; inp.sharpness = DV.sharpness(g);
+      if (SCAN.prev && SCAN.prev.w === g.w && SCAN.prev.h === g.h && SCAN.pts.length) { SCAN.tracks = DV.track(SCAN.prev, g, SCAN.pts); inp.motion = DV.motion(SCAN.tracks); }
+      if (!SCAN.mesh || SCAN.size[0] !== g.w || SCAN.size[1] !== g.h) { SCAN.mesh = DV.createMesh({ w: g.w, h: g.h }); SCAN.size = [g.w, g.h]; }
+      if (feats.length) SCAN.mesh.add(feats, t);
+      SCAN.snap = SCAN.mesh.snapshot();
+      inp.featureCount = feats.length; inp.mesh = SCAN.snap;
+      inp.lowerThird = feats.filter(function (p) { return p.y > g.h * 2 / 3; }).length;
+      SCAN.pts = feats.slice(0, 120).map(function (p) { return { x: p.x, y: p.y }; });
+      SCAN.prev = g;
+      if (lt.mean < 50) scanNote('> low light — continuing');
+      SCAN.times.push(t);
+      SCAN.live = { light: lt, sharpness: inp.sharpness, featureCount: feats.length, motion: inp.motion || SCAN.live.motion, mesh: { vertices: SCAN.snap.vertices.length, triangles: SCAN.snap.triangles.length } };
+    } else if (t - SCAN.frameAt > 1000) scanNote('> no picture — continuing');
+    SCAN.times = SCAN.times.filter(function (x) { return t - x < 1000; });
+    SCAN.run.update(inp);
+    var st = SCAN.run.state();
+    SCAN.state = st;
+    if (st.step === 'done') flowDispatch('scan-done');
+  }
+  function scanPaint(now) {
+    SCAN.raf = 0;
+    if (!HOME.open || !FLOW.f || FLOW.f.state().phase !== 'scan') return;
+    var RV = window.RoomScanView, reduced = FLOW.f.state().reducedMotion, st = SCAN.state || {};
+    if (!reduced || now - SCAN.lastPaint >= 1000) {   // reduced motion: the mesh redrawn at most once a second
+      SCAN.lastPaint = now;
+      SCAN.overlay.paint({ bitmap: state.bitmap, w: SCAN.size[0], h: SCAN.size[1], mesh: SCAN.snap, t: now,
+                           brackets: RV.brackets(SCAN.tracks, 4) });
+    }
+    // the HUD: real values, easing toward the newest unless motion is reduced
+    var L = SCAN.live, target = { lux: L.light ? L.light.mean : null, sharp: L.sharpness, feat: L.featureCount, mag: L.motion ? L.motion.mag : null,
+                                  v: L.mesh ? L.mesh.vertices : null, tr: L.mesh ? L.mesh.triangles : null, fps: SCAN.times.length, scan: st.progress,
+                                  pitch: st.deskPlane ? st.deskPlane.pitchDeg : null, conf: st.deskPlane ? st.deskPlane.conf : null };
+    var e = SCAN.shown || (SCAN.shown = {});
+    Object.keys(target).forEach(function (k) {
+      var v = target[k];
+      e[k] = v == null ? null : reduced || e[k] == null ? v : e[k] + (v - e[k]) * 0.25;
+    });
+    var rows = RV.hud({ light: e.lux == null ? null : { mean: e.lux, level: L.light.level }, sharpness: e.sharp, featureCount: e.feat,
+                        motion: e.mag == null ? null : { mag: e.mag, dir: L.motion.dir }, mesh: e.v == null ? null : { vertices: e.v, triangles: e.tr },
+                        fps: e.fps, progress: e.scan, deskPlane: e.pitch == null ? null : { pitchDeg: e.pitch, conf: e.conf } });
+    if (L.motion && L.motion.agree != null) rows[3].text += ' ' + Math.round(L.motion.agree * 100) + '%';
+    var html = rows.map(function (r) { return '<li>' + escapeHtml(r.text) + '</li>'; }).join('');
+    if (els.sfScanHud.innerHTML !== html) els.sfScanHud.innerHTML = html;
+    // the prompt: one at a time, an arrow and a ring for the step's progress
+    var p = RV.PROMPTS[st.step], said = p ? p.text : st.step === 'done' ? 'Room mapped' : 'Looking around the room…';
+    if (els.sfScanStatus.textContent !== said) els.sfScanStatus.textContent = said;
+    els.sfArrow.textContent = p ? p.arrow : '';
+    els.sfRing.style.strokeDashoffset = String(100 - Math.round((st.stepProgress || 0) * 100));
+    var pct = Math.round(st.progress || 0);
+    els.sfScanFill.style.width = pct + '%'; els.sfScanBar.setAttribute('aria-valuenow', String(pct));
+    // the status lines, typed out (all at once under reduced motion)
+    var t = Date.now(), lines = scanLines(st).map(function (l) { return '<li>' + escapeHtml(reduced ? l.text : RV.typed(l.text, t - l.at)) + '</li>'; }).join('');
+    if (els.sfLines.innerHTML !== lines) els.sfLines.innerHTML = lines;
+    SCAN.raf = requestAnimationFrame(scanPaint);
+  }
+  function flowSceneOff() { if (FLOW.scene) FLOW.scene.destroy(); FLOW.scene = null; FLOW.label = ''; }
+  function flowCheck(key, ok, text) {   // a checklist row: a tick, and words that say the same
+    var li = els.sfChecks.querySelector('[data-key="' + key + '"]');
+    li.classList.toggle('ok', ok);
+    li.querySelector('.sf-state').textContent = ok ? 'done: ' : 'not yet: ';
+    var t = li.querySelector('.sf-text'); if (t.textContent !== text) t.textContent = text;
+  }
+  var FLOW_ZONE = [{ x: 0.25, y: 0.15 }, { x: 0.75, y: 0.15 }, { x: 0.75, y: 0.85 }, { x: 0.25, y: 0.85 }];   // the paper's place in the desk picture; createAlign wants 80% of it covered
+  function flowAlignState(camOk, lid, m) {   // DeskVision.createAlign's state (#148), or the same shape from the start screen's checks
+    var light = m ? { mean: m.mean, level: m.mean < 50 ? 'dim' : m.mean > 200 ? 'bright' : 'good' } : { mean: null, level: '' };
+    if (FLOW.align) {
+      var fresh = HPAGE.look && Date.now() - HPAGE.lookAt < 300;
+      FLOW.align.update({ t: Date.now(), camera: camOk, angle: lid, light: light, zone: FLOW_ZONE,
+                          page: fresh ? HPAGE.look.map(function (p) { return { x: p[0], y: p[1] }; }) : null });
+      var a = FLOW.align.state();
+      return Object.assign({ light: light, paper: { accepted: a.checks && a.checks.paper, conf: a.checks && a.checks.paper ? 1 : 0 } }, a);
+    }
+    var has = lid != null, off = has ? Math.max(0, Math.abs(lid - 90) - 5) : 0, angleOk = !has || off === 0, accepted = camOk && HPAGE.state !== 'none', paperOk = camOk && HPAGE.state === 'found';
+    var cov = paperOk ? 1 : HPAGE.state === 'outside' ? 0.4 : 0;
+    return { checks: { camera: camOk, angle: angleOk, paper: paperOk }, angle: lid, angleText: has ? Math.round(lid) + '°' : '',
+             hint: !has ? 'Screen angle unavailable' : off === 0 ? 'Good angle' : lid > 90 ? 'Tilt toward you a little' : 'Tilt back a little',
+             angleProgress: has ? clamp(1 - off / 30, 0, 1) : 1, coverage: cov,   // distanceCm: the camera's height over the desk, 19.5 cm up the screen
+             distanceCm: has ? 19.5 * Math.abs(Math.sin(lid * Math.PI / 180)) : null,
+             locked: FLOW.f && FLOW.f.state().phase === 'locked', paper: { accepted: accepted, conf: accepted ? Math.min(1, HPAGE.hits / 3) || 1 : 0 }, light: light };
+  }
+  function renderFlow(s) {
+    if (!HOME.open || !FLOW.f) return;
+    var lid = s && s.lid != null ? s.lid : null;
+    LID.lid = lid;
+    var m = homeMeasure(), camOk = !!m && m.mean >= 12;
+    if (camOk) { if (!FLOW.scanAt) FLOW.scanAt = Date.now(); flowDispatch('camera-ok'); }
+    if (!HOME.open) return;
+    if (FLOW.f.state().phase === 'scan') { flowPaint(); return; }   // nothing of Desk Alignment is checked before it shows
+    var st = flowAlignState(camOk, lid, m), ck = st.checks || {};
+    FLOW.all = !!(ck.camera && ck.angle && ck.paper);
+    var v = AlignView.model(st);
+    v.checklist.forEach(function (c) { flowCheck(c.key, c.ok, c.text); });
+    els.sfAngle.textContent = v.angleText; els.sfHint.textContent = v.hint;
+    els.sfMeterFill.style.width = Math.max(lid == null ? 0 : 4, v.meter.now) + '%'; els.sfMeterFill.style.background = lidColor(v.meter.now / 100);
+    els.sfMeter.setAttribute('aria-valuenow', String(v.meter.now)); els.sfMeter.setAttribute('aria-valuetext', v.meter.text);
+    var hud = v.hud.map(function (r) { return '<li><b>' + escapeHtml(r.label) + '</b> ' + escapeHtml(r.text) + '</li>'; }).join('');
+    if (els.sfHud.innerHTML !== hud) els.sfHud.innerHTML = hud;
+    if (FLOW.label !== v.ariaLabel) { FLOW.label = v.ariaLabel; els.sfScene.setAttribute('aria-label', v.ariaLabel); }
+    if (FLOW.scene) FLOW.scene.set({ angle: lid == null ? 90 : lid });
+    els.sfStart.disabled = !FLOW.all;
+    var paperOk = !!ck.paper && HPAGE.state === 'found';
     HOMEK.target = paperOk ? clamp(HPAGE.uv.reduce(function (r, p) { return Math.max(r, 2 * Math.abs(p[0] - 0.5), 2 * Math.abs(p[1] - 0.5)); }, 0) + 0.12, 0.3, 1) : 1;
     if (!HOMEK.raf) HOMEK.raf = requestAnimationFrame(homeTick);
+    if (st.locked && FLOW.align && FLOW.f.state().phase === 'align') flowDispatch('align-locked');
+    if (HOME.open) flowPaint();
   }
   var SETUP = { open: false, done: false, warp: true, steadySince: 0, last: null, manual: null, drag: null, quality: 0, liveHint: '', liveCount: 0, sample: null, sctx: null, sampledAt: 0, light: null };
   function cornersOf(s) { return SETUP.manual || (s && s.page && s.corners) || null; }
@@ -731,19 +929,19 @@
     els.setupSkip.addEventListener('click', function () { closeSetup(false); });
     els.setupBtn.addEventListener('click', function () { openSetup(); });
     els.homeBtn.addEventListener('click', function () { openHome(false); });
-    els.homeStart.addEventListener('click', function () { closeHome(); });
-    document.getElementById('homeAnyway').addEventListener('click', function () { closeHome(); });
-    document.addEventListener('keydown', function (e) {   // Return starts scanning once all three checks are green
-      if (!HOME.open || e.key !== 'Enter' || e.repeat || els.homeStart.disabled || e.metaKey || e.ctrlKey || e.altKey) return;
+    els.sfSkip.addEventListener('click', function () { flowDispatch('skip'); });
+    els.sfAnyway.addEventListener('click', function () { flowDispatch('start-anyway'); });
+    els.sfStart.addEventListener('click', function () { flowDispatch('enter'); });
+    document.addEventListener('keydown', function (e) {   // Return starts scanning once every check passes (the flow decides)
+      if (!HOME.open || e.key !== 'Enter' || e.repeat || e.metaKey || e.ctrlKey || e.altKey) return;
       var tag = (e.target.tagName || '').toLowerCase();
       if (tag === 'button' || tag === 'input' || tag === 'select' || tag === 'textarea' || tag === 'a') return;   // they handle Return themselves
-      e.preventDefault(); closeHome();
+      e.preventDefault(); flowDispatch('enter');
     });
-    els.home.addEventListener('wheel', function (e) { e.stopPropagation(); }, { passive: true });   // the set-up screen scrolls; no zooming under it
-    initHomeLid();
+    els.setupFlow.addEventListener('wheel', function (e) { e.stopPropagation(); }, { passive: true });   // the set-up screen scrolls; no zooming under it
     els.liveHintBtn.addEventListener('click', function () { openSetup(); });
     els.setup.addEventListener('wheel', function (e) { e.stopPropagation(); }, { passive: true });   // no zooming under the outline
-    window.addEventListener('resize', function () { if (SETUP.open) renderSetup(CAM.status); if (HOME.open) renderHome(CAM.status); });
+    window.addEventListener('resize', function () { if (SETUP.open) renderSetup(CAM.status); if (HOME.open) renderFlow(CAM.status); });
     $$('.setup-handle', els.setup).forEach(function (h) {
       var i = Number(h.dataset.i);
       h.addEventListener('pointerdown', function (e) {
@@ -2507,8 +2705,11 @@
     if (!state.circuit || !comps().length) { els.meta.textContent = state.live ? 'Nothing read yet' : 'Live reading is paused'; return; }
     var n = comps().filter(function (c) { return !isNet(c); }).length;
     var unsure = comps().filter(function (c) { return c.unclear; }).length;   // parts the model could not read for sure: a click goes to the next
-    var html = escapeHtml(n + ' part' + (n === 1 ? '' : 's') + ' · ' + wires().length + ' wires · read ' + ago(state.readAt)) +
-      (unsure ? ' · <button class="to-check" type="button" title="Show the next part to check">' + unsure + ' to check</button>' : '') + (state.frozen ? ' · editing' : '');
+    var readAgo = TimeAgo.ago(Date.now(), state.readAt);   // "" when there is no reading time: then no "read …" at all
+    // public/states.js: "1 part · 1 wire · read 2 min ago"; the "to check" button goes before " · editing", as it always has
+    var html = escapeHtml(States.metaLine({ parts: n, wires: wires().length, readAgo: readAgo })) +
+      (unsure ? ' · <button class="to-check" type="button" title="Show the next part to check">' + unsure + ' to check</button>' : '') +
+      (state.frozen ? ' · editing' : '');
     if (els.meta.innerHTML !== html) els.meta.innerHTML = html;   // unchanged, the button stays put under the pointer
     checksFollow();
   }
@@ -2615,9 +2816,9 @@
       var pic = document.createElement('div'); pic.className = 'recent-pic';
       try { pic.innerHTML = Schematic.render(item.circuit).svg; } catch (e) {}
       var info = document.createElement('div'); info.className = 'recent-info';
-      var t = document.createElement('b'); t.textContent = item.title || 'Schematic';
-      var n = (item.circuit.components || []).filter(function (c) { return !isNet(c); }).length;
-      var sub = document.createElement('small'); sub.textContent = n + ' part' + (n === 1 ? '' : 's') + ' · ' + new Date(item.at).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }) + (item.id === state.drawId ? ' · on screen' : '');
+      var sm = Recent.summary(item, isNet), n = sm.parts;   // public/recent.js: never throws on an odd entry
+      var t = document.createElement('b'); t.textContent = sm.title;
+      var sub = document.createElement('small'); sub.textContent = n + ' part' + (n === 1 ? '' : 's') + (sm.when ? ' · ' + sm.when : '') + (item.id === state.drawId ? ' · on screen' : '');
       info.appendChild(t); info.appendChild(sub);
       var open = document.createElement('button'); open.className = 'btn small primary'; open.textContent = 'Open';
       open.disabled = item.id === state.drawId;
@@ -2889,9 +3090,8 @@
   function findComp(id) { return comps().find(function (c) { return c.id === id; }) || null; }
   function typeLabel(t) { var e = TYPES.find(function (x) { return x.type === t; }); return e ? e.label : (EXTRA_TYPES[t] || t); }
   function nextId(type) {
-    var e = TYPES.find(function (x) { return x.type === type; }), prefix = e ? e.id : 'X', n = 1;
-    while (comps().some(function (c) { return c.id === prefix + n; })) n++;
-    return prefix + n;
+    var e = TYPES.find(function (x) { return x.type === type; });
+    return PartId.nextId(state.circuit, e ? e.id : 'X');   // public/partid.js: not an id another part has in any case
   }
   function freeSpot() {   // an empty place near the drawing for a new part
     var list = comps(); if (!list.length) return { x: 20, y: 20 };
@@ -2981,6 +3181,7 @@
     els.paper.classList.toggle('wiring', !!state.wiring);
     applySelection();
     if (state.frozen) renderInspector();
+    paperLabel();
   }
   function applySelection() {
     $$('.sel', els.paper).forEach(function (el) { el.classList.remove('sel'); });
@@ -2989,7 +3190,34 @@
     else if (s.kind === 'label') $$('g.free', els.paper).forEach(function (g) { if (Number(g.getAttribute('data-l')) === s.i) g.classList.add('sel'); });
     else $$('polyline.wire', els.paper).forEach(function (p) { if (Number(p.getAttribute('data-w')) === s.i) p.classList.add('sel'); });
   }
-  function select(sel) { state.sel = sel; applySelection(); renderInspector(); }
+  function select(sel) { state.sel = sel; applySelection(); renderInspector(); paperLabel(); }
+  // ---------- choosing parts from the keyboard (public/partnav.js)
+  // On a frozen drawing, [ and ] select the part before or after the selected one in reading order, and Enter selects
+  // the part that has focus (parts.js lets Tab and the arrows reach them). The selected part also takes focus, so its
+  // ring and card show, and the drawing's label names it for screen readers.
+  function navParts() { return comps().filter(function (c) { return c && !isNet(c); }); }
+  function paperLabel() {
+    var n = navParts().length, s = state.sel, c = s && s.kind === 'comp' ? findComp(s.id) : null;
+    var l = 'Schematic' + (n ? ', ' + n + ' part' + (n === 1 ? '' : 's') : '');
+    if (state.frozen && n) l += c ? '. Selected: ' + PartNav.partLabel(c) : '. Press ] or [ to select a part';
+    if (els.paper.getAttribute('aria-label') !== l) els.paper.setAttribute('aria-label', l);
+  }
+  function focusPart(id) {
+    var g = [].slice.call(els.paper.querySelectorAll('g.comp')).filter(function (x) { return x.getAttribute('data-id') === id; })[0];
+    if (g && g.getAttribute('tabindex') != null) g.focus();
+  }
+  function partNavKey(e) {
+    if (!state.frozen || e.metaKey || e.ctrlKey || e.altKey || els.latexDialog.open || els.recentDialog.open) return;
+    if (e.key === '[' || e.key === ']') {
+      var s = state.sel, cur = s && s.kind === 'comp' ? s.id : null;
+      var id = PartNav.nextPart(navParts(), cur, e.key === ']' ? 1 : -1);
+      if (id == null) return;
+      e.preventDefault(); select({ kind: 'comp', id: id }); focusPart(id);
+    } else if (e.key === 'Enter') {
+      var g = e.target.closest && e.target.closest('g.comp'); if (!g) return;
+      e.preventDefault(); select({ kind: 'comp', id: g.getAttribute('data-id') });
+    }
+  }
   function renderInspector() {
     var s = state.sel, comp = s && s.kind === 'comp' ? findComp(s.id) : null, wire = s && s.kind === 'wire' ? wires()[s.i] : null, label = s && s.kind === 'label' ? labels()[s.i] : null;
     els.inspLabel.hidden = !label;
@@ -3023,25 +3251,22 @@
     var html = types.map(function (t) { return '<option value="' + t + '">' + typeLabel(t) + '</option>'; }).join('');
     if (sel.innerHTML !== html) sel.innerHTML = html;
   }
-  function changed() { recheckNotes(); renderPaper(); renderMeta(); histPush(); saveRecentSoon(); }
+  // key: the kind of edit, for undo ("value:R1" typing a value, "label:2" typing a label, "move:R1" an arrow-key nudge):
+  // a run of the same kind of edit, each at most a second after the last, undoes in one step. Other edits pass none.
+  function changed(key) { recheckNotes(); renderPaper(); renderMeta(); histPush(key); saveRecentSoon(); }
 
   // ---------- edit history: every hand edit (and every change the conversation makes) can be stepped back and forward
-  var HIST = { stack: [], i: -1 };
-  function histReset() { HIST.stack = state.circuit ? [JSON.stringify(state.circuit)] : []; HIST.i = HIST.stack.length - 1; }
-  function histPush() {
+  // (public/history.js: at most 200 entries; same-key edits a second apart merge)
+  var HIST = History.create(200);
+  function histReset() { History.reset(HIST, state.circuit ? JSON.stringify(state.circuit) : null); }
+  function histPush(key) {
     if (!state.circuit) return;
-    var s = JSON.stringify(state.circuit);
-    if (HIST.stack[HIST.i] === s) return;
-    HIST.stack = HIST.stack.slice(0, HIST.i + 1);
-    HIST.stack.push(s);
-    if (HIST.stack.length > 200) HIST.stack.shift();
-    HIST.i = HIST.stack.length - 1;
+    History.push(HIST, JSON.stringify(state.circuit), key, Date.now());
   }
   function histStep(d) {
-    var j = HIST.i + d;
-    if (j < 0 || j >= HIST.stack.length) { toast(d < 0 ? 'Nothing to undo' : 'Nothing to redo'); return; }
-    HIST.i = j;
-    state.circuit = JSON.parse(HIST.stack[j]);
+    var snap = History.step(HIST, d);
+    if (snap === null) { toast(d < 0 ? 'Nothing to undo' : 'Nothing to redo'); return; }
+    state.circuit = JSON.parse(snap);
     if (state.sel && state.sel.kind === 'comp' && !findComp(state.sel.id)) state.sel = null;
     if (state.sel && state.sel.kind !== 'comp') state.sel = null;
     state.wiring = null;
@@ -3071,21 +3296,18 @@
   function touches(w, id) { return String(w.from).split('.')[0] === id || String(w.to).split('.')[0] === id; }
   function renameComp(comp, newId) {
     newId = String(newId || '').trim();
-    if (!newId || newId === comp.id) return;
-    if (findComp(newId)) { toast(newId + ' is already used'); els.popId.value = comp.id; return; }
-    var old = comp.id;
-    comp.id = newId;
-    wires().forEach(function (w) {
-      ['from', 'to'].forEach(function (k) { var parts = String(w[k]).split('.'); if (parts[0] === old) { parts[0] = newId; w[k] = parts.join('.'); } });
-    });
+    if (newId === comp.id) return;
+    var ok = PartId.checkId(state.circuit, comp.id, newId);   // public/partid.js: no ".", no spaces, no clash in any case
+    if (!ok.ok) { toast(ok.why); els.popId.value = comp.id; return; }
+    PartId.renameId(state.circuit, comp.id, newId);   // the part and every wire end that was on it
     state.sel = { kind: 'comp', id: newId };
     changed();
   }
   function rotateSelected() { var c = state.sel && state.sel.kind === 'comp' && findComp(state.sel.id); if (c) { c.rotation = (normRot(c.rotation) + 90) % 360; changed(); } }
   function moveSelected(dx, dy) {
     var s = state.sel, l = s && s.kind === 'label' ? labels()[s.i] : null;
-    if (l) { l.x = clamp(l.x + dx, 2, GRID_MAX); l.y = clamp(l.y + dy, 2, GRID_MAX); changed(); return; }
-    var c = s && s.kind === 'comp' && findComp(s.id); if (c) { c.x = clamp(c.x + dx, 4, GRID_MAX); c.y = clamp(c.y + dy, 4, GRID_MAX); changed(); }
+    if (l) { l.x = clamp(l.x + dx, 2, GRID_MAX); l.y = clamp(l.y + dy, 2, GRID_MAX); changed('move:label:' + s.i); return; }
+    var c = s && s.kind === 'comp' && findComp(s.id); if (c) { c.x = clamp(c.x + dx, 4, GRID_MAX); c.y = clamp(c.y + dy, 4, GRID_MAX); changed('move:' + c.id); }
   }
   function unitsPerPx() {
     var svg = $('svg', els.paper); if (!svg) return 0.1;
@@ -3113,14 +3335,14 @@
 
     // inspector
     els.popType.addEventListener('change', function () { var c = state.sel && findComp(state.sel.id); if (c) { c.type = els.popType.value; changed(); } });
-    els.popValue.addEventListener('input', function () { var c = state.sel && findComp(state.sel.id); if (c) { var had = c.unclear; c.value = els.popValue.value; if (c.unclear && !ScanMath.isOurNote(c)) c.unclear = ''; changed(); if (had || c.unclear) renderInspector(); } });   // a value typed in is checked
+    els.popValue.addEventListener('input', function () { var c = state.sel && findComp(state.sel.id); if (c) { var had = c.unclear; c.value = els.popValue.value; if (c.unclear && !ScanMath.isOurNote(c)) c.unclear = ''; changed('value:' + c.id); if (had || c.unclear) renderInspector(); } });   // a value typed in is checked
     els.popSure.addEventListener('click', function () { var c = state.sel && findComp(state.sel.id); if (c) { c.unclear = ''; delete c.unclearBy; c.sureValue = c.value || ''; renderInspector(); changed(); toast(c.id + ' checked'); } });
     els.popId.addEventListener('change', function () { var c = state.sel && findComp(state.sel.id); if (c) renameComp(c, els.popId.value); });
     els.popId.addEventListener('keydown', function (e) { if (e.key === 'Enter') { e.preventDefault(); els.popId.blur(); } });
     els.popRotate.addEventListener('click', rotateSelected);
     els.popDelete.addEventListener('click', deleteSelection);
     els.wireDelete.addEventListener('click', deleteSelection);
-    els.popText.addEventListener('input', function () { var l = state.sel && state.sel.kind === 'label' && labels()[state.sel.i]; if (l) { l.text = els.popText.value; changed(); } });
+    els.popText.addEventListener('input', function () { var l = state.sel && state.sel.kind === 'label' && labels()[state.sel.i]; if (l) { l.text = els.popText.value; changed('label:' + state.sel.i); } });
     els.popText.addEventListener('keydown', function (e) { if (e.key === 'Enter') { e.preventDefault(); els.popText.blur(); } });
     els.popSize.addEventListener('change', function () { var l = state.sel && state.sel.kind === 'label' && labels()[state.sel.i]; if (l) { l.size = Number(els.popSize.value) || 1; changed(); } });
     els.labelDelete.addEventListener('click', deleteSelection);
@@ -3169,23 +3391,24 @@
       var ny = clamp(Math.round((drag.y0 + (e.clientY - drag.py) * drag.upp) / 2) * 2, lo, GRID_MAX);
       if (nx !== c.x || ny !== c.y) { c.x = nx; c.y = ny; renderPaper(); }
     });
+    els.paper.setAttribute('tabindex', '0'); els.paper.setAttribute('role', 'group');   // focusable: [ and ] select parts
+    els.paper.addEventListener('keydown', partNavKey);
     var endDrag = function () { if (drag) { drag = null; renderMeta(); histPush(); } };
     els.paper.addEventListener('pointerup', endDrag); els.paper.addEventListener('pointercancel', endDrag);
 
     document.addEventListener('keydown', function (e) {
-      if (!state.frozen || els.latexDialog.open) return;
-      var tag = (e.target.tagName || '').toLowerCase();
-      if (tag === 'input' || tag === 'select' || tag === 'textarea') return;
-      if (e.key === 'Escape') { if (state.wiring) { state.wiring = null; renderPaper(); } else select(null); return; }
-      if ((e.metaKey || e.ctrlKey) && (e.key === 'z' || e.key === 'Z')) { e.preventDefault(); histStep(e.shiftKey ? 1 : -1); return; }
-      if ((e.metaKey || e.ctrlKey) && (e.key === 'y' || e.key === 'Y')) { e.preventDefault(); histStep(1); return; }
-      if (!state.sel) return;
-      if (e.key === 'Delete' || e.key === 'Backspace') { e.preventDefault(); deleteSelection(); }
-      else if (e.key === 'r' || e.key === 'R') rotateSelected();
-      else if (e.key === 'ArrowLeft') { e.preventDefault(); moveSelected(-2, 0); }
-      else if (e.key === 'ArrowRight') { e.preventDefault(); moveSelected(2, 0); }
-      else if (e.key === 'ArrowUp') { e.preventDefault(); moveSelected(0, -2); }
-      else if (e.key === 'ArrowDown') { e.preventDefault(); moveSelected(0, 2); }
+      var settingsEl = document.getElementById('settingsSheet');
+      var act = EditKeys.editKeyFor(e, {   // public/editkeys.js: nothing behind a dialog or sheet, in a field, or with ⌘R / ⌘⌫
+        frozen: state.frozen, hasSel: !!state.sel, wiring: !!state.wiring,
+        dialogOpen: !!(els.latexDialog.open || els.recentDialog.open), settingsOpen: !!(settingsEl && !settingsEl.hidden), setupOpen: !!SETUP.open });
+      if (!act) return;
+      if (act === 'escape') { if (state.wiring) { state.wiring = null; renderPaper(); } else select(null); return; }
+      e.preventDefault();
+      if (act === 'undo') histStep(-1);
+      else if (act === 'redo') histStep(1);
+      else if (act === 'delete') deleteSelection();
+      else if (act === 'rotate') rotateSelected();
+      else { var d = act.slice(5).split(','); moveSelected(+d[0], +d[1]); }
     });
   }
   // ---------- simulation: the DC operating point drawn on the schematic, and a SPICE netlist
@@ -3276,13 +3499,15 @@
       var p = r.parts[g.getAttribute('data-id')], t = $('title', g);
       if (p && t) t.textContent += '\n' + simLine(p);
     });
-    // the table: one row per part the solver knows
-    var rows = (shown.components || []).filter(function (c) { return r.parts[c.id]; }).map(function (c) {
-      var p = r.parts[c.id], hot = r.warnings.some(function (w) { return w.indexOf(c.id + ' ') === 0; });
-      var cells = p.lines ? [p.lines.join(' · '), p.region || '', fmt(p.p, 'W')] : [fmt(p.v, 'V'), fmt(Math.abs(p.i), 'A'), fmt(p.p, 'W')];
-      if (p.kind === 'E') cells[2] = '';
-      if (p.open) cells = ['open', '0 A', ''];
-      return '<tr' + (hot ? ' class="hot"' : '') + '><td>' + escapeHtml(c.id) + '</td><td>' + escapeHtml(cells[0]) + '</td><td>' + escapeHtml(cells[1]) + '</td><td>' + escapeHtml(cells[2]) + '</td></tr>';
+    // the table: one row per part the solver knows (public/simrows.js). A part with several values (a transistor, an
+    // op-amp) gets them in a row of its own under it, across the table. A part with a warning starts with "⚠" (and
+    // "warning" for screen readers), not only a colour. A long name is cut with an ellipsis; its title has all of it.
+    var rows = SimRows.rows(shown.components || [], r).map(function (row) {
+      var cls = (row.hot ? ' hot' : '') + (row.note ? ' has-note' : '');
+      var name = '<td>' + (row.hot ? '<span aria-hidden="true">⚠ </span><span class="vh">warning: </span>' : '') +
+        '<span class="sim-name" title="' + escapeHtml(row.id) + '">' + escapeHtml(row.id) + '</span></td>';
+      var main = '<tr' + (cls ? ' class="' + cls.slice(1) + '"' : '') + '>' + name + '<td>' + escapeHtml(row.v) + '</td><td>' + escapeHtml(row.i) + '</td><td>' + escapeHtml(row.p) + '</td></tr>';
+      return main + (row.note ? '<tr class="sim-note' + (row.hot ? ' hot' : '') + '"><td colspan="4">' + escapeHtml(row.note) + '</td></tr>' : '');
     });
     els.simTable.innerHTML = rows.length ? '<tr><th>Part</th><th>Voltage</th><th>Current</th><th>Power</th></tr>' + rows.join('') : '';
   }
@@ -3321,7 +3546,7 @@
       var net;
       try { net = Simulate.toSpice(Schematic.render(state.circuit), state.title || 'Schemata circuit', { switches: state.simOpen, wipers: state.simWiper }); }
       catch (e) { toast('Could not build the netlist'); return; }
-      download(new Blob([net], { type: 'text/plain' }), slug(state.title) + '.cir');
+      download(new Blob([net], { type: 'text/plain' }), Filename.fileSlug(state.title) + '.cir');
       toast('SPICE netlist saved');
     });
     try { state.sim = localStorage.getItem(SIM_KEY) === '1'; } catch (e) {}
@@ -3393,7 +3618,7 @@
     var d = Schematic.render(state.circuit);
     var scale = Math.min(4, Math.max(2, 2400 / Math.max(d.width, d.height)));
     svgToPng(d.svg, d.width, d.height, scale, state.description && els.descInPng.checked ? notesText() : '')
-      .then(function (b) { download(b, slug(state.title) + '.png'); toast('PNG saved'); })
+      .then(function (b) { download(b, Filename.fileSlug(state.title) + '.png'); toast('PNG saved'); })
       .catch(function (e) { toast(e.message); });
   }
 
@@ -3421,7 +3646,7 @@
   }
   function saveSvg() {
     if (!state.circuit || !comps().length) { toast('Nothing to save yet'); return; }
-    download(new Blob([svgForExport().svg], { type: 'image/svg+xml;charset=utf-8' }), slug(state.title) + '.svg');
+    download(new Blob([svgForExport().svg], { type: 'image/svg+xml;charset=utf-8' }), Filename.fileSlug(state.title) + '.svg');
     toast('SVG saved');
   }
   // A PDF (desktop app): the same vector drawing, titled, on a Letter page turned to suit it; printed by the main process.
@@ -3435,7 +3660,7 @@
       + 'svg{display:block;width:100%;height:auto;max-height:' + (x.width >= x.height ? '6.3in' : '8.9in') + '}'
       + '</style></head><body><h1>' + esc(state.title || 'Schematic') + '</h1>' + x.svg + '</body></html>';
     desktop.exportPdf(html, x.width >= x.height)
-      .then(function (bytes) { download(new Blob([bytes], { type: 'application/pdf' }), slug(state.title) + '.pdf'); toast('PDF saved'); })
+      .then(function (bytes) { download(new Blob([bytes], { type: 'application/pdf' }), Filename.fileSlug(state.title) + '.pdf'); toast('PDF saved'); })
       .catch(function (e) { toast('Could not make the PDF: ' + e.message); });
   }
 
@@ -3488,7 +3713,7 @@
   }
 
   // ---------- settings sheet (desktop app)
-  var sheet = null;
+  var sheet = null, sheetOpener = null;   // sheetOpener: what had focus when the sheet opened; it gets focus back on close
   function renderSettings(st, note) {
     $('#setModel').value = st.model;
     $('#setEffort').value = st.effort;
@@ -3510,9 +3735,24 @@
   }
   function openSettings(note) {
     if (!desktop) return;
+    if (sheet.hidden) sheetOpener = document.activeElement !== document.body ? document.activeElement : null;
     desktop.getSettings().then(function (st) { renderSettings(st, note); showKeyTest(null); sheet.hidden = false; $('#setKey').focus(); }).catch(function (e) { toast(e.message); });
   }
-  function closeSettings() { sheet.hidden = true; }
+  function closeSettings() {
+    if (sheet.hidden) return;
+    sheet.hidden = true;
+    var back = sheetOpener && document.contains(sheetOpener) && sheetOpener.getClientRects().length ? sheetOpener : els.settingsBtn;
+    sheetOpener = null;
+    if (back && !back.hidden) back.focus();
+  }
+  // Tab and Shift+Tab go round the sheet's own controls while it is open (public/focustrap.js), as in a real dialog
+  function trapTab(e) {
+    var list = [].slice.call(sheet.querySelectorAll('a[href], button, input, select, textarea, [tabindex]'))
+      .filter(function (el) { return !el.disabled && el.tabIndex >= 0 && el.getClientRects().length; });
+    var i = FocusTrap.nextFocus(list.length, list.indexOf(document.activeElement), e.shiftKey);
+    e.preventDefault();
+    if (i >= 0) list[i].focus();
+  }
   function saveSettings() {
     var patch = { model: $('#setModel').value, effort: $('#setEffort').value, liveFast: $('#setLive').value === '1', fastFirst: $('#setFast').checked, showThinking: $('#setThinking').checked };
     // these two live in this window, not in the config file
@@ -3568,6 +3808,7 @@
     });
     document.addEventListener('keydown', function (e) {
       if (e.key === 'Escape' && !sheet.hidden) closeSettings();
+      if (e.key === 'Tab' && !sheet.hidden && !e.metaKey && !e.ctrlKey && !e.altKey) trapTab(e);
       if (e.metaKey && e.key === ',') { e.preventDefault(); if (sheet.hidden) openSettings(null); }
     });
     desktop.getSettings().then(function (st) { if (!st.hasKey) { state.noKey = true; renderPaper(); openSettings('Add your Anthropic API key to read circuits.'); } }).catch(function () {});
@@ -3621,7 +3862,7 @@
     if (desktop) desktop.getSettings().then(function (st) { state.source = st.capture || 'camera'; CAM.device = st.camera || ''; startSource(); }).catch(function () { startSource(); });
     else startSource();
     // Test hook: feed frames from a canvas or image when there is no Desk View (dev server in a browser).
-    window.__cs = { feed: function (src) { state.running = true; takeFrame(src); }, state: state, cam: CAM, setFit: setFit, SETUP: SETUP, HOME: HOME, LIVE: LIVE, GATE: GATE, TR: TR, PHASE: PHASE, HOMEK: HOMEK, openHome: openHome, closeHome: closeHome, renderHome: renderHome, openSetup: openSetup, closeSetup: closeSetup, status: function (s) { CAM.status = s; renderSetup(s); liveHints(s); }, scanNow: function () { return scan({ live: true, thumb: thumbOf() }); }, LV: LV, TR: TR, describe: describe, setWords: setWords, renderPng: function () { var d = Schematic.render(state.circuit); return svgToPng(d.svg, d.width, d.height, 2, state.description && els.descInPng.checked ? notesText() : ''); }, ask: function (t) { els.askInput.value = t; askAI(); }, richText: richText, plainMath: plainMath };
+    window.__cs = { feed: function (src) { state.running = true; takeFrame(src); }, state: state, cam: CAM, setFit: setFit, SETUP: SETUP, HOME: HOME, LIVE: LIVE, GATE: GATE, TR: TR, PHASE: PHASE, HOMEK: HOMEK, openHome: openHome, closeHome: closeHome, renderFlow: renderFlow, FLOW: FLOW, SCAN: SCAN, flow: flowDispatch, openSetup: openSetup, closeSetup: closeSetup, status: function (s) { CAM.status = s; renderSetup(s); liveHints(s); }, scanNow: function () { return scan({ live: true, thumb: thumbOf() }); }, LV: LV, TR: TR, describe: describe, setWords: setWords, renderPng: function () { var d = Schematic.render(state.circuit); return svgToPng(d.svg, d.width, d.height, 2, state.description && els.descInPng.checked ? notesText() : ''); }, ask: function (t) { els.askInput.value = t; askAI(); }, richText: richText, plainMath: plainMath };
   }
 
   document.addEventListener('DOMContentLoaded', init);

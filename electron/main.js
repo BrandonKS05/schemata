@@ -6,6 +6,7 @@ const path = require('path');
 const fs = require('fs');
 const { listen, loadEnvFile, ROOT } = require('../lib/server');
 const Config = require('../lib/config');
+const { isSafeExternal, isAppUrl } = require('../lib/external');
 const KeyShape = require('../public/keyshape.js');   // the same key rule as the settings sheet
 
 const MODELS = ['claude-opus-5-5', 'claude-sonnet-5-5'];
@@ -90,7 +91,14 @@ function createWindow() {
   });
   win.once('ready-to-show', () => { if (!process.env.SCHEMATA_SMOKE) win.show(); });   // the launch check stays out of sight
   win.loadURL(serverUrl);
-  win.webContents.setWindowOpenHandler(({ url }) => { shell.openExternal(url); return { action: 'deny' }; });
+  // links that open a window: http(s) go to the user's browser, anything else (file:, javascript:, custom schemes) is
+  // dropped; no new app window is ever made. The page itself may only move within the app's own server.
+  win.webContents.setWindowOpenHandler(({ url }) => { if (isSafeExternal(url)) shell.openExternal(url); return { action: 'deny' }; });
+  win.webContents.on('will-navigate', (event, url) => {
+    if (isAppUrl(url, serverUrl)) return;
+    event.preventDefault();
+    if (isSafeExternal(url)) shell.openExternal(url);
+  });
   win.on('closed', () => { win = null; cameraStop(); });
 }
 
@@ -140,13 +148,14 @@ app.whenReady().then(async () => {
           // The check never sends a picture anywhere: a read the page tries is refused here, in the page.
           await win.webContents.executeJavaScript(`(() => { const real = window.fetch; window.fetch = (u, o) => (String(u).indexOf('/api/analyze') >= 0 && o && o.method === 'POST' ? Promise.reject(new Error('launch check: no read')) : real(u, o)); })()`);
           let home = null;
-          if (process.env.SCHEMATA_SMOKE_START) {   // the start screen: wait, note what it shows, then press Start Desk View
+          if (process.env.SCHEMATA_SMOKE_START) {   // the desk set-up: wait, note what it shows, then press Start (or Start anyway, or Skip) to go on to Desk View
             await new Promise((r) => setTimeout(r, Number(process.env.SCHEMATA_SMOKE_START) || 3000));
             const before = camLast && { desk: camLast.desk, out: camLast.out, outline: camLast.outline };
-            home = await win.webContents.executeJavaScript(`(() => { const h = document.getElementById('home'), c = document.getElementById('frame');
-              const o = { open: !h.hidden, fullWindow: document.getElementById('viewfinder').classList.contains('home'), lidView: !!document.getElementById('homeLidView'),
-                          angle: document.getElementById('homeAngle').textContent, frame: [c.width, c.height] };
-              document.getElementById('homeStart').click(); return o; })()`);
+            home = await win.webContents.executeJavaScript(`(() => { const h = document.getElementById('setupFlow'), c = document.getElementById('frame');
+              const o = { open: !h.hidden, fullWindow: document.getElementById('viewfinder').classList.contains('sflow-open'), phase: h.dataset.phase,
+                          angle: document.getElementById('sfAngle').textContent, frame: [c.width, c.height] };
+              const go = ['sfStart', 'sfAnyway', 'sfSkip'].map((id) => document.getElementById(id)).find((b) => b && !b.disabled && !b.closest('[hidden]'));
+              o.pressed = go ? go.id : null; if (go) go.click(); return o; })()`);
             home.before = before;
           }
           const gateLog = [];   // the hold-still step, once a second while waiting

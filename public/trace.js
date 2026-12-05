@@ -2,7 +2,7 @@
    Finds the drawn lines in a camera frame (adaptive threshold → Zhang-Suen thinning → prune specks)
    and returns a one-pixel skeleton the page draws as a glow over the camera, so you can see
    exactly which strokes the reader is looking at. Pure typed-array JS, no dependencies.
-   Exposed as window.Trace. */
+   Exposed as window.Trace (and as module.exports in node, for the tests). */
 (function (global) {
   'use strict';
   function Tracer(W, H) {
@@ -148,4 +148,5 @@
     return f;
   };
   global.Trace = { Tracer: Tracer };
-})(window);
+  if (typeof module !== 'undefined' && module.exports) module.exports = global.Trace;
+})(typeof window !== 'undefined' ? window : globalThis);

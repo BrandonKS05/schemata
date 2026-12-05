@@ -123,6 +123,14 @@
       if (v == null || !isFinite(v)) { assumptions.push(p.id + ': ' + (p.value ? '“' + p.value + '” is not a number, ' : 'no value, ') + 'assumed ' + format(fallback, what)); return fallback; }
       return v;
     }
+    // a value the simulation cannot do without (a capacitance, an inductance, an AC amplitude): read like val(), and 0
+    // (or a negative capacitance or inductance) is no usable value either; each fallback is noted as an assumption
+    function usable(p, unit, fallback, what) {
+      var v = val(p, unit, fallback, what);
+      if (v === fallback) return v;
+      if (v === 0 || (what !== 'V' && v < 0)) { assumptions.push(p.id + ': “' + String(p.value).trim() + '” is not a usable value, assumed ' + format(fallback, what)); return fallback; }
+      return v;
+    }
     parts.forEach(function (p) {
       var t = p.type, a, b, first = els.length;
       switch (t) {
@@ -153,7 +161,7 @@
           break;
         case 'capacitor': case 'capacitor_polarized':
           a = pin(p, '1'); b = pin(p, '2');
-          els.push({ kind: 'C', id: p.id, nodes: [a, b], c: parseValue(p.value, 'F|$') || 1e-6, pins: ['1', '2'] });   // open at DC
+          els.push({ kind: 'C', id: p.id, nodes: [a, b], c: usable(p, 'F|$', 1e-6, 'F'), pins: ['1', '2'] });   // open at DC
           break;
         case 'switch': {
           a = pin(p, '1'); b = pin(p, '2');
@@ -163,7 +171,7 @@
         }
         case 'inductor': case 'fuse': case 'ammeter':
           a = pin(p, '1'); b = pin(p, '2');
-          els.push({ kind: 'V', id: p.id, nodes: [a, b], v: 0, pins: ['1', '2'], short: true, l: t === 'inductor' ? parseValue(p.value, 'H|$') || 1e-3 : 0 });
+          els.push({ kind: 'V', id: p.id, nodes: [a, b], v: 0, pins: ['1', '2'], short: true, l: t === 'inductor' ? usable(p, 'H|$', 1e-3, 'H') : 0 });
           break;
         case 'battery': case 'voltage_source':
           a = pin(p, '1'); b = pin(p, '2');
@@ -171,7 +179,7 @@
           break;
         case 'ac_source':
           a = pin(p, '1'); b = pin(p, '2');
-          els.push({ kind: 'V', id: p.id, nodes: [a, b], v: 0, ac: parseValue(p.value, 'V') || 1, pins: ['1', '2'], source: true });
+          els.push({ kind: 'V', id: p.id, nodes: [a, b], v: 0, ac: usable(p, 'V', 1, 'V'), pins: ['1', '2'], source: true });
           assumptions.push(p.id + ': an AC source is 0 V at DC');
           break;
         case 'current_source':

@@ -314,7 +314,107 @@
     return { add: add, snapshot: snapshot };
   }
 
-  var DeskVision = { toGray: toGray, light: light, sharpness: sharpness, features: features, track: track, motion: motion, delaunay: delaunay, createMesh: createMesh };
+  // ---- Desk Alignment: checks, paper coverage and the lock (#148) --------------------------------------------------
+
+  function area(poly) {   // signed (shoelace); positive counter-clockwise in y-up terms
+    var s = 0;
+    for (var i = 0; i < poly.length; i++) { var a = poly[i], b = poly[(i + 1) % poly.length]; s += a.x * b.y - b.x * a.y; }
+    return s / 2;
+  }
+  // Sutherland-Hodgman: the part of `subject` inside the convex polygon `clip` (either winding).
+  function clipPolygon(subject, clip) {
+    var out = subject.slice(), sign = area(clip) >= 0 ? 1 : -1;
+    for (var i = 0; i < clip.length && out.length; i++) {
+      var A = clip[i], B = clip[(i + 1) % clip.length], input = out;
+      out = [];
+      var inside = function (p) { return sign * ((B.x - A.x) * (p.y - A.y) - (B.y - A.y) * (p.x - A.x)) >= 0; };
+      var cross = function (p, q) {   // where segment p-q meets the line A-B
+        var a1 = B.y - A.y, b1 = A.x - B.x, c1 = a1 * A.x + b1 * A.y, a2 = q.y - p.y, b2 = p.x - q.x, c2 = a2 * p.x + b2 * p.y;
+        var det = a1 * b2 - a2 * b1;
+        return det === 0 ? q : { x: (b2 * c1 - b1 * c2) / det, y: (a1 * c2 - a2 * c1) / det };
+      };
+      for (var j = 0; j < input.length; j++) {
+        var P = input[j], Q = input[(j + 1) % input.length], pin = inside(P), qin = inside(Q);
+        if (pin) { out.push(P); if (!qin) out.push(cross(P, Q)); }
+        else if (qin) out.push(cross(P, Q));
+      }
+    }
+    return out;
+  }
+  // The corners in order around their centre, so corners given in any order (even crossed, a "bow tie") make the
+  // convex quad they outline.
+  function ordered(poly) {
+    var cx = 0, cy = 0;
+    poly.forEach(function (p) { cx += p.x; cy += p.y; });
+    cx /= poly.length; cy /= poly.length;
+    return poly.slice().sort(function (p, q) { return Math.atan2(p.y - cy, p.x - cx) - Math.atan2(q.y - cy, q.x - cx); });
+  }
+  // area(page ∩ zone) / area(zone), 0-1. Quads are 4 points [{x, y}] in 0-1 desk-picture coordinates.
+  function coverage(page, zone) {
+    if (!page || !zone || page.length < 3 || zone.length < 3) return 0;
+    var z = Math.abs(area(zone));
+    if (!z) return 0;
+    var inter = clipPolygon(ordered(page), ordered(zone));
+    return inter.length < 3 ? 0 : Math.max(0, Math.min(1, Math.abs(area(inter)) / z));
+  }
+
+  var HINGE_TO_CAMERA_CM = 19.5;
+  // The camera's height above the desk: the lid is a straight line from the hinge (on the desk) to the camera, at
+  // `angle` degrees from the keyboard, so height = 19.5 cm * sin(angle). 90° gives 19.5 cm, 100° and 80° 19.2 cm.
+  function cameraHeightCm(angle) { return angle == null ? null : HINGE_TO_CAMERA_CM * Math.sin(angle * Math.PI / 180); }
+
+  // createAlign({ ideal: [lo, hi] = [85, 95], stableMs = 1000 }) -> { update(input), state() }
+  //   input: { t (ms), camera: bool, angle: lid degrees | null, page: quad | null, zone: quad, light: { mean, level } }
+  // The page is smoothed like the start screen's pageLook: taken after 3 hits in a row, dropped after 6 misses in a
+  // row; paper.conf is the share of hits over the last 10 updates. It locks once every check has held for stableMs
+  // without a break, and then stays locked.
+  function createAlign(opts) {
+    opts = opts || {};
+    var ideal = opts.ideal || [85, 95], stableMs = opts.stableMs != null ? opts.stableMs : 1000;
+    var hits = 0, misses = 0, accepted = false, quad = null, history = [];
+    var st = null, since = null, locked = false, lockedAt = null;
+    function update(input) {
+      input = input || {};
+      var t = input.t || 0, seen = !!(input.page && input.page.length >= 3);
+      if (seen) { hits++; misses = 0; quad = input.page; if (hits >= 3) accepted = true; }
+      else { misses++; hits = 0; if (misses >= 6) { accepted = false; quad = null; } }
+      history.push(seen ? 1 : 0); if (history.length > 10) history.shift();
+      var conf = history.reduce(function (a, b) { return a + b; }, 0) / history.length;
+      var angle = input.angle == null || !isFinite(input.angle) ? null : input.angle;
+      var cov = accepted && quad ? coverage(quad, input.zone) : 0;
+      var angleOk = angle == null || (angle >= ideal[0] && angle <= ideal[1]);
+      var checks = { camera: !!input.camera, angle: angleOk, paper: accepted && cov >= 0.8 };
+      var off = angle == null ? 0 : angle < ideal[0] ? ideal[0] - angle : angle > ideal[1] ? angle - ideal[1] : 0;
+      var hint = !checks.camera ? 'Turn on the camera'
+        : angle == null ? 'Screen angle unavailable'
+        : angle > ideal[1] ? 'Tilt toward you a little'
+        : angle < ideal[0] ? 'Tilt back a little'
+        : !accepted ? 'Place the paper in the outline'
+        : !checks.paper ? 'Move the paper to fill the outline'
+        : 'Good angle';
+      var all = checks.camera && checks.angle && checks.paper;
+      if (!locked) {
+        if (!all) since = null;
+        else { if (since == null) since = t; if (t - since >= stableMs) { locked = true; lockedAt = t; } }
+      }
+      st = {
+        checks: checks, angle: angle, angleText: angle == null ? '—' : Math.round(angle) + '°', hint: hint,
+        angleProgress: angle == null ? 1 : Math.max(0, 1 - off / 30), coverage: cov,
+        distanceCm: cameraHeightCm(angle), paper: { accepted: accepted, conf: conf, quad: accepted ? quad : null },
+        light: input.light || null, locked: locked, lockedAt: lockedAt,
+        heldMs: locked ? stableMs : since == null ? 0 : Math.min(stableMs, t - since),   // how far toward the lock
+      };
+      return st;
+    }
+    function state() {   // before the first update: nothing checked yet
+      return st || { checks: { camera: false, angle: true, paper: false }, angle: null, angleText: '—', hint: 'Turn on the camera',
+        angleProgress: 1, coverage: 0, distanceCm: null, paper: { accepted: false, conf: 0, quad: null }, light: null,
+        locked: false, lockedAt: null, heldMs: 0 };
+    }
+    return { update: update, state: state };
+  }
+
+  var DeskVision = { toGray: toGray, light: light, sharpness: sharpness, features: features, track: track, motion: motion, delaunay: delaunay, createMesh: createMesh, createAlign: createAlign, coverage: coverage, cameraHeightCm: cameraHeightCm };
   global.DeskVision = DeskVision;
   if (typeof module !== 'undefined' && module.exports) module.exports = DeskVision;
 })(typeof window !== 'undefined' ? window : globalThis);

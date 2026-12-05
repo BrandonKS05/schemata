@@ -2880,9 +2880,18 @@
       info.appendChild(t); info.appendChild(sub);
       var open = document.createElement('button'); open.className = 'btn small primary'; open.textContent = 'Open';
       open.disabled = item.id === state.drawId;
-      open.addEventListener('click', function () { openRecent(item); });
+      open.setAttribute('aria-label', Recent.openLabel(item));   // "Open Voltage divider", not just "Open" (#226)
+      open.addEventListener('click', function () {
+        openRecent(item);
+        if (state.drawId === item.id) { els.paper.focus({ preventScroll: true }); setTimeout(function () { if (!els.recentDialog.open) els.paper.focus({ preventScroll: true }); }, 0); }   // the drawing just opened, not the page
+      });
       var del = document.createElement('button'); del.className = 'icon-btn'; del.textContent = '✕'; del.title = 'Remove from the list'; del.setAttribute('aria-label', 'Remove ' + (item.title || 'drawing'));
-      del.addEventListener('click', function () { recentWrite(recentList().filter(function (x) { return x.id !== item.id; })); renderRecent(); });
+      del.addEventListener('click', function () {
+        var rows = [].slice.call(box.querySelectorAll('.recent-row')), at = rows.indexOf(row), next = Recent.focusAfterRemove(rows.length, at);
+        recentWrite(recentList().filter(function (x) { return x.id !== item.id; })); renderRecent();
+        var target = next.to === 'remove' ? (box.querySelectorAll('.recent-row')[next.index] || {}).lastChild : null;   // the row's Remove button
+        (target && target.focus ? target : els.recentClose).focus();
+      });
       row.appendChild(pic); row.appendChild(info); row.appendChild(open); row.appendChild(del);
       box.appendChild(row);
     });
@@ -3646,6 +3655,7 @@
     return fmt(p.v, 'V') + ' · ' + fmt(Math.abs(p.i), 'A') + ' · ' + fmt(p.p, 'W');
   }
   // switches flip and potentiometers turn while the simulation runs
+  var SIM_FOCUS = null;   // the switch toggle that was just pressed, to focus again after the rebuild
   function renderSimControls(d) {
     var sw = d.parts.filter(function (c) { return c.type === 'switch'; }), pots = d.parts.filter(function (c) { return c.type === 'potentiometer'; });
     // a switch is as drawn ("open", "off") until the user flips it; the flip is kept in state.simOpen, so a re-render
@@ -3659,9 +3669,15 @@
     sw.forEach(function (c) {
       var b = document.createElement('button'); b.className = 'btn small';
       b.textContent = c.id + ': ' + (isOpen(c) ? 'open' : 'closed');
-      b.addEventListener('click', function () { state.simOpen[c.id] = !isOpen(c); renderPaper(); });
+      b.setAttribute('aria-pressed', isOpen(c) ? 'false' : 'true');   // pressed = closed, conducting (#226)
+      b.setAttribute('data-sw', c.id);
+      b.addEventListener('click', function () { SIM_FOCUS = c.id; state.simOpen[c.id] = !isOpen(c); renderPaper(); });
       els.simControls.appendChild(b);
     });
+    if (SIM_FOCUS) {   // the toggle just pressed was rebuilt: it keeps the focus
+      var keep = [].slice.call(els.simControls.querySelectorAll('[data-sw]')).filter(function (x) { return x.getAttribute('data-sw') === SIM_FOCUS; })[0];
+      SIM_FOCUS = null; if (keep) keep.focus();
+    }
     pots.forEach(function (c) {
       var l = document.createElement('label'), r = document.createElement('input');
       r.type = 'range'; r.min = 0; r.max = 100; r.value = Math.round((state.simWiper[c.id] != null ? state.simWiper[c.id] : 0.5) * 100);
@@ -3705,7 +3721,7 @@
       if (e.key === 'ArrowDown') { e.preventDefault(); open(true); }
       else if (e.key === 'Escape' && !list.hidden) { e.preventDefault(); e.stopPropagation(); close(true); }
     });
-    list.addEventListener('click', function (e) { if (e.target.closest('.menu-item')) close(false); });   // after the item's own handler
+    list.addEventListener('click', function (e) { if (e.target.closest('.menu-item')) close(true); });   // after the item's own handler: focus back on Export (#226)
     list.addEventListener('keydown', function (e) {
       var it = items(), i = it.indexOf(document.activeElement);
       if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); var n = it.length; if (n) it[(i + (e.key === 'ArrowDown' ? 1 : n - 1)) % n].focus(); }
@@ -3723,8 +3739,10 @@
     }
     function copyText(text) {   // the Clipboard API (browser, and Electron with clipboard-sanitized-write), else execCommand
       var fallback = function () {
-        var ta = document.createElement('textarea'), ok = false; ta.value = text; ta.setAttribute('readonly', ''); ta.style.cssText = 'position:fixed;opacity:0';
-        document.body.appendChild(ta); ta.select(); try { ok = document.execCommand('copy'); } catch (e) {} ta.remove(); return ok;
+        var ta = document.createElement('textarea'), ok = false, had = document.activeElement; ta.value = text; ta.setAttribute('readonly', ''); ta.style.cssText = 'position:fixed;opacity:0';
+        document.body.appendChild(ta); ta.select(); try { ok = document.execCommand('copy'); } catch (e) {} ta.remove();
+        if (had && had.focus && document.contains(had)) had.focus();   // the textarea took the focus: give it back (#226)
+        return ok;
       };
       return navigator.clipboard && navigator.clipboard.writeText ? navigator.clipboard.writeText(text).then(function () { return true; }, fallback) : Promise.resolve(fallback());
     }
@@ -3825,7 +3843,10 @@
       els.latexDialog.showModal();
     });
     els.latexClose.addEventListener('click', function () { els.latexDialog.close(); });
-    els.latexDialog.addEventListener('close', function () { if (!els.latexDialog.open) { snapshot = null; revision++; } });
+    els.latexDialog.addEventListener('close', function () {
+      if (!els.latexDialog.open) { snapshot = null; revision++; }
+      var ex = document.getElementById('exportBtn'); if (ex && ex.getClientRects().length) ex.focus();   // where it was opened from (#226)
+    });
     els.latexAnnotations.addEventListener('change', update);
     els.latexCopy.addEventListener('click', async function () {
       var code = els.latexCode.value, current = revision;

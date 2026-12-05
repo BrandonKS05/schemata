@@ -16,7 +16,7 @@ const path = require('path');
 
 const WF = path.join(__dirname, '..', '.github', 'workflows');
 // The checks Automerge waits for (its workflow_run list), by file.
-const CHECKS = ['tests.yml', 'ngspice.yml', 'deskview-macos.yml', 'latex-export.yml'];
+const CHECKS = ['tests.yml', 'ngspice.yml', 'deskview-macos.yml', 'latex-export.yml', 'workflow-lint.yml'];
 
 // merge only a head that contains main's tip; a stale one is updated first; anything unreadable waits
 function freshness(behindBy) {

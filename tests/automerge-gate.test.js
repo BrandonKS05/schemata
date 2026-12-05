@@ -93,14 +93,18 @@ test('after each merge the checks run on main, and a red one on main opens an in
   assert.match(after, /gh workflow run "\$w" --ref main/);
   assert.match(am, /^  main-red:/m, 'a job for red runs on main');
   const job = am.slice(am.indexOf('  main-red:'));
-  assert.match(job, /github\.event\.workflow_run\.head_branch == 'main'/);
-  assert.match(job, /github\.event\.workflow_run\.conclusion/);
-  assert.match(job, /head_repository\.full_name == github\.repository/);
+  // it does not wait for the failed run's own workflow_run event (GitHub does not promise one for a run dispatched with
+  // GITHUB_TOKEN): it looks at the latest completed run on main of every check, each time Automerge runs
+  assert.doesNotMatch(job.split('steps:')[0], /^    if:/m, 'runs on every trigger');
+  assert.match(job, /automerge-plan\.js all-checks/);
+  assert.match(job, /gh run list --workflow "\$w" --branch main --status completed --limit 1/);
+  assert.match(job, /failure\|timed_out/);
   assert.match(job, /automerge-plan\.js red/);
   assert.match(job, /gh issue create/);
   assert.match(job, /--label infra/);
   assert.match(job, /gh issue list/, 'looks for the same open issue first');
   assert.match(job, /timeout-minutes:/);
+  assert.deepEqual(cli(['all-checks']).stdout.trim().split('\n').sort(), ['deskview-macos.yml', 'latex-export.yml', 'ngspice.yml', 'tests.yml']);
 });
 
 test('scripts run from a checkout of main, never the pull request\'s code (#267)', () => {

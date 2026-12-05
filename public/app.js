@@ -3601,14 +3601,16 @@
     document.addEventListener('keydown', function (e) {
       if (els.latexDialog.open || els.recentDialog.open) return;
       var tag = (e.target.tagName || '').toLowerCase();
-      if (e.key === ' ' && tag !== 'input' && tag !== 'select' && tag !== 'button' && tag !== 'textarea' && !(sheet && !sheet.hidden) && !SETUP.open) { e.preventDefault(); if (state.frozen) retake(); else freeze(); }
       if (e.altKey && e.code === 'KeyD' && !e.metaKey && !e.ctrlKey && tag !== 'input' && tag !== 'textarea') { e.preventDefault(); toggleDbg(); }
-      if ((e.metaKey || e.ctrlKey) && !e.altKey && !(sheet && !sheet.hidden) && !els.recentDialog.open) {
-        if (e.code === 'KeyS') { e.preventDefault(); if (e.shiftKey) saveSvg(); else savePng(); return; }   // ⌘S the PNG, ⇧⌘S the SVG
-        if (e.code === 'KeyP' && !e.shiftKey && desktop && desktop.exportPdf) { e.preventDefault(); savePdf(); return; }
-        if (e.code === 'KeyO' && !e.shiftKey) { e.preventDefault(); els.recentBtn.click(); return; }
-      }
-      if ((e.key === 's' || e.key === 'S') && !e.metaKey && !e.ctrlKey && !e.altKey && tag !== 'input' && tag !== 'select' && tag !== 'textarea' && !(sheet && !sheet.hidden) && !SETUP.open) { e.preventDefault(); setSim(!state.sim); }
+      var ctx = { settingsOpen: !!(sheet && !sheet.hidden), dialogOpen: false, setupOpen: SETUP.open, canExportPdf: !!(desktop && desktop.exportPdf) };
+      var act = Shortcuts.shortcutFor(e, ctx);   // public/shortcuts.js; a held Space or S only toggles once
+      if (!act && e.repeat && Shortcuts.shortcutFor({ key: e.key, code: e.code, metaKey: e.metaKey, ctrlKey: e.ctrlKey, shiftKey: e.shiftKey, altKey: e.altKey, target: e.target }, ctx)) e.preventDefault();   // held: no page scroll either
+      if (!act) return;
+      e.preventDefault();
+      if (act === 'freeze') { if (state.frozen) retake(); else freeze(); }
+      else if (act === 'sim') setSim(!state.sim);
+      else if (act === 'png') savePng(); else if (act === 'svg') saveSvg(); else if (act === 'pdf') savePdf();
+      else if (act === 'recent') els.recentBtn.click();
     });
     renderPaper(); renderMeta(); setChip();
     requestAnimationFrame(traceLoop);

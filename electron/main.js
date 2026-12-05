@@ -151,13 +151,14 @@ app.whenReady().then(async () => {
           // The check never sends a picture anywhere: a read the page tries is refused here, in the page.
           await win.webContents.executeJavaScript(`(() => { const real = window.fetch; window.fetch = (u, o) => (String(u).indexOf('/api/analyze') >= 0 && o && o.method === 'POST' ? Promise.reject(new Error('launch check: no read')) : real(u, o)); })()`);
           let home = null;
-          if (process.env.SCHEMATA_SMOKE_START) {   // the start screen: wait, note what it shows, then press Start Desk View
+          if (process.env.SCHEMATA_SMOKE_START) {   // the desk set-up: wait, note what it shows, then press Start (or Start anyway, or Skip) to go on to Desk View
             await new Promise((r) => setTimeout(r, Number(process.env.SCHEMATA_SMOKE_START) || 3000));
             const before = camLast && { desk: camLast.desk, out: camLast.out, outline: camLast.outline };
-            home = await win.webContents.executeJavaScript(`(() => { const h = document.getElementById('home'), c = document.getElementById('frame');
-              const o = { open: !h.hidden, fullWindow: document.getElementById('viewfinder').classList.contains('home'), lidView: !!document.getElementById('homeLidView'),
-                          angle: document.getElementById('homeAngle').textContent, frame: [c.width, c.height] };
-              document.getElementById('homeStart').click(); return o; })()`);
+            home = await win.webContents.executeJavaScript(`(() => { const h = document.getElementById('setupFlow'), c = document.getElementById('frame');
+              const o = { open: !h.hidden, fullWindow: document.getElementById('viewfinder').classList.contains('sflow-open'), phase: h.dataset.phase,
+                          angle: document.getElementById('sfAngle').textContent, frame: [c.width, c.height] };
+              const go = ['sfStart', 'sfAnyway', 'sfSkip'].map((id) => document.getElementById(id)).find((b) => b && !b.disabled && !b.closest('[hidden]'));
+              o.pressed = go ? go.id : null; if (go) go.click(); return o; })()`);
             home.before = before;
           }
           const gateLog = [];   // the hold-still step, once a second while waiting

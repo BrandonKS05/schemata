@@ -194,7 +194,7 @@
         </div>
       </div>
       <div class="chat" id="chat" hidden>
-        <div class="chat-log" id="chatLog" hidden></div>
+        <div class="chat-log" id="chatLog" role="log" aria-label="Conversation about the drawing" hidden></div>
         <form class="askbar" id="askbar">
           <input id="askInput" autocomplete="off" placeholder="Ask about the picture (“what is the gain?”) or change the schematic (“R2 is 30 kΩ”)">
           <button class="btn small primary" id="askBtn" type="submit">Send</button>
@@ -340,6 +340,7 @@
 
   <script src="/trace.js"></script>
   <script src="/schematic.js"></script>
+  <script src="/chatlog.js"></script>
   <script src="/simulate.js"></script>
   <script src="/scanmath.js"></script>
   <script src="/usage.js"></script>

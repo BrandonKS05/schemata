@@ -3080,16 +3080,18 @@
     return String(str || '').replace(/\$\$([\s\S]+?)\$\$|\\\[([\s\S]+?)\\\]/g, function (_, a, b) { return '\n' + tex(a || b) + '\n'; })
       .replace(/\$([^$\n]+?)\$|\\\(([^\n]+?)\\\)/g, function (_, a, b) { return tex(a || b); }).replace(/\*\*([^*]+)\*\*/g, '$1').replace(/\n{3,}/g, '\n\n').trim();
   }
+  // the turns, through public/chatlog.js: a reply is read out once, when whole (#301). The log follows new text only if the
+  // reader was already at its end, or has just asked something; scrolled up to read, it stays put.
+  var CHAT_TURNS = 0;
   function renderChat() {
     var log = els.chatLog, list = state.chat;
+    var follow = ChatLog.atBottom(log) || list.length > CHAT_TURNS;
+    CHAT_TURNS = list.length;
     log.hidden = !list.length;
-    if (!list.length) { log.innerHTML = ''; return; }
-    log.innerHTML = list.map(function (t) {
-      var ai = t.a ? (t.error ? escapeHtml(t.a) : richText(t.a)) : t.pending ? '<span class="spin"></span>Thinking…' : '';
-      return '<div class="msg user">' + escapeHtml(t.q) + '</div><div class="msg ai' + (t.error ? ' bad' : '') + (t.pending && !t.a ? ' busy' : '') + '">' + ai + (t.changed ? '<span class="chg">schematic changed</span>' : '') + (t.cut ? '<p class="cut-note">' + escapeHtml(t.cut) + '</p>' : '') + '</div>';
-    }).join('');
-    log.scrollTop = log.scrollHeight;
+    ChatLog.render(log, list, { esc: escapeHtml, rich: richText });
+    if (list.length && follow) log.scrollTop = log.scrollHeight;
   }
+
 
   // ---------- the words switch: copy the page's other writing (titles, notes, equations) into the schematic
   function setWordsChip() {}   // the Words switch is gone from the header; words stay off

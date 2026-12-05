@@ -905,6 +905,208 @@ test('the SPICE export of the 741 amp is the same deck as with the named pins', 
   assert.match(deck, /^XU1 \S+ \S+ \S+ \S+ \S+ IDEAL_OPAMP/m, 'the X line carries all five nodes');
 });
 
+// ---- a lamp written as volts and amps (#216) ----
+const lampVA = (value, volts) => {
+  const r = run({ components: [c('V1', 'battery', 10, 30, volts, 90), c('L1', 'lamp', 30, 10, value), c('G', 'ground', 30, 50)], wires: [w('V1.1', 'L1.1'), w('L1.2', 'G.1'), w('V1.2', 'G.1')] });
+  assert.ok(r.ok, value);
+  return { r, i: r.parts.L1.i, warns: r.warnings.filter(x => /^L1 /.test(x)), notes: r.assumptions.filter(a => /^L1:/.test(a)) };
+};
+
+test('a lamp "6V 0.3A" is 20 ohm: 300 mA on 6 V, with no 100 ohm fallback note (#216)', () => {
+  const { i, notes, warns } = lampVA('6V 0.3A', '6 V');
+  near(i, 0.3, 1e-9, 'current');
+  assert.deepEqual(notes, []);
+  assert.deepEqual(warns, []);
+});
+
+test('a lamp "2.5V 300mA" is about 8.33 ohm (#216)', () => {
+  const { i } = lampVA('2.5V 300mA', '2.5 V');
+  near(i, 0.3, 1e-9, 'current at its own voltage');
+  near(lampVA('2.5V 300mA', '5 V').i, 0.6, 1e-9, 'twice the voltage, twice the current');
+});
+
+test('other ways of writing V and A read the same (#216)', () => {
+  near(lampVA('6 V, 100 mA', '6 V').i, 0.1, 1e-9, '"6 V, 100 mA"');
+  near(lampVA('1.5V 0.15A', '1.5 V').i, 0.15, 1e-9, '"1.5V 0.15A"');
+  near(lampVA('0.3A 6V', '6 V').i, 0.3, 1e-9, 'amps first');
+});
+
+test('the rating of a V and A lamp is V x A, and the over-rating warning uses it (#216)', () => {
+  // 6 V 0.3 A is 1.8 W; on 12 V it is 20 ohm across 12 V = 7.2 W
+  const { r, warns } = lampVA('6V 0.3A', '12 V');
+  near(r.parts.L1.p, 7.2, 1e-6, 'power');
+  assert.equal(warns.length, 1, JSON.stringify(r.warnings));
+  assert.match(warns[0], /^L1 dissipates/);
+  assert.match(warns[0], /more than its 1\.8 W rating/);
+  const SimRows = require('../public/simrows.js');
+  const circ = [c('V1', 'battery', 10, 30, '12 V', 90), c('L1', 'lamp', 30, 10, '6V 0.3A'), c('G', 'ground', 30, 50)];
+  assert.equal(SimRows.rows(circ, r).find(x => x.id === 'L1').hot, true);
+  assert.deepEqual(lampVA('6V 0.3A', '6 V').warns, [], 'no warning at its own voltage');
+});
+
+test('a lamp with V, W and A that disagree uses W, as now (#216 guard)', () => {
+  // 6 V 5 W is 7.2 ohm, whatever the 0.3 A says
+  const { i } = lampVA('6V 5W 0.3A', '6 V');
+  near(i, 6 / 7.2, 1e-9, 'current');
+});
+
+test('the lamp V and W case is unchanged (#216 guard)', () => {
+  near(lampVA('6V 5W', '6 V').i, 5 / 6, 1e-9, '6V 5W');
+  near(lampVA('12V 5W', '12 V').i, 5 / 12, 1e-9, '12V 5W');
+  near(lampVA('100 Ω', '10 V').i, 0.1, 1e-9, '100 ohm');
+});
+
+test('a lamp with nothing usable keeps the 100 ohm fallback and its note (#216 guard)', () => {
+  for (const value of ['', 'bulb', '0.3A', '6V']) {
+    const { i, notes } = lampVA(value, '6 V');
+    near(i, 0.06, 1e-9, JSON.stringify(value));
+    assert.equal(notes.length, 1, JSON.stringify(value));
+    assert.match(notes[0], /100 Ω/);
+  }
+});
+
+
+// ---- battery type labels (#217) ----
+const cell = (label, type = 'battery') => run({
+  components: [c('V1', type, 10, 30, label, 90), c('R1', 'resistor', 30, 10, '1k'), c('G', 'ground', 30, 60)],
+  wires: [w('V1.1', 'R1.1'), w('R1.2', 'G.1'), w('V1.2', 'G.1')],
+});
+const volts = (label, type) => { const r = cell(label, type); assert.ok(r.ok, label + ': ' + r.error); return { v: r.parts.R1.i * 1000, notes: r.assumptions.filter(a => /^V1:/.test(a)) }; };
+
+test('known cell labels read as their voltage, with a note (#217)', () => {
+  for (const [label, want] of [['AA', 1.5], ['AAA', 1.5], ['C', 1.5], ['D', 1.5], ['LR44', 1.5], ['PP3', 9], ['CR2032', 3], ['CR2025', 3], ['CR2016', 3], ['18650', 3.7], ['aa', 1.5], ['pp3', 9]]) {
+    const { v, notes } = volts(label);
+    near(v, want, 1e-6, label);
+    assert.ok(notes.length >= 1, `${label}: needs an assumption note`);
+  }
+});
+
+test('"2xAA" and "4×AA" multiply the cell voltage (#217)', () => {
+  for (const [label, want] of [['2xAA', 3], ['2x AA', 3], ['4×AA', 6], ['4 x AAA', 6], ['3xLR44', 4.5], ['2X AA', 3]]) {
+    const { v, notes } = volts(label);
+    near(v, want, 1e-6, label);
+    assert.ok(notes.length >= 1, label + ': note');
+  }
+});
+
+test('the same labels work on a voltage source symbol (#217)', () => {
+  near(volts('CR2032', 'voltage_source').v, 3, 1e-6, 'CR2032');
+  near(volts('2xAA', 'voltage_source').v, 3, 1e-6, '2xAA');
+});
+
+test('digits glued to letters are a model number, not volts, for an unknown cell (#217)', () => {
+  for (const label of ['XY44', 'LM358', 'ABC123']) {
+    const { v, notes } = volts(label);
+    assert.ok(v < 100, `${label} read as ${v} V`);
+    assert.ok(notes.length >= 1, label + ': a note');
+  }
+  near(volts('XY44').v, 9, 1e-6, 'falls back to the 9 V default');
+});
+
+test('a value with no volts and no known cell keeps the 9 V fallback with a note (#217 guard)', () => {
+  for (const label of ['hello', '']) {
+    const { v, notes } = volts(label);
+    near(v, 9, 1e-6, JSON.stringify(label));
+    assert.ok(notes.length >= 1, label + ': note');
+  }
+});
+
+test('plain voltages are unchanged and need no note: 9V, 9 V, 3.3V, 12 V, 1.5, 4.5V (#217 guard)', () => {
+  for (const [label, want] of [['9V', 9], ['9 V', 9], ['3.3V', 3.3], ['12 V', 12], ['1.5', 1.5], ['4.5V', 4.5], ['-5V', -5], ['500mV', 0.5]]) {
+    const { v, notes } = volts(label);
+    near(v, want, 1e-6, label);
+    assert.deepEqual(notes, [], label + ' should not get a note');
+  }
+});
+
+
+// ---- supply rails named GND, COM, V-, VCC ... (#212) ----
+// A rail symbol is a supply with a value: a number is its voltage; GND, AGND, DGND, GROUND, COM and VSS are 0 V and the
+// reference; V-, VEE and VNEG are negative rails; any other name is only a label on a net that already has a source or ground.
+const railOn = (value, wires, extra = []) => run({ components: [c('S1', 'supply', 60, 40, value)].concat(extra), wires });
+// 9 V battery, 1 k, and a rail symbol S1 on the battery's - node
+const batteryRail = (value, withGround = false) => run({
+  components: [c('V1', 'battery', 10, 30, '9 V', 90), c('R1', 'resistor', 30, 10, '1k'), c('S1', 'supply', 60, 40, value)].concat(withGround ? [c('G', 'ground', 60, 50)] : []),
+  wires: [w('V1.1', 'R1.1'), w('R1.2', 'V1.2'), w('V1.2', 'S1.1')].concat(withGround ? [w('S1.1', 'G.1')] : []),
+});
+
+test('a GND, AGND, DGND, GROUND, COM or VSS rail tied to the ground symbol is 0 V, not a +5 V source', () => {
+  for (const name of ['GND', 'AGND', 'DGND', 'GROUND', 'COM', 'VSS', 'gnd', 'Ground', 'agnd', 'vss', ' GND ']) {
+    const r = batteryRail(name, true);
+    assert.ok(r.ok, `${JSON.stringify(name)}: ${r.error}`);
+    near(r.parts.R1.i, 9e-3, 1e-6, `${name}: 9 V across 1 k`);
+    near(netV(r, 'S1.1'), 0, 1e-6, `${name} net`);
+    near(netV(r, 'V1.1'), 9, 1e-6, `${name}: battery plus`);
+  }
+});
+
+test('a GND rail with no ground symbol solves, with GND as the reference: 9 V and 1 k give 9 mA', () => {
+  for (const name of ['GND', 'COM', 'VSS', 'AGND', 'GROUND']) {
+    const r = batteryRail(name, false);
+    assert.ok(r.ok, `${name}: ${r.error}`);
+    near(r.parts.R1.i, 9e-3, 1e-6, name + ' current');
+    near(netV(r, 'S1.1'), 0, 1e-6, `${name} is the reference`);
+    near(netV(r, 'V1.1'), 9, 1e-6, 'battery plus is at 9 V');
+  }
+});
+
+test('V-, VEE and VNEG are negative rails (-5 V when the name has no number)', () => {
+  for (const name of ['V-', 'v-', 'VEE', 'vee', 'VNEG', 'Vneg']) {
+    const r = run({
+      components: [c('S1', 'supply', 60, 20, name), c('R1', 'resistor', 30, 10, '1k'), c('G', 'ground', 30, 50)],
+      wires: [w('S1.1', 'R1.1'), w('R1.2', 'G.1')],
+    });
+    assert.ok(r.ok, `${name}: ${r.error}`);
+    near(netV(r, 'S1.1'), -5, 1e-6, name + ' rail voltage');
+    near(Math.abs(r.parts.R1.i), 5e-3, 1e-6, name + ' current');
+  }
+});
+
+test('VSS is 0 V, not -5 V, even where it sits on a net with its own source (guard against the old -5 V)', () => {
+  const r = batteryRail('VSS', true);
+  assert.ok(r.ok);
+  assert.ok(!r.assumptions.some(a => /^S1:/.test(a) && /-5/.test(a)), JSON.stringify(r.assumptions));
+});
+
+test('a rail named VCC on a net that already has a source is only a label: no parallel-source error, no extra source', () => {
+  const r = run({
+    components: [c('V1', 'battery', 10, 30, '9 V', 90), c('R1', 'resistor', 30, 10, '1k'), c('S1', 'supply', 20, 0, 'VCC'), c('G', 'ground', 30, 50)],
+    wires: [w('V1.1', 'R1.1'), w('V1.1', 'S1.1'), w('R1.2', 'G.1'), w('V1.2', 'G.1')],
+  });
+  assert.ok(r.ok, r.error);
+  near(netV(r, 'S1.1'), 9, 1e-6, 'the label sits on the 9 V net');
+  near(r.parts.R1.i, 9e-3, 1e-6, 'current');
+  assert.ok(!r.warnings.some(x => /parallel|short/i.test(x)), JSON.stringify(r.warnings));
+});
+
+test('a name rail on a net with a ground is a label too', () => {
+  const r = run({
+    components: [c('V1', 'battery', 10, 30, '9 V', 90), c('R1', 'resistor', 30, 10, '1k'), c('S1', 'supply', 60, 40, 'VCC'), c('G', 'ground', 60, 50)],
+    wires: [w('V1.1', 'R1.1'), w('R1.2', 'G.1'), w('V1.2', 'G.1'), w('G.1', 'S1.1')],
+  });
+  assert.ok(r.ok, r.error);
+  near(r.parts.R1.i, 9e-3, 1e-6, 'current');
+  near(netV(r, 'S1.1'), 0, 1e-6, 'the ground net stays at 0 V');
+});
+
+test('numeric rails are unchanged: +5V, 3.3V, -12 V, and an unnamed rail (guard)', () => {
+  const rail = (value) => run({ components: [c('S1', 'supply', 60, 20, value), c('R1', 'resistor', 30, 10, '1k'), c('G', 'ground', 30, 50)], wires: [w('S1.1', 'R1.1'), w('R1.2', 'G.1')] });
+  for (const [value, volts] of [['+5V', 5], ['3.3V', 3.3], ['+12 V', 12], ['-12 V', -12], ['5', 5], ['-5V', -5], ['+3V3', 3.3]]) {
+    const r = rail(value);
+    assert.ok(r.ok, value);
+    near(netV(r, 'S1.1'), volts, 1e-6, value);
+  }
+  const named = rail('VCC');   // a bare name on its own net still reads as +5 V, noted as an assumption
+  assert.ok(named.ok);
+  near(netV(named, 'S1.1'), 5, 1e-6, 'VCC alone');
+  assert.ok(named.assumptions.some(a => /^S1:/.test(a)), JSON.stringify(named.assumptions));
+});
+
+test('a battery with a ground symbol is unchanged (guard)', () => {
+  const r = run({ components: [c('V1', 'battery', 10, 30, '9 V', 90), c('R1', 'resistor', 30, 10, '1k'), c('G', 'ground', 30, 50)], wires: [w('V1.1', 'R1.1'), w('R1.2', 'G.1'), w('V1.2', 'G.1')] });
+  near(r.parts.R1.i, 9e-3, 1e-9, 'current');
+});
+
 // ---- current sources in series that disagree (#213) ----
 // I1 and I2 share one node and nothing else touches it; their other ends go to ground
 const seriesSources = (a, b, extra = [], extraWires = []) => run({

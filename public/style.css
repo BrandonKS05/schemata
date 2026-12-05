@@ -358,7 +358,8 @@ main { max-width: 1400px; margin: 0 auto; padding: 16px 18px 0; display: grid; g
 .theme-dark .sim-table tr.hot td { color: #f2b233; }
 /* #129: a long part name is cut with an ellipsis (its title has all of it); a part's several values (transistor,
    op-amp) sit in a row of their own under it, across the table */
-.sim-table .sim-name { display: inline-block; max-width: 9em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: bottom; }
+.sim-table .sim-name { overflow-wrap: anywhere; }   /* the whole id, broken where it must: R_…_STAGE_1 and R_…_STAGE_24 differ at the end (#303) */
+.sim-table th:first-child { width: 40%; }
 .sim-table tr.has-note td { border-bottom: 0; }
 .sim-table tr.sim-note td { font-family: inherit; font-weight: 400; color: var(--muted); padding-top: 0; }
 .sim-table tr.sim-note.hot td { color: #8A5A12; }

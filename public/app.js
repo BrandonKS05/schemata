@@ -3721,7 +3721,7 @@
     });
     // the table: one row per part the solver knows (public/simrows.js). A part with several values (a transistor, an
     // op-amp) gets them in a row of its own under it, across the table. A part with a warning starts with "⚠" (and
-    // "warning" for screen readers), not only a colour. A long name is cut with an ellipsis; its title has all of it.
+    // "warning" for screen readers), not only a colour. A long name wraps, whole, in the Part column (#303).
     var rows = SimRows.rows(shown.components || [], r).map(function (row) {
       var cls = (row.hot ? ' hot' : '') + (row.note ? ' has-note' : '');
       var name = '<td>' + (row.hot ? '<span aria-hidden="true">⚠ </span><span class="vh">warning: </span>' : '') +

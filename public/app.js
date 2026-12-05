@@ -89,7 +89,6 @@
   var toastTimer = null;
   function toast(msg) { els.toast.textContent = msg; els.toast.hidden = false; clearTimeout(toastTimer); toastTimer = setTimeout(function () { els.toast.hidden = true; }, 2400); }
   function clamp(v, lo, hi) { return Math.max(lo, Math.min(hi, v)); }
-  function slug(s) { return String(s || 'circuit').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 48) || 'circuit'; }
   function copy(o) { return JSON.parse(JSON.stringify(o)); }
   function cameraMessage(msg, btn) {   // btn: 'open' (Desk View app) | 'restart' (this app) | 'privacy' (System Settings) | nothing
     els.cameraMsg.hidden = !msg;
@@ -3321,7 +3320,7 @@
       var net;
       try { net = Simulate.toSpice(Schematic.render(state.circuit), state.title || 'Schemata circuit', { switches: state.simOpen, wipers: state.simWiper }); }
       catch (e) { toast('Could not build the netlist'); return; }
-      download(new Blob([net], { type: 'text/plain' }), slug(state.title) + '.cir');
+      download(new Blob([net], { type: 'text/plain' }), Filename.fileSlug(state.title) + '.cir');
       toast('SPICE netlist saved');
     });
     try { state.sim = localStorage.getItem(SIM_KEY) === '1'; } catch (e) {}
@@ -3393,7 +3392,7 @@
     var d = Schematic.render(state.circuit);
     var scale = Math.min(4, Math.max(2, 2400 / Math.max(d.width, d.height)));
     svgToPng(d.svg, d.width, d.height, scale, state.description && els.descInPng.checked ? notesText() : '')
-      .then(function (b) { download(b, slug(state.title) + '.png'); toast('PNG saved'); })
+      .then(function (b) { download(b, Filename.fileSlug(state.title) + '.png'); toast('PNG saved'); })
       .catch(function (e) { toast(e.message); });
   }
 
@@ -3421,7 +3420,7 @@
   }
   function saveSvg() {
     if (!state.circuit || !comps().length) { toast('Nothing to save yet'); return; }
-    download(new Blob([svgForExport().svg], { type: 'image/svg+xml;charset=utf-8' }), slug(state.title) + '.svg');
+    download(new Blob([svgForExport().svg], { type: 'image/svg+xml;charset=utf-8' }), Filename.fileSlug(state.title) + '.svg');
     toast('SVG saved');
   }
   // A PDF (desktop app): the same vector drawing, titled, on a Letter page turned to suit it; printed by the main process.
@@ -3435,7 +3434,7 @@
       + 'svg{display:block;width:100%;height:auto;max-height:' + (x.width >= x.height ? '6.3in' : '8.9in') + '}'
       + '</style></head><body><h1>' + esc(state.title || 'Schematic') + '</h1>' + x.svg + '</body></html>';
     desktop.exportPdf(html, x.width >= x.height)
-      .then(function (bytes) { download(new Blob([bytes], { type: 'application/pdf' }), slug(state.title) + '.pdf'); toast('PDF saved'); })
+      .then(function (bytes) { download(new Blob([bytes], { type: 'application/pdf' }), Filename.fileSlug(state.title) + '.pdf'); toast('PDF saved'); })
       .catch(function (e) { toast('Could not make the PDF: ' + e.message); });
   }
 

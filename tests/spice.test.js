@@ -5,7 +5,7 @@ const { test } = require('node:test');
 require('../public/schematic');
 require('../public/simulate');
 const { render } = globalThis.Schematic;
-const { toSpice } = globalThis.Simulate;
+const { toSpice, solve } = globalThis.Simulate;
 
 const c = (id, type, x, y, value = '', rotation = 0) => ({ id, type, x, y, rotation, value, notes: '' });
 const w = (from, to) => ({ from, to, via: [] });
@@ -81,4 +81,128 @@ test('a circuit with a ground symbol still ties ground to 0', () => {
   const { elements } = parse(deck);
   assert.ok(hasDcPathToZero(elements));
   assert.ok(elements.some(t => t.slice(1, 3).includes('0')));
+});
+
+// ---- op-amp supply pins limit the output in the exported deck (#142) ----
+const opamp = (rails) => ({
+  components: [c('V1', 'voltage_source', 10, 40, '1 V', 90), c('U1', 'opamp', 40, 30), c('G1', 'ground', 10, 56), c('G2', 'ground', 24, 30)]
+    .concat(rails.includes('vp') ? [c('VP', 'supply', 40, 18, '+12 V')] : [], rails.includes('vn') ? [c('VN', 'supply', 40, 42, '-12 V', 180)] : []),
+  wires: [w('V1.1', 'U1.inp'), w('V1.2', 'G1.1'), w('U1.inn', 'G2.1')]
+    .concat(rails.includes('vp') ? [w('VP.1', 'U1.vp')] : [], rails.includes('vn') ? [w('VN.1', 'U1.vn')] : []),
+});
+const deckOf = (rails) => toSpice(render(opamp(rails)), 'T');
+const nodeOf = (deck, name) => new RegExp('^' + name + ' (\\S+) 0 DC', 'm').exec(deck)[1];
+const subOf = (deck) => deck.slice(deck.indexOf('.subckt'), deck.indexOf('.ends'));
+
+test('with neither supply pin wired the op-amp deck is exactly as before', () => {
+  const deck = deckOf([]);
+  assert.equal(deck, [
+    '* T', '* Netlist exported by Schemata from a hand-drawn schematic', '',
+    'V1 N1 0 DC 1', 'XU1 N1 0 N2 IDEAL_OPAMP', '',
+    '.subckt IDEAL_OPAMP inp inn out', 'E1 out 0 inp inn 1e6', '.ends IDEAL_OPAMP', '',
+    '.op', '.end', '',
+  ].join('\n'));
+});
+
+test('with both supply pins wired the X line passes both rail nodes', () => {
+  const deck = deckOf(['vp', 'vn']);
+  const x = deck.split('\n').find(l => /^XU1 /.test(l)).split(/\s+/);
+  const vp = nodeOf(deck, 'VP'), vn = nodeOf(deck, 'VN');
+  assert.ok(x.includes(vp), 'the + rail node ' + vp + ' is on the X line: ' + x);
+  assert.ok(x.includes(vn), 'the - rail node ' + vn + ' is on the X line: ' + x);
+  assert.equal(x.length, 1 + 5 + 1, 'name, five nodes, subckt name');
+});
+
+test('the subcircuit limits the output to the rails', () => {
+  const sub = subOf(deckOf(['vp', 'vn']));
+  assert.match(sub, /V\s*=\s*min\(\s*max\(/, 'a clamp on both sides: ' + sub);
+  assert.match(sub, /1e6/);
+  assert.match(sub, /V\(vp\)/);
+  assert.match(sub, /V\(vn\)/);
+  // the subckt header lists the extra ports, and the X line has as many nodes as the header has ports
+  const header = sub.split('\n')[0].trim().split(/\s+/);
+  assert.equal(header.length, 1 + 1 + 5, '.subckt, name, five ports: ' + header);
+  assert.ok(header.includes('vp') && header.includes('vn'));
+});
+
+test('one supply pin wired clamps only that side', () => {
+  const vnOnly = deckOf(['vn']), vpOnly = deckOf(['vp']);
+  assert.match(subOf(vnOnly), /max\(/);
+  assert.doesNotMatch(subOf(vnOnly), /min\(/);
+  assert.match(subOf(vnOnly), /V\(vn\)/);
+  assert.doesNotMatch(subOf(vnOnly), /V\(vp\)/);
+  assert.match(subOf(vpOnly), /min\(/);
+  assert.doesNotMatch(subOf(vpOnly), /max\(/);
+  assert.match(subOf(vpOnly), /V\(vp\)/);
+  assert.doesNotMatch(subOf(vpOnly), /V\(vn\)/);
+  const x = vnOnly.split('\n').find(l => /^XU1 /.test(l)).split(/\s+/);
+  assert.ok(x.includes(nodeOf(vnOnly, 'VN')));
+});
+
+test('a comment line names the op-amp and the rails it uses', () => {
+  const deck = deckOf(['vp', 'vn']);
+  const line = deck.split('\n').find(l => /^\*/.test(l) && /U1/.test(l) && /rail/i.test(l));
+  assert.ok(line, 'a comment naming U1 and its rails');
+  assert.ok(line.includes(nodeOf(deck, 'VP')) && line.includes(nodeOf(deck, 'VN')), line);
+  assert.equal(deckOf([]).split('\n').filter(l => /rail/i.test(l)).length, 0, 'no such comment without rails');
+});
+
+test('the deck still has the usual parts around an op-amp with rails', () => {
+  const deck = deckOf(['vp', 'vn']);
+  assert.match(deck, /^V1 \S+ 0 DC 1$/m);
+  assert.match(deck, /^\.op$/m);
+  assert.match(deck, /^\.end$/m);
+  assert.match(deck, /^VP \S+ 0 DC 12$/m);
+  assert.match(deck, /^VN \S+ 0 DC -12$/m);
+});
+
+// ---- printed capacitor codes and MFD (#171) ----
+// The value on a capacitor's SPICE line, as a number (the deck writes it with an SI suffix: 100n, 47n, 470u, 100Meg ...).
+const SI = { f: 1e-15, p: 1e-12, n: 1e-9, u: 1e-6, m: 1e-3, k: 1e3, K: 1e3, Meg: 1e6, G: 1e9, T: 1e12 };
+const spiceNumber = (s) => { const m = /^([+-]?[\d.]+(?:e[+-]?\d+)?)(Meg|[fpnumkKGT])?$/i.exec(s); assert.ok(m, 'a SPICE number: ' + s); return parseFloat(m[1]) * (m[2] ? SI[m[2] === 'MEG' || m[2].toLowerCase() === 'meg' ? 'Meg' : m[2]] : 1); };
+const partLine = (type, value, id) => {
+  const deck = toSpice(render({
+    components: [c('V1', 'battery', 10, 30, '9 V', 90), c(id, type, 30, 10, value), c('G', 'ground', 30, 50)],
+    wires: [w('V1.1', id + '.1'), w(id + '.2', 'G.1'), w('V1.2', 'G.1')],
+  }), 'T');
+  const line = deck.split('\n').find(l => new RegExp('^' + id[0] + '\\S* ').test(l));
+  assert.ok(line, 'a line for ' + id + ' in ' + deck);
+  return line.split(/\s+/);
+};
+const capF = (value, type = 'capacitor') => spiceNumber(partLine(type, value, 'C1')[3]);
+const closeTo = (got, want, label) => assert.ok(Math.abs(got - want) <= 1e-6 * want, `${label}: ${got} F is not ${want} F`);
+
+test('a 3-digit capacitor code is two digits times 10^third pF: 104 is 100 nF, 473J is 47 nF', () => {
+  for (const [label, farads] of [['104K', 100e-9], ['473J', 47e-9], ['104', 100e-9], ['222', 2.2e-9], ['102', 1e-9], ['224K', 220e-9], ['474K', 470e-9], ['104M', 100e-9], ['103Z', 10e-9], ['104J', 100e-9], ['681', 680e-12], ['473 J', 47e-9]]) {
+    closeTo(capF(label), farads, label);
+  }
+  closeTo(capF('107', 'capacitor_polarized'), 100e-6, 'polarized 107');
+});
+
+test('MFD means microfarad and MMFD means picofarad on a capacitor', () => {
+  for (const [label, farads] of [['470 MFD', 470e-6], ['470MFD', 470e-6], ['10 mfd', 10e-6], ['4.7 MFD', 4.7e-6], ['100 MMFD', 100e-12], ['100MMFD', 100e-12], ['22 mmfd', 22e-12]]) closeTo(capF(label), farads, label);
+});
+
+test('capacitor values that already parsed correctly are unchanged (guard)', () => {
+  for (const [label, farads] of [['100n', 100e-9], ['100 nF', 100e-9], ['4.7µF', 4.7e-6], ['10uF', 10e-6], ['10 µF', 10e-6], ['2u2', 2.2e-6], ['4n7', 4.7e-9], ['1mF', 1e-3], ['220p', 220e-12], ['0.1µF', 0.1e-6], ['47 pF', 47e-12], ['1000µF', 1e-3], ['0.1', 0.1]]) closeTo(capF(label), farads, label);
+});
+
+test('a resistor valued "104" stays 104 ohm, and the RKM forms still read (guard)', () => {
+  assert.equal(partLine('resistor', '104', 'R1')[3], '104');
+  assert.equal(partLine('resistor', '473', 'R1')[3], '473');
+  assert.equal(partLine('resistor', '4k7', 'R1')[3], '4.7k');
+  assert.equal(partLine('resistor', '4R7', 'R1')[3], '4.7');
+  assert.equal(partLine('resistor', '1M5', 'R1')[3], '1.5Meg');
+});
+
+test('a capacitor code solves like any capacitor: it is open at DC, with its voltage across it', () => {
+  for (const value of ['104K', '473J', '470 MFD']) {
+    const r = solve(render({
+      components: [c('V1', 'battery', 10, 30, '9 V', 90), c('R1', 'resistor', 30, 10, '1k'), c('C1', 'capacitor', 50, 30, value, 90), c('G', 'ground', 30, 50)],
+      wires: [w('V1.1', 'R1.1'), w('R1.2', 'C1.1'), w('C1.2', 'G.1'), w('V1.2', 'G.1')],
+    }));
+    assert.ok(r.ok, value);
+    assert.ok(Math.abs(r.parts.C1.v - 9) < 1e-3, value);
+    assert.ok(!r.assumptions.some(a => /^C1:/.test(a)), 'no assumption for a readable code: ' + JSON.stringify(r.assumptions));
+  }
 });

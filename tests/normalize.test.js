@@ -206,3 +206,99 @@ test('normalize leaves a well-formed result unchanged (deep-equal)', () => {
   assert.equal(n.confidence, 0.8);
   assert.equal(n.title, 'LED');
 });
+
+// ---- the entry checks are shared, so the streaming path can use them (#143) ----
+// Assumed exports of lib/normalize.js: normComponent(c) -> the kept, cleaned component or null; isWire(w) -> boolean;
+// isObject(o) -> boolean (the label rule). They are the very functions normalize() itself uses.
+test('lib/normalize exports the entry checks the streaming path shares', () => {
+  const m = require('../lib/normalize');
+  for (const name of ['normComponent', 'isWire', 'isObject']) assert.equal(typeof m[name], 'function', name + ' is exported');
+});
+
+test('normComponent keeps only objects with a non-empty string id, and fills type and value', () => {
+  const { normComponent } = require('../lib/normalize');
+  for (const bad of [null, undefined, 'x', 7, [], {}, { id: '' }, { id: '  ' }, { id: 5 }, { id: null, type: 'resistor' }]) assert.equal(normComponent(bad), null, JSON.stringify(bad));
+  const good = { id: 'R1', type: 'resistor', value: '1k', x: 10, y: 20, rotation: 0, notes: '' };
+  assert.deepEqual(normComponent(good), good);
+  const filled = normComponent({ id: 'X1' });
+  assert.equal(filled.id, 'X1'); assert.equal(filled.type, ''); assert.equal(filled.value, '');
+});
+
+test('normComponent gives what normalize() puts in circuit.components', () => {
+  const { normComponent } = require('../lib/normalize');
+  const input = [null, { id: 'X1' }, { id: 'R1', type: 'resistor', value: 'R1 4.7u' }, { id: 'C1', type: 'capacitor', value: 47 }];
+  assert.deepEqual(normalize({ circuit: { components: input } }).circuit.components, input.map(normComponent).filter(Boolean));
+});
+
+test('isWire needs a string from and a string to; isObject rejects null, arrays and primitives', () => {
+  const { isWire, isObject } = require('../lib/normalize');
+  assert.equal(isWire({ from: 'R1.1', to: 'R1.2' }), true);
+  assert.equal(isWire({ from: 'R1.1', to: 'R1.2', via: [] }), true);
+  for (const bad of [null, 'w', { from: 'R1.1' }, { to: 'R1.2' }, { from: 1, to: 2 }, { from: 'a', to: null }]) assert.equal(isWire(bad), false, JSON.stringify(bad));
+  assert.equal(isObject({ net: 'GND' }), true);
+  for (const bad of [null, undefined, 7, 'a', []]) assert.equal(isObject(bad), false, JSON.stringify(bad));
+});
+
+// ---- duplicate and space-padded part ids (#175) ----
+const part = (id, type = 'resistor', value = '1k') => ({ id, type, value, x: 10, y: 10, rotation: 0, notes: '' });
+const wire = (from, to) => ({ from, to, via: [] });
+const norm = (components, wires = []) => normalize({ circuit: { components, wires, labels: [] } }).circuit;
+const ids = (circuit) => circuit.components.map(c => c.id);
+
+test('component ids are trimmed, and so is the id part of a wire end', () => {
+  const n = norm([part('R1 '), part(' V1', 'battery', '9 V')], [wire(' V1.1', 'R1 .1'), wire('R1.2 ', 'V1 .2')]);
+  assert.deepEqual(ids(n), ['R1', 'V1']);
+  assert.deepEqual(n.wires.map(x => [x.from, x.to]), [['V1.1', 'R1.1'], ['R1.2', 'V1.2']]);
+});
+
+test('a space-padded id no longer leaves its wires dangling when the drawing is rendered', () => {
+  require('../public/schematic');
+  const n = norm([part('R1 '), part('V1', 'battery', '9 V')], [wire('V1.1', 'R1.1'), wire('R1.2', 'V1.2')]);
+  const r = globalThis.Schematic.render(n);
+  assert.deepEqual(r.problems, []);
+});
+
+test('a repeated id is renamed to the next free id of that prefix, and the first keeps its name', () => {
+  assert.deepEqual(ids(norm([part('R1', 'resistor', '1k'), part('R1', 'resistor', '2k')])), ['R1', 'R2']);
+  assert.deepEqual(norm([part('R1', 'resistor', '1k'), part('R1', 'resistor', '2k')]).components.map(c => c.value), ['1k', '2k']);
+  assert.deepEqual(ids(norm([part('R1'), part('R2'), part('R1')])), ['R1', 'R2', 'R3'], 'R2 is taken, so the third is R3');
+  assert.deepEqual(ids(norm([part('R1'), part('R1'), part('R1')])), ['R1', 'R2', 'R3']);
+  assert.deepEqual(ids(norm([part('R1'), part('C1', 'capacitor', '1u'), part('R1')])), ['R1', 'C1', 'R2'], 'other prefixes are left alone');
+  assert.deepEqual(ids(norm([part('U1', 'opamp', ''), part('U1', 'opamp', '')])), ['U1', 'U2']);
+});
+
+test('ids repeat case-insensitively, and a repeat after trimming counts too', () => {
+  const a = ids(norm([part('R1'), part('r1')]));
+  assert.equal(a[0], 'R1');
+  assert.equal(new Set(a.map(x => x.toLowerCase())).size, 2, 'no repeat ignoring case: ' + a);
+  assert.match(a[1], /^r2$/i);
+  const b = ids(norm([part('R1'), part('R1 ')]));
+  assert.deepEqual(b, ['R1', 'R2']);
+});
+
+test('wires keep pointing at the first R1; the renamed part gets an unclear note naming its old id', () => {
+  const n = norm([part('V1', 'battery', '9 V'), part('R1', 'resistor', '1k'), part('R1', 'resistor', '2k')], [wire('V1.1', 'R1.1'), wire('R1.2', 'V1.2')]);
+  assert.deepEqual(n.wires.map(x => [x.from, x.to]), [['V1.1', 'R1.1'], ['R1.2', 'V1.2']]);
+  const [, first, second] = n.components;
+  assert.equal(second.id, 'R2');
+  assert.ok(second.unclear && /R1/.test(second.unclear) && /renamed/i.test(second.unclear), 'note: ' + second.unclear);
+  assert.ok(!first.unclear, 'the first R1 is untouched');
+});
+
+test('two R1 parts no longer merge in parallel in the simulation', () => {
+  require('../public/schematic'); require('../public/simulate');
+  const n = norm([part('V1', 'battery', '9 V'), part('R1', 'resistor', '1k'), part('R1', 'resistor', '2k'), { id: 'G', type: 'ground', value: '', x: 10, y: 10, rotation: 0, notes: '' }],
+    [wire('V1.1', 'R1.1'), wire('R1.2', 'G.1'), wire('V1.2', 'G.1')]);
+  const r = globalThis.Simulate.solve(globalThis.Schematic.render(n));
+  assert.ok(r.ok);
+  assert.ok(Math.abs(r.parts.R1.i - 9e-3) < 1e-6, '1 k alone on 9 V is 9 mA, not 13.5 mA: ' + r.parts.R1.i);
+  assert.ok(r.parts.R2, 'the second part has its own row');
+});
+
+test('a scan with no duplicates and no stray spaces comes out byte-identical (guard)', () => {
+  const comps = [part('V1', 'battery', '9 V'), part('R1', 'resistor', '1k'), part('R2', 'resistor', '2k'), part('C1', 'capacitor', '100n')];
+  const wires = [wire('V1.1', 'R1.1'), wire('R1.2', 'R2.1'), wire('R2.2', 'C1.1'), wire('C1.2', 'V1.2')];
+  const n = norm(JSON.parse(JSON.stringify(comps)), JSON.parse(JSON.stringify(wires)));
+  assert.equal(JSON.stringify(n.components), JSON.stringify(comps));
+  assert.equal(JSON.stringify(n.wires), JSON.stringify(wires));
+});

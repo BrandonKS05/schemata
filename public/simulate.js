@@ -8,6 +8,7 @@
   'use strict';
 
   var VT = 0.025852;           // thermal voltage at 300 K
+  var ZENER_IBV = 1e-3;        // a zener's reverse current at exactly its rated voltage
   var GMIN = 1e-12;            // tiny conductance from every node to ground, so nothing is left floating in the matrix
   var OPAMP_GAIN = 1e6;
 
@@ -25,7 +26,16 @@
       .replace(/(^|[^\dA-Za-z.,])(\d{1,3})((?:[    ]\d{3})+)(?![\d.,])/g, function (all, pre, head, groups) { return pre + head + groups.replace(/[    ]/g, ''); })
       // thousands written with dots or commas in two or more groups ("1.000.000", "1,000,000"); one group stays a decimal
       .replace(/(^|[^\d.,])(\d{1,3})((?:([.,])\d{3})(?:\4\d{3})+)(?![\d.,])/g, function (all, pre, head, groups) { return pre + head + groups.replace(/[.,]/g, ''); })
-      .replace(/,/g, '.');
+      .replace(/,/g, '.')
+      // RKM with a unit letter as the decimal point: "3V3" is 3.3 V, "2A5" 2.5 A, "1W5" 1.5 W. Not inside a word or
+      // after a decimal ("1.2V3" stays as it is), and only between digits, so "16V 100µF" and "1/4W" are untouched.
+      // The digits after the letter must end the number: not followed by any letter in any script (µ, μ, Ω, Ω, k…) or
+      // a degree sign, so a rating run into the value ("16V100µF", "10V47Ω") keeps its value.
+      .replace(/(^|[^\d\p{L}.])(\d+)([VvAW])(\d+)(?![\d.\p{L}°])/gu, '$1$2.$4$3');
+    // RKM with a leading R: "R47" is 0.47, "R022" 0.022 (an optional ohm after it). Only when that is the whole value,
+    // so a part name beside the value ("R1 220") is not read as a fraction.
+    var lead = /^\s*([+-]?)\s*[Rr](\d+)\s*(?:Ω|Ω|ohms?)?\s*$/i.exec(s);
+    if (lead) s = lead[1] + '0.' + lead[2];
     // sign; a fraction (numerator, denominator) or a number with an optional exponent; prefix; RKM digits; unit
     var re = new RegExp('([+-]?)\\s*(?:(\\d+)\\s*/\\s*(\\d+)|(\\d*\\.?\\d+(?:[eE][+-]?\\d+)?))\\s*(?:(meg|Meg|MEG|[fpnuµμmkKMGRr])(\\d+)?)?\\s*' +
       (unit ? '(?:' + unit + ')' : ''), unit ? 'gi' : 'g');
@@ -58,6 +68,23 @@
       if (!isFinite(n)) return null;   // never NaN or Infinity: a number or null
       return m[1] === '-' ? -n : n;
     }
+  }
+
+  // A capacitor's label in the forms parseValue reads -> { text, note }. A printed 3-digit code (the whole label, with
+  // an optional tolerance letter and an optional voltage rating before or after it, "104 50V") is two digits times a
+  // multiplier in pF: 10^third for 0-7, and by convention 0.01 for 8 and 0.1 for 9 ("104K" is 100 nF, "473J" 47 nF,
+  // "109" 1.0 pF). A bare code ending in 0 ("100", "470", no tolerance letter) is also how people write µF on an
+  // electrolytic, so it comes with a note; a tolerance letter ("100K") marks it as a printed code. "MMFD" is pF and "MFD" µF, the old way of writing them ("470 MFD" is 470 µF, not 470 MF). Anything else
+  // is left as it is, with no note.
+  var CAP_CODE = /^\s*(?:\d+(?:\.\d+)?\s*V(?:DC)?[\s,/]+)?(\d\d)(\d)\s*([BCDFGJKMZ])?(?:[\s,/]+\d+(?:\.\d+)?\s*V(?:DC)?)?\s*$/i;
+  function capText(text) {
+    var s = String(text == null ? '' : text), code = CAP_CODE.exec(s);
+    if (code) {
+      var d = +code[2], pf = Number((+code[1] * (d <= 7 ? Math.pow(10, d) : d === 8 ? 0.01 : 0.1)).toPrecision(6));
+      // in pF: a bare "F" after a number would be read as the femto prefix
+      return { text: pf + ' pF', note: d === 0 && !code[3] ? '“' + s.trim() + '” read as the code ' + code[1] + code[2] + ' = ' + format(pf * 1e-12, 'F') + '; write ' + code[1] + code[2] + 'µF if you meant microfarads' : '' };
+    }
+    return { text: s.replace(/(\d)\s*MMFD\b/gi, '$1 pF').replace(/(\d)\s*MFD\b/gi, '$1 µF'), note: '' };
   }
 
   var SI = [[1e9, 'G'], [1e6, 'M'], [1e3, 'k'], [1, ''], [1e-3, 'm'], [1e-6, 'µ'], [1e-9, 'n'], [1e-12, 'p']];
@@ -156,7 +183,8 @@
           var lv = parseValue(p.value, 'V'), lw = parseValue(p.value, 'W'), lr = parseValue(p.value, 'Ω|ohm');
           var r = lr != null ? lr : lv != null && lw ? lv * lv / lw : null;
           if (r == null) { r = 100; assumptions.push(p.id + ': lamp taken as 100 Ω'); }
-          els.push({ kind: 'R', id: p.id, nodes: [a, b], r: Math.max(1e-3, Math.abs(r)), pins: ['1', '2'] });
+          // a lamp is limited by its own written wattage, never by a resistor's ¼ W
+          els.push({ kind: 'R', id: p.id, nodes: [a, b], r: Math.max(1e-3, Math.abs(r)), pins: ['1', '2'], lamp: true, rating: lw > 0 ? lw : null });
           break;
         }
         case 'voltmeter':
@@ -165,7 +193,9 @@
           break;
         case 'capacitor': case 'capacitor_polarized':
           a = pin(p, '1'); b = pin(p, '2');
-          els.push({ kind: 'C', id: p.id, nodes: [a, b], c: usable(p, 'F|$', 1e-6, 'F'), pins: ['1', '2'] });   // open at DC
+          var ct = capText(p.value);
+          if (ct.note) assumptions.push(p.id + ': ' + ct.note);
+          els.push({ kind: 'C', id: p.id, nodes: [a, b], c: usable(Object.assign({}, p, { value: ct.text }), 'F|$', 1e-6, 'F'), pins: ['1', '2'] });   // open at DC
           break;
         case 'switch': {
           a = pin(p, '1'); b = pin(p, '2');
@@ -272,18 +302,33 @@
     nets.forEach(function (n, i) { if (i && !n.name) n.name = 'N' + (++count); });
 
     // No ground drawn: measure from the - side of the first source.
-    var hasGround = parts.some(function (p) { return p.type === 'ground'; }), refNet = 0;
-    if (!hasGround) {
-      var src = els.filter(function (e) { return e.kind === 'V' && e.source && !e.rail; })[0] || els.filter(function (e) { return e.kind === 'I'; })[0];
-      if (src) { refNet = src.nodes[1]; assumptions.push('No ground drawn: voltages are measured from the − side of ' + src.id); }
+    var grounds = parts.filter(function (p) { return p.type === 'ground'; }), hasGround = grounds.length > 0, refNet = 0;
+    var src = els.filter(function (e) { return e.kind === 'V' && e.source && !e.rail; })[0] || els.filter(function (e) { return e.kind === 'I'; })[0];
+    var warnings = [];
+    // A ground drawn but with no DC path to any source (wired to nothing, or only to parts off the circuit) would
+    // leave every net floating on the GMIN leak: measure from the - side of the first source instead, and say so.
+    if (hasGround && src) {
+      var all = { els: els, nets: nets }, sources = els.filter(function (e) { return (e.kind === 'V' && e.source) || e.kind === 'I'; });
+      var reached = sources.some(function (e) { return e.nodes.some(function (n) { return n === 0 || dcPath(all, 0, n); }); });
+      if (!reached) {
+        hasGround = false;
+        warnings.push(grounds.map(function (p) { return p.id; }).join(', ') + (grounds.length > 1 ? ' are' : ' is') +
+          ' not connected to the circuit: voltages are measured from ' + src.id + '’s − side');
+      }
     }
-    return { els: els, nets: nets, pinNet: pinNet, assumptions: assumptions, refNet: refNet, hasGround: hasGround };
+    if (!hasGround && src) {
+      refNet = src.nodes[1];
+      if (!grounds.length) assumptions.push('No ground drawn: voltages are measured from the − side of ' + src.id);
+    }
+    return { els: els, nets: nets, pinNet: pinNet, assumptions: assumptions, refNet: refNet, hasGround: hasGround, warnings: warnings };
   }
 
   // ---- nonlinear device currents. Each returns the current INTO each terminal (same order as nodes).
   function diodeI(d, v) {   // v = V(anode) - V(cathode)
     var nvt = d.n * VT, i = d.is * (sexp(v / nvt, expLimit(d.is)) - 1);
-    if (d.bv) i -= d.is * sexp((-v - d.bv) / VT);
+    // reverse breakdown: 1 mA at exactly -bv (IBV = 1 mA, as in the SPICE export), so a zener clamps near its rating
+    // at a few mA; with Is in front it took about 0.7 V more than bv to pass any useful current
+    if (d.bv) i -= ZENER_IBV * sexp((-v - d.bv) / VT);
     return i + GMIN * v;
   }
   function bjtI(q, vc, vb, ve) {   // into c, b, e
@@ -444,7 +489,7 @@
 
   // ---- solve: the DC operating point and everything the overlay needs
   function solve(drawn, opts) {
-    var net = build(drawn, opts), warnings = [];
+    var net = build(drawn, opts), warnings = net.warnings.slice();
     function operatingPoint() {
       var sol = newton(net, null, 1);
       if (!sol) {   // source stepping: ramp every source up from zero, each step starting from the last answer
@@ -477,10 +522,21 @@
     var pinI = {}, parts = {};
     function into(id, p, i) { pinI[id + '.' + p] = (pinI[id + '.' + p] || 0) + i; }
     sol.branches.forEach(function (e, k) { e._i = sol.Ib[k]; });
+    // The GMIN leak: every net leaks GMIN x |V| to ground, so in an open loop a resistor or source "carries" picoamps
+    // that are only the leak. A current under ten times the whole leak (and under 1 nA) is read as 0, and so is the
+    // voltage it makes across a resistor. Diodes and transistors keep theirs: their leakage is real and worth showing.
+    var leak = 0;
+    for (var k = 1; k < V.length; k++) leak += Math.abs(V[k]);
+    leak = Math.min(1e-9, 10 * GMIN * leak);
     net.els.forEach(function (e) {
       var n = e.nodes, i = 0;
-      if (e.kind === 'R') { i = (V[n[0]] - V[n[1]]) / e.r; into(e.id, e.pins[0], i); into(e.id, e.pins[1], -i); }
-      else if (e.kind === 'V') { i = e._i; into(e.id, e.pins[0], i); if (e.pins[1]) into(e.id, e.pins[1], -i); }
+      e._leak = false;
+      if (e.kind === 'R') {
+        i = (V[n[0]] - V[n[1]]) / e.r;
+        if (Math.abs(i) < leak) { i = 0; e._leak = true; }
+        into(e.id, e.pins[0], i); into(e.id, e.pins[1], -i);
+      }
+      else if (e.kind === 'V') { i = Math.abs(e._i) < leak ? 0 : e._i; into(e.id, e.pins[0], i); if (e.pins[1]) into(e.id, e.pins[1], -i); }
       else if (e.kind === 'I') { i = e.i; into(e.id, '1', i); into(e.id, '2', -i); }
       else if (e.kind === 'E') { into(e.id, 'out', e._i); into(e.id, 'inp', 0); into(e.id, 'inn', 0); }
       else if (e.kind === 'D' || e.kind === 'Q' || e.kind === 'M') { var I = deviceCurrents(e, V); e.pins.forEach(function (p, k) { into(e.id, p, I[k]); }); }
@@ -513,7 +569,7 @@
         if (e.sat) warnings.push(e.id + ' is saturated at its ' + (e.sat > 0 ? '+' : '−') + ' rail (' + format(V[n[0]], 'V') + '): the circuit asks for more than the supply can give');
         else if (top == null && bot == null && Math.abs(V[n[0]]) > 15) warnings.push(e.id + ' output is ' + format(V[n[0]], 'V') + ': a real op-amp would saturate near its supply (draw its supply pins to simulate that)');
       } else {
-        var v = e.kind === 'V' && e.rail ? V[n[0]] : V[n[0]] - V[n[1]];
+        var v = e.kind === 'V' && e.rail ? V[n[0]] : e._leak ? 0 : V[n[0]] - V[n[1]];   // a resistor with only the leak through it
         var i = pinI[e.id + '.' + e.pins[0]] || 0;
         if (e.part === 'b') { r.v2 = v; r.i2 = i; r.p = (r.p || 0) + v * i; return; }
         r.v = v; r.i = i; r.p = (r.p || 0) + v * i;
@@ -525,12 +581,13 @@
     // power above the part's own rating when one is written ("… more than its 1 W rating"), else above ¼ W
     function overRating(e, r, plain) {
       var limit = e.rating || 0.25, p = Math.abs(r.p);
-      if (p <= limit) return;
+      if (p <= limit * (1 + 1e-9)) return;   // a part at exactly its rating (a 12 V 5 W lamp on 12 V) is fine
       warnings.push(e.id + ' dissipates ' + format(p, 'W') + ', ' + (e.rating ? 'more than its ' + Number(e.rating.toPrecision(3)) + ' W rating' : plain));
     }
     net.els.forEach(function (e) {
       var r = parts[e.id];
-      if (e.kind === 'R' && !e.part) overRating(e, r, 'more than a ¼ W resistor can take');
+      if (e.kind === 'R' && e.lamp) { if (e.rating) overRating(e, r); }   // a lamp with no wattage written: no limit to check
+      else if (e.kind === 'R' && !e.part) overRating(e, r, 'more than a ¼ W resistor can take');
       if (e.kind === 'D' && e.led) {
         if (r.i > 0.03) warnings.push(e.id + ' carries ' + format(r.i, 'A') + ': most LEDs are rated for 20–30 mA');
         if (r.v < -5) warnings.push(e.id + ' is reverse biased by ' + format(-r.v, 'V') + ': LEDs only stand about 5 V in reverse');
@@ -608,7 +665,7 @@
       return t;
     }
     // the title is a comment line: a line break in it would start a line of its own in the deck
-    var lines = ['* ' + (String(title || 'Schemata circuit').replace(/\s*[\r\n]+\s*/g, ' ').trim() || 'Schemata circuit'), '* Netlist exported by Schemata from a hand-drawn schematic', ''], models = {}, sub = false;
+    var lines = ['* ' + (String(title || 'Schemata circuit').replace(/\s*[\r\n]+\s*/g, ' ').trim() || 'Schemata circuit'), '* Netlist exported by Schemata from a hand-drawn schematic', ''], models = {}, sub = {};
     net.els.forEach(function (e) {
       var n = e.nodes;
       switch (e.kind) {
@@ -639,15 +696,27 @@
           models[mm] = '.model ' + mm + ' ' + (e.pmos ? 'PMOS' : 'NMOS') + '(Level=1 Vto=' + (e.pmos ? -e.vt : e.vt) + ' Kp=200u)';
           lines.push(ref('M', e.id) + ' ' + nn(n[0]) + ' ' + nn(n[1]) + ' ' + nn(n[2]) + ' ' + nn(n[2]) + ' ' + mm + ' W=' + e.wl + 'u L=1u'); break;
         }
-        case 'E':
-          sub = true;
-          lines.push(ref('X', e.id) + ' ' + nn(n[1]) + ' ' + nn(n[2]) + ' ' + nn(n[0]) + ' IDEAL_OPAMP'); break;
+        case 'E': {
+          // the supply pins, when wired, go to the subcircuit so the output clips at them as it does in the app
+          var hasP = e.vp != null, hasN = e.vn != null, kind = 'IDEAL_OPAMP' + (hasP && hasN ? '_RAILS' : hasP ? '_VP' : hasN ? '_VN' : '');
+          sub[kind] = { vp: hasP, vn: hasN };
+          if (hasP || hasN) lines.push('* ' + e.id + ': output limited to its supply rails' + (hasP ? ', + rail ' + nn(e.vp) : '') + (hasN ? ', - rail ' + nn(e.vn) : ''));
+          lines.push(ref('X', e.id) + ' ' + nn(n[1]) + ' ' + nn(n[2]) + ' ' + nn(n[0]) + (hasP ? ' ' + nn(e.vp) : '') + (hasN ? ' ' + nn(e.vn) : '') + ' ' + kind); break;
+        }
       }
     });
     lines.push('');
     if (net.assumptions.length) { lines.push('* Assumed:'); net.assumptions.forEach(function (a) { lines.push('*   ' + a); }); lines.push(''); }
     Object.keys(models).forEach(function (k) { lines.push(models[k]); });
-    if (sub) lines.push('.subckt IDEAL_OPAMP inp inn out', 'E1 out 0 inp inn 1e6', '.ends IDEAL_OPAMP');
+    Object.keys(sub).forEach(function (k) {
+      var r = sub[k];
+      if (!r.vp && !r.vn) { lines.push('.subckt ' + k + ' inp inn out', 'E1 out 0 inp inn 1e6', '.ends ' + k); return; }
+      // gain 1e6, clamped by a behavioural source to the rail(s) that are wired
+      var v = '1e6*(V(inp)-V(inn))';
+      if (r.vn) v = 'max(' + v + ',V(vn))';
+      if (r.vp) v = 'min(' + v + ',V(vp))';
+      lines.push('.subckt ' + k + ' inp inn out' + (r.vp ? ' vp' : '') + (r.vn ? ' vn' : ''), 'B1 out 0 V=' + v, '.ends ' + k);
+    });
     lines.push('', '.op');
     if (net.els.some(function (e) { return e.ac != null; })) lines.push('.ac dec 20 10 1Meg');
     lines.push('.end', '');

@@ -9,7 +9,7 @@ const Anthropic = require('@anthropic-ai/sdk');
 const { RESULT_SCHEMA, CIRCUIT_SCHEMA, FIRST_READ_SCHEMA, DESCRIBE_SCHEMA, CHAT_SCHEMA } = require('../lib/schema');
 const { SYSTEM_PROMPT, userPrompt } = require('../lib/prompt');
 const { cleanComponent } = require('../lib/values');
-const { normalize, extractJson, parseImage, readBody, asArray, asString } = require('../lib/normalize');
+const { normalize, extractJson, parseImage, readBody, asArray, asString, normComponent, isWire, isObject } = require('../lib/normalize');
 
 // Read per request so the desktop app's settings panel can change them while running.
 const model = () => process.env.CLAUDE_MODEL || 'claude-opus-5-5';
@@ -58,35 +58,62 @@ let schemaSupported = true; // flipped off for this process once the API rejects
 // Pulls completed objects out of one JSON array (`"<key>": [ {...}, {...} ]`) while the text is still
 // arriving, so the page can show each part the moment the model has written it.
 class JsonArrayTap {
-  constructor(key) { this.key = '"' + key + '"'; this.buf = ''; this.pos = 0; this.phase = 'find'; this.depth = 0; this.inStr = false; this.esc = false; this.start = -1; }
+  // Incremental: each feed() looks at each new character once and keeps only what it still needs (before the array,
+  // the last few characters in case the key is split across chunks; inside it, the element being read), so the cost
+  // is O(chunk) per feed and consumed input is released.
+  constructor(key) {
+    this.key = '"' + key + '"'; this.head = ''; this.phase = 'find';
+    this.inEl = false; this.parts = []; this.depth = 0; this.inStr = false; this.esc = false;
+  }
   feed(delta) {
-    this.buf += delta;
     const out = [];
-    while (this.phase === 'find') {
-      const k = this.buf.indexOf(this.key, this.pos);
-      if (k < 0) { this.pos = Math.max(0, this.buf.length - this.key.length); return out; }
-      const rest = this.buf.slice(k + this.key.length);
-      const m = /^\s*:\s*\[/.exec(rest);
-      if (m) { this.phase = 'array'; this.pos = k + this.key.length + m[0].length; break; }
-      if (/^\s*(:\s*)?$/.test(rest)) return out;   // the "[" has not arrived yet
-      this.pos = k + this.key.length;                 // the word inside some string: keep looking
+    let s = delta;
+    if (this.phase === 'find') {
+      this.head += delta;
+      let pos = 0;
+      for (;;) {
+        const k = this.head.indexOf(this.key, pos);
+        if (k < 0) { this.head = this.head.slice(Math.max(pos, this.head.length - this.key.length + 1)); return out; }
+        const rest = this.head.slice(k + this.key.length);
+        const m = /^\s*:\s*\[/.exec(rest);
+        if (m) { this.phase = 'array'; s = rest.slice(m[0].length); this.head = ''; break; }
+        if (/^\s*(:\s*)?$/.test(rest)) { this.head = this.head.slice(k); return out; }   // the "[" has not arrived yet
+        pos = k + this.key.length;                                                         // the word inside some string: keep looking
+      }
     }
-    if (this.phase !== 'array') return out;
-    const b = this.buf;
-    for (let i = this.pos; i < b.length; i++) {
-      const ch = b[i];
-      if (this.start < 0) {
-        if (ch === '{') { this.start = i; this.depth = 1; this.inStr = false; this.esc = false; }
-        else if (ch === ']') { this.phase = 'done'; this.pos = i + 1; return out; }
+    if (this.phase === 'array') this.scan(s, out);
+    return out;
+  }
+  // Every element is read whole, whatever it is (object, array, string, number, null), so a stray `[]` or `"]"`
+  // cannot end the array early; the caller's entry checks decide which elements to send.
+  scan(s, out) {
+    let start = this.inEl ? 0 : -1;
+    const take = (end) => {
+      const text = this.parts.length ? this.parts.join('') + s.slice(start, end) : s.slice(start, end);
+      this.parts = []; this.inEl = false;
+      try { out.push(JSON.parse(text)); } catch {}
+    };
+    for (let i = 0; i < s.length; i++) {
+      const ch = s[i];
+      if (!this.inEl) {
+        if (ch === ']') { this.phase = 'done'; return; }
+        if (ch === ',' || ch === ' ' || ch === '\n' || ch === '\r' || ch === '\t') continue;
+        this.inEl = true; start = i; this.depth = 0; this.inStr = false; this.esc = false;
+      }
+      if (this.inStr) {
+        if (this.esc) this.esc = false;
+        else if (ch === '\\') this.esc = true;
+        else if (ch === '"') { this.inStr = false; if (this.depth === 0) take(i + 1); }   // a string element ends here
         continue;
       }
-      if (this.inStr) { if (this.esc) this.esc = false; else if (ch === '\\') this.esc = true; else if (ch === '"') this.inStr = false; continue; }
       if (ch === '"') this.inStr = true;
       else if (ch === '{' || ch === '[') this.depth++;
-      else if (ch === '}' || ch === ']') { if (--this.depth === 0) { try { out.push(JSON.parse(b.slice(this.start, i + 1))); } catch {} this.start = -1; } }
+      else if (ch === '}' || ch === ']') {
+        if (this.depth === 0) { take(i); this.phase = 'done'; return; }   // "…, 7]": the last element was a bare value
+        if (--this.depth === 0) take(i + 1);
+      } else if (ch === ',' && this.depth === 0) take(i);   // a bare value (number, true, null) ends at the comma
     }
-    this.pos = b.length;
-    return out;
+    if (this.inEl) this.parts.push(s.slice(start));   // the element goes on in the next chunk
   }
 }
 
@@ -210,9 +237,10 @@ module.exports = async (req, res) => {
     if (!wroteStatus) { wroteStatus = true; emit({ type: 'status', phase: 'writing' }); }
     for (const f of taps.strings) { const t = f.tap.feed(delta); if (t) emit({ type: 'text', field: f.field, delta: t }); }
     if (!taps.components) return;
-    for (const c of taps.components.feed(delta)) emit({ type: 'component', component: cleanComponent(c) });
-    for (const w of taps.wires.feed(delta)) emit({ type: 'wire', wire: w });
-    for (const l of taps.labels.feed(delta)) emit({ type: 'label', label: l });
+    // the same entry rules as normalize(), so the live preview never gets what the final result would drop
+    for (const c of taps.components.feed(delta)) { const k = normComponent(c); if (k) emit({ type: 'component', component: k }); }
+    for (const w of taps.wires.feed(delta)) if (isWire(w)) emit({ type: 'wire', wire: w });
+    for (const l of taps.labels.feed(delta)) if (isObject(l)) emit({ type: 'label', label: l });
   };
   const request = (withSchema) => {
     // what to pull out of the text as it streams: the parts and wires of a drawing, the paragraphs of the notes or a reply

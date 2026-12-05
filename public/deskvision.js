@@ -503,7 +503,72 @@
     return { update: update, state: state };
   }
 
-  var DeskVision = { toGray: toGray, light: light, sharpness: sharpness, features: features, track: track, motion: motion, delaunay: delaunay, createMesh: createMesh, createAlign: createAlign, coverage: coverage, cameraHeightCm: cameraHeightCm };
+  // ---- the Room Scan's steps (#147) -------------------------------------------------------------------------------
+
+  // createScan({ steps = ['left','right','up','down'], stepTimeoutMs = 2000, holdMs = 300, minStepMs = 1200 })
+  //   -> { update(input), state() }
+  //   input: { t (ms), motion: { dir, mag }, light: { mean, level }, sharpness, featureCount, mesh: snapshot,
+  //            lidDeg?, features?: [{x, y}], h?: frame height }
+  // A step is done when motion.dir has matched it for holdMs in a row and the step has lasted minStepMs, or at
+  // stepTimeoutMs (timedOut: true), so the scan never gets stuck: four steps take 4 x 1.2 s to 4 x 2 s (plus a hold).
+  function createScan(opts) {
+    opts = opts || {};
+    var steps = opts.steps || ['left', 'right', 'up', 'down'], timeout = opts.stepTimeoutMs != null ? opts.stepTimeoutMs : 2000;
+    var holdMs = opts.holdMs != null ? opts.holdMs : 300, minStep = opts.minStepMs != null ? opts.minStepMs : 1200;
+    var cur = 0, start = null, match = null, completed = [], stepProgress = 0, lines = [], facts = {};
+    var lid = null, lower = 0, plane = { pitchDeg: 0, conf: 0 };
+    function say(key, value, text) {   // a status line, once per fact and again only when it changes meaningfully
+      if (facts[key] === value) return;
+      facts[key] = value;
+      lines.push(text);
+      if (lines.length > 4) lines.shift();
+    }
+    function facts_(input) {
+      if (input.light && input.light.level) say('light', input.light.level, '> sampling light… ' + (input.light.level === 'good' ? 'ok' : input.light.level));
+      var f = input.featureCount;
+      if (f > 0) say('features', Math.round(f / 25) * 25 || 25, '> tracking ' + f + ' features');   // again only per 25
+      var cov = input.mesh && input.mesh.coverage;
+      if (cov > 0) say('mesh', Math.floor(cov * 10), '> building mesh… ' + Math.round(cov * 100) + '%');   // per 10%
+      if (input.sharpness != null && isFinite(input.sharpness)) say('focus', input.sharpness >= 100 ? 'sharp' : 'soft', '> checking focus… ' + (input.sharpness >= 100 ? 'ok' : 'soft'));
+    }
+    function deskPlane(input) {
+      if (input.lidDeg != null && isFinite(input.lidDeg)) lid = input.lidDeg;
+      var pts = input.features || (input.mesh && input.mesh.vertices), H = input.h || 240;
+      if (pts) lower = Math.max(lower, pts.filter(function (p) { return p.y >= H * 2 / 3; }).length);
+      else if (input.lowerFeatures != null) lower = Math.max(lower, input.lowerFeatures);
+      var fromFeatures = Math.min(1, lower / 40);
+      plane = lid != null ? { pitchDeg: lid - 90, conf: 0.5 + 0.5 * fromFeatures } : { pitchDeg: 0, conf: 0.3 * fromFeatures };
+    }
+    function update(input) {
+      input = input || {};
+      var t = input.t || 0;
+      facts_(input); deskPlane(input);
+      if (cur >= steps.length) return state();
+      if (start == null) start = t;
+      var step = steps[cur], elapsed = t - start;
+      if (input.motion && input.motion.dir === step) { if (match == null) match = t; } else match = null;
+      var held = match != null ? t - match : 0;
+      // a running max over the step: a match that breaks must not pull the bar back
+      stepProgress = Math.max(stepProgress, Math.min(1, Math.max(elapsed / timeout, match != null ? Math.min(elapsed / minStep, held / holdMs) : 0)));
+      var done = match != null && held >= holdMs && elapsed >= minStep, timedOut = !done && elapsed >= timeout;
+      if (done || timedOut) {
+        completed.push({ step: step, timedOut: timedOut });
+        cur++; start = t; match = null; stepProgress = 0;
+      }
+      return state();
+    }
+    function state() {
+      var done = cur >= steps.length;
+      return {
+        step: done ? 'done' : steps[cur], stepProgress: done ? 1 : stepProgress,
+        progress: done ? 100 : Math.min(100, (completed.length + stepProgress) / steps.length * 100),
+        completed: completed.slice(), deskPlane: { pitchDeg: plane.pitchDeg, conf: plane.conf }, status: lines.slice(),
+      };
+    }
+    return { update: update, state: state };
+  }
+
+  var DeskVision = { toGray: toGray, light: light, sharpness: sharpness, features: features, track: track, motion: motion, delaunay: delaunay, createMesh: createMesh, createAlign: createAlign, coverage: coverage, cameraHeightCm: cameraHeightCm, createScan: createScan };
   global.DeskVision = DeskVision;
   if (typeof module !== 'undefined' && module.exports) module.exports = DeskVision;
 })(typeof window !== 'undefined' ? window : globalThis);

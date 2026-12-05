@@ -74,6 +74,41 @@
             </aside>
           </div>
         </div>
+        <div class="sflow theme-dark" id="setupFlow" role="dialog" aria-modal="true" aria-labelledby="sfTitle" data-phase="scan" hidden>
+          <!-- the desk set-up (setupflow.js): Room Scan, then Desk Alignment; Skip throughout. The bar at the top is
+               the window's drag region, clear of the traffic lights -->
+          <div class="sflow-chrome">
+            <div class="brand"><svg viewBox="0 0 28 28" width="18" height="18" aria-hidden="true"><use href="#logoMark"/></svg>Schemata</div>
+            <button class="sflow-skip" id="sfSkip">Skip</button>
+          </div>
+          <div class="sflow-body">
+            <h2 class="sflow-title" id="sfTitle">Scanning the room</h2>
+            <section class="sflow-scan" id="sfScan">
+              <p class="sflow-status" id="sfScanStatus" aria-live="polite">Waiting for the camera…</p>
+              <div class="sflow-bar" id="sfScanBar" role="progressbar" aria-label="Room scan" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><i id="sfScanFill"></i></div>
+            </section>
+            <section class="sflow-align" id="sfAlign" hidden>
+              <figure class="sflow-stage">
+                <canvas class="sflow-scene" id="sfScene" role="img" aria-label="Laptop on the desk; the screen angle is not known."></canvas>
+                <ul class="sflow-hud" id="sfHud"></ul>
+                <p class="sflow-badge" id="sfBadge" role="status" hidden>Locked</p>
+              </figure>
+              <div class="sflow-panel">
+                <div class="sflow-angle"><span class="sflow-deg" id="sfAngle">–</span><span class="sflow-hint" id="sfHint" aria-live="polite">Reading the screen angle…</span></div>
+                <div class="sflow-bar sflow-meter" id="sfMeter" role="meter" aria-label="How close the screen is to the best angle" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><i id="sfMeterFill"></i></div>
+                <ul class="sflow-checks" id="sfChecks">
+                  <li data-key="camera"><span class="sflow-tick" aria-hidden="true"><svg viewBox="0 0 24 24" width="24" height="24"><circle cx="12" cy="12" r="10.5"/><path d="M7 12.4l3.4 3.4L17 9"/></svg></span><div><b>Camera</b><span class="vh sf-state">not yet: </span><span class="sf-text">Waiting for the camera…</span></div></li>
+                  <li data-key="angle"><span class="sflow-tick" aria-hidden="true"><svg viewBox="0 0 24 24" width="24" height="24"><circle cx="12" cy="12" r="10.5"/><path d="M7 12.4l3.4 3.4L17 9"/></svg></span><div><b>Screen angle</b><span class="vh sf-state">not yet: </span><span class="sf-text">Reading the screen angle…</span></div></li>
+                  <li data-key="paper"><span class="sflow-tick" aria-hidden="true"><svg viewBox="0 0 24 24" width="24" height="24"><circle cx="12" cy="12" r="10.5"/><path d="M7 12.4l3.4 3.4L17 9"/></svg></span><div><b>Paper placed</b><span class="vh sf-state">not yet: </span><span class="sf-text">Lay a white sheet on the desk in front of the laptop.</span></div></li>
+                </ul>
+                <div class="sflow-actions">
+                  <button class="sflow-start" id="sfStart" disabled aria-keyshortcuts="Enter">Start scanning<kbd aria-hidden="true">Return ↵</kbd></button>
+                  <button class="sflow-anyway" id="sfAnyway">Start anyway</button>
+                </div>
+              </div>
+            </section>
+          </div>
+        </div>
         <div class="phase-badge" id="phaseBadge" hidden>Scanning</div>
         <aside class="readcard" id="readCard" hidden aria-live="polite">
           <div class="rc-head"><span class="rc-dot"></span><span class="rc-title" id="rcTitle">Reading the circuit</span><span class="rc-time" id="rcTime">0.0 s</span></div>
@@ -345,6 +380,8 @@
   <script src="/history.js"></script>
   <script src="/toast.js"></script>
   <script src="/simrows.js"></script>
+  <script src="/setupflow.js"></script>
+  <script src="/deskscene-view.js"></script>
   <script src="/app.js"></script>
   <script src="/parts.js"></script>
 </body>

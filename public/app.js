@@ -78,7 +78,7 @@
   var els = {};
 
   function bindEls() {
-    ['frame', 'overlay', 'viewfinder', 'tags', 'cameraMsg', 'cameraMsgText', 'openDeskBtn', 'restartBtn', 'privacyBtn', 'dbg', 'dbgStat', 'dbgGrid', 'dbgForget', 'dbgDefaults', 'setup', 'setupCard', 'setupOutline', 'setupPoly', 'setupHint', 'setupBar', 'setupScore', 'setupUse', 'setupSkip', 'home', 'homeAngle', 'homeAngleRow', 'homeStart', 'homeBtn', 'homeLid', 'homeLidView', 'homeLidReadout', 'homeDeg', 'homeLidHint', 'homeMeter', 'homeMeterFill', 'phaseBadge', 'readCard', 'rcTitle', 'rcTime', 'rcSteps', 'rcThink', 'rcList', 'rcMini', 'rcFoot', 'fly', 'liveHint', 'liveHintText', 'liveHintBtn', 'setupBtn', 'hudStatus', 'hudMode', 'hudBar', 'hudInfo', 'hudStats', 'hudLog', 'zoomBar', 'zoomRange', 'zoomLabel', 'zoomReset',
+    ['frame', 'overlay', 'viewfinder', 'tags', 'cameraMsg', 'cameraMsgText', 'openDeskBtn', 'restartBtn', 'privacyBtn', 'dbg', 'dbgStat', 'dbgGrid', 'dbgForget', 'dbgDefaults', 'setup', 'setupCard', 'setupOutline', 'setupPoly', 'setupHint', 'setupBar', 'setupScore', 'setupUse', 'setupSkip', 'home', 'setupFlow', 'sfTitle', 'sfSkip', 'sfScan', 'sfScanStatus', 'sfScanBar', 'sfScanFill', 'sfAlign', 'sfAngle', 'sfHint', 'sfMeter', 'sfMeterFill', 'sfChecks', 'sfBadge', 'sfScene', 'sfHud', 'sfStart', 'sfAnyway', 'homeAngle', 'homeAngleRow', 'homeStart', 'homeBtn', 'homeLid', 'homeLidView', 'homeLidReadout', 'homeDeg', 'homeLidHint', 'homeMeter', 'homeMeterFill', 'phaseBadge', 'readCard', 'rcTitle', 'rcTime', 'rcSteps', 'rcThink', 'rcList', 'rcMini', 'rcFoot', 'fly', 'liveHint', 'liveHintText', 'liveHintBtn', 'setupBtn', 'hudStatus', 'hudMode', 'hudBar', 'hudInfo', 'hudStats', 'hudLog', 'zoomBar', 'zoomRange', 'zoomLabel', 'zoomReset',
       'settingsBtn', 'liveControls', 'frozenControls', 'shutterBtn', 'retakeBtn',
       'resultCard', 'title', 'meta', 'clearBtn', 'undoBtn', 'pngBtn', 'svgBtn', 'pdfBtn', 'steadyMark', 'recentBtn', 'recentDialog', 'recentClose', 'recentList', 'recentEmpty', 'latexBtn', 'latexDialog', 'latexClose', 'latexAnnotations', 'latexCode', 'latexWarnings', 'latexStatus', 'latexCopy', 'simBtn', 'spiceBtn', 'simPanel', 'simControls', 'simError', 'simWarn', 'simTable', 'simAssumeBox', 'simAssume', 'editbar', 'addType', 'addBtn', 'paper', 'errorBox', 'errRetry',
       'inspector', 'inspHint', 'inspComp', 'inspWire', 'popType', 'popId', 'popValue', 'popRole', 'popRotate', 'popDelete', 'wireLabel', 'wireDelete',
@@ -354,7 +354,7 @@
         var was = HOME.wait; HOME.wait = '';
         if (was === 'desk' && !SETUP.done && !state.frozen) openSetup();
       }
-      if (HOME.open) { renderHome(s); return; }
+      if (HOME.open) { renderFlow(s); return; }
       if (HOME.wait) return;
       deskNote(s);
       if (s.manual && SETUP.manual && SETUP.drag == null) SETUP.manual = null;   // the helper now holds the dragged corners
@@ -362,12 +362,12 @@
     }
     else if (s.type === 'lid') {   // the hinge, the moment it moves (the start screen only)
       if (CAM.status) CAM.status.lid = s.lid;
-      if (HOME.open) renderHome(CAM.status);
+      if (HOME.open) renderFlow(CAM.status);
     }
     else if (s.type === 'seen') {   // the helper's look at the set-up picture: the person's body points, and a page
       if (!HOME.open) return;
       if (LID.view) LID.view.setPerson(s.pts || null);
-      pageLook(s); renderHome(CAM.status);
+      pageLook(s); renderFlow(CAM.status);
     }
     else if (s.type === 'error') camFail(s.code, s.message);
     else if (s.type === 'exit' && !s.stopped) camFail('exit', 'The camera stopped (' + s.code + ').');
@@ -381,6 +381,7 @@
     if (d.out === 1 && !state.bitmap) cameraMessage('Starting Desk View…');
   }
   function camFail(code, msg) {
+    if (HOME.open) flowDispatch({ type: 'camera-fail', code: code });
     state.running = false; setChip(); clearTimeout(CAM.retry);
     if (code === 'nohelper') { cameraMessage('This build has no camera helper.'); return; }
     if (code === 'permission') {   // a camera grant applies at once: keep asking macOS and start when it is there
@@ -412,7 +413,7 @@
     var cam = state.source === 'camera';
     setFit(cam);
     els.setupBtn.hidden = !cam; els.homeBtn.hidden = !cam;
-    if (!cam && (HOME.open || HOME.wait)) { HOME.open = false; HOME.wait = ''; els.viewfinder.classList.remove('home'); els.home.hidden = true; }
+    if (!cam && (HOME.open || HOME.wait)) flowHide();
     if (!cam && SETUP.open) { SETUP.open = false; els.setup.hidden = true; els.setupCard.hidden = true; els.hudLog.hidden = false; els.zoomBar.hidden = false; els.shutterBtn.disabled = !els.cameraMsg.hidden; }
     if (cam) { clearTimeout(deskRetry); stopStream(); return startCamera(); }
     stopCamera();
@@ -441,17 +442,21 @@
     HPAGE.hits = 0; HPAGE.misses = 0; HPAGE.state = 'none'; HPAGE.uv = null;
     if (c) c.send({ cmd: 'view', v: 'setup' });
     state.zx = 0.5; state.zy = 0.5; setZoom(1); setFit(false);
-    els.viewfinder.classList.add('home'); els.home.hidden = false; els.shutterBtn.disabled = true; homeInert(true);
-    renderHome(CAM.status);
+    FLOW.f = SetupFlow.create({ checksOk: function () { return FLOW.all; }, reducedMotion: flowReduced() });
+    FLOW.align = window.DeskVision && DeskVision.createAlign ? DeskVision.createAlign({}) : null;
+    FLOW.scanAt = 0; FLOW.okSince = 0; FLOW.all = false; clearTimeout(FLOW.lockTimer); clearInterval(FLOW.tick); FLOW.tick = setInterval(flowTick, 100);
+    els.viewfinder.classList.add('sflow-open'); els.setupFlow.hidden = false; els.shutterBtn.disabled = true; homeInert(true);
+    renderFlow(CAM.status);
   }
   function homeInert(on) {   // while the set-up screen covers the window, Tab stays in it: everything around it is inert
-    for (var e = els.home; e && e !== document.body; e = e.parentElement)
+    for (var e = els.setupFlow; e && e !== document.body; e = e.parentElement)
       [].forEach.call(e.parentElement.children, function (x) { if (x !== e && !/^(SCRIPT|DIALOG)$/.test(x.tagName) && x.id !== 'settingsSheet') x.inert = on; });
   }
   function closeHome() {
     if (!HOME.open) return;
     HOME.open = false; HOME.done = true; HOME.wait = 'desk';
-    els.viewfinder.classList.remove('home'); els.home.hidden = true; homeInert(false);
+    clearTimeout(FLOW.lockTimer); clearInterval(FLOW.tick); FLOW.tick = 0; flowSceneOff();
+    els.viewfinder.classList.remove('sflow-open'); els.setupFlow.hidden = true; homeInert(false);
     if (state.bitmap) { state.bitmap.close(); state.bitmap = null; }
     state.frames = 0; els.frame.width = els.frame.width;   // the set-up picture is gone from the screen before the desk arrives
     setFit(SETUP.done ? SETUP.warp : false);
@@ -523,6 +528,7 @@
         if (near && area >= 0.03 && area <= 1.2 && pageWhite(s.page) >= 0.55) look = { uv: uv, inside: inside };
       }
     }
+    HPAGE.look = look ? look.uv : null; HPAGE.lookAt = Date.now();
     if (look) { HPAGE.hits++; HPAGE.misses = 0; HPAGE.uv = look.uv; if (HPAGE.hits >= 3) HPAGE.state = look.inside ? 'found' : 'outside'; }
     else { HPAGE.misses++; HPAGE.hits = 0; if (HPAGE.misses >= 6) { HPAGE.state = 'none'; HPAGE.uv = null; } }
     if (LID.view) LID.view.setPage({ state: HPAGE.state, uv: HPAGE.uv });
@@ -564,39 +570,110 @@
     if (Math.abs(HOMEK.target - HOMEK.k) > 0.002) HOMEK.k += (HOMEK.target - HOMEK.k) * 0.035;
     HOMEK.raf = requestAnimationFrame(homeTick);
   }
-  function renderHome(s) {
-    if (!HOME.open) return;
-    var $id = function (id) { return document.getElementById(id); };
-    var lid = s && s.lid != null ? s.lid : null, far = lid != null && lid > 100, angleOk = lid != null && !far;
-    els.homeAngle.textContent = lid == null ? 'Tilt the screen upright so the camera can see your desk.'
-      : far ? 'Tilt the screen toward you, to about 90°.' : 'Good: the camera can see your desk.';
-    els.homeAngleRow.classList.toggle('warn', far); els.homeAngleRow.classList.toggle('ok', angleOk);
-    LID.lid = lid;
-    els.homeLid.classList.toggle('no-sensor', lid == null);   // no hinge sensor (yet): the view waits at the target angle
-    if (lid != null && LID.view) LID.view.setAngle(lid);
-    if (LID.view) LID.view.setOutline(s && s.outline);   // what the camera's desk picture covers, for the 3D view
-    var m = homeMeasure();
-    var camOk = !!m && m.mean >= 12, paperOk = camOk && HPAGE.state === 'found', outside = camOk && HPAGE.state === 'outside';
-    $id('homeLight').textContent = !m ? 'Waiting for the camera…' : camOk ? 'Good: the camera is on and can see.' : 'The picture is black. Uncover the camera or turn on a light.';
-    $id('homeLightRow').classList.toggle('ok', camOk); $id('homeLightRow').classList.toggle('warn', !!m && !camOk);
-    $id('homePaper').textContent = paperOk ? 'Page found: the camera can see it.'
-      : outside ? 'There is a page, but outside what the camera sees. Slide it into the lit area.'
-      : 'No page on the desk yet. Lay a white sheet where the dashed outline is.';
-    $id('homePaperRow').classList.toggle('ok', paperOk); $id('homePaperRow').classList.toggle('warn', camOk && !paperOk);
-    var all = camOk && angleOk && paperOk;
-    els.homeStart.disabled = !all; $id('homeAnyway').hidden = all;
-    if (all && HOME.ready === false) {   // just turned ready: one soft glow on Start
-      els.homeStart.classList.remove('just-ready'); void els.homeStart.offsetWidth; els.homeStart.classList.add('just-ready');
+  // ----- the desk set-up (#149; its steps are public/setupflow.js): Room Scan, then Desk Alignment with three checks
+  // (the camera shows a picture, the screen's angle, a white page on the desk), "Locked" once all three have held for a
+  // second, then the hand-off closeHome() has always done (the camera to the desk, then the page's outline). Skip is
+  // there throughout, Start anyway in Desk Alignment, and Return once every check passes. A camera failure before or
+  // during the scan closes it without a hand-off: camFail's own message is what shows.
+  // Until DeskVision's scan and checks are in (#144-#148), the scan is a fixed few seconds from the first picture and
+  // the checks are the start screen's.
+  var FLOW = { f: null, scanAt: 0, okSince: 0, all: false, lockTimer: 0, tick: 0, align: null, scene: null, label: '', SCAN_MS: 4000, STABLE_MS: 1000, LOCK_MS: 600 };
+  function flowReduced() { return !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches); }
+  function flowDispatch(ev) {
+    if (!FLOW.f || !HOME.open) return;
+    var was = FLOW.f.state().phase;
+    FLOW.f.dispatch(ev);
+    var st = FLOW.f.state();
+    if (st.phase === was) return;
+    if (st.phase === 'locked') { clearTimeout(FLOW.lockTimer); FLOW.lockTimer = setTimeout(function () { flowDispatch('lock-shown'); }, FLOW.LOCK_MS); }
+    if (st.phase !== 'done') { flowPaint(); return; }
+    if (st.reason === 'nocamera') flowHide();
+    else closeHome();
+  }
+  function flowHide() {   // the set-up screen off without the hand-off (no camera, or the picture source changed)
+    clearTimeout(FLOW.lockTimer); clearInterval(FLOW.tick); FLOW.tick = 0; flowSceneOff();
+    HOME.open = false; HOME.wait = '';
+    els.viewfinder.classList.remove('sflow-open'); els.setupFlow.hidden = true; homeInert(false);
+  }
+  function flowTick() {
+    if (!HOME.open || !FLOW.f) return;
+    var ph = FLOW.f.state().phase, now = Date.now();
+    if (ph === 'scan' && FLOW.scanAt && now - FLOW.scanAt >= FLOW.SCAN_MS) { flowDispatch('scan-done'); return; }
+    if (ph === 'align' && !FLOW.align) {
+      if (!FLOW.all) FLOW.okSince = 0;
+      else if (!FLOW.okSince) FLOW.okSince = now;
+      else if (now - FLOW.okSince >= FLOW.STABLE_MS) { flowDispatch('align-locked'); return; }
     }
-    HOME.ready = all;
-    // the 3D view, in words, for screen readers (it's a picture otherwise)
-    var cm = LID.view && LID.view.reach ? LID.view.reach() : null;
-    var said = (lid == null ? 'Laptop screen angle not known yet.' : 'Laptop screen at ' + Math.round(lid) + ' degrees; best is about 90.')
-      + (paperOk ? ' The camera sees the page.' : outside ? ' There is a page, outside what the camera sees.' : ' No page on the desk yet.')
-      + (cm ? ' You are about ' + cm + ' cm from the screen.' : ' Nobody seen in front of the laptop yet.');
-    if (els.homeLidView.getAttribute('aria-label') !== said) els.homeLidView.setAttribute('aria-label', said);
+    if (ph === 'scan') flowPaint();
+  }
+  function flowPaint() {   // what changes with the phase
+    var st = FLOW.f.state(), ph = st.phase;
+    els.setupFlow.dataset.phase = ph;
+    els.setupFlow.classList.toggle('reduced', st.reducedMotion);
+    var title = ph === 'scan' ? 'Scanning the room' : 'Line up your desk';
+    if (els.sfTitle.textContent !== title) els.sfTitle.textContent = title;
+    els.sfScan.hidden = ph !== 'scan'; els.sfAlign.hidden = ph === 'scan';
+    if (ph !== 'scan' && !FLOW.scene && window.AlignView) FLOW.scene = AlignView.createScene(els.sfScene, { reducedMotion: st.reducedMotion });
+    if (FLOW.scene) FLOW.scene.set({ locked: ph === 'locked' });
+    if (ph === 'scan') {
+      var pct = FLOW.scanAt ? Math.round(clamp((Date.now() - FLOW.scanAt) / FLOW.SCAN_MS, 0, 1) * 100) : 0;
+      els.sfScanFill.style.width = pct + '%'; els.sfScanBar.setAttribute('aria-valuenow', String(pct));
+      var said = FLOW.scanAt ? 'Looking around the room…' : 'Waiting for the camera…';
+      if (els.sfScanStatus.textContent !== said) els.sfScanStatus.textContent = said;
+    }
+    els.sfBadge.hidden = ph !== 'locked';
+    els.setupFlow.classList.toggle('locked', ph === 'locked');
+    els.sfAnyway.disabled = ph !== 'align';
+  }
+  function flowSceneOff() { if (FLOW.scene) FLOW.scene.destroy(); FLOW.scene = null; FLOW.label = ''; }
+  function flowCheck(key, ok, text) {   // a checklist row: a tick, and words that say the same
+    var li = els.sfChecks.querySelector('[data-key="' + key + '"]');
+    li.classList.toggle('ok', ok);
+    li.querySelector('.sf-state').textContent = ok ? 'done: ' : 'not yet: ';
+    var t = li.querySelector('.sf-text'); if (t.textContent !== text) t.textContent = text;
+  }
+  var FLOW_ZONE = [{ x: 0.15, y: 0.1 }, { x: 0.85, y: 0.1 }, { x: 0.85, y: 0.9 }, { x: 0.15, y: 0.9 }];   // the paper's place, in the desk picture
+  function flowAlignState(camOk, lid, m) {   // DeskVision.createAlign's state (#148), or the same shape from the start screen's checks
+    var light = m ? { mean: m.mean, level: m.mean < 50 ? 'dim' : m.mean > 200 ? 'bright' : 'good' } : { mean: null, level: '' };
+    if (FLOW.align) {
+      var fresh = HPAGE.look && Date.now() - HPAGE.lookAt < 300;
+      FLOW.align.update({ t: Date.now(), camera: camOk, angle: lid, light: light, zone: FLOW_ZONE,
+                          page: fresh ? HPAGE.look.map(function (p) { return { x: p[0], y: p[1] }; }) : null });
+      var a = FLOW.align.state();
+      return Object.assign({ light: light, paper: { accepted: a.checks && a.checks.paper, conf: a.checks && a.checks.paper ? 1 : 0 } }, a);
+    }
+    var has = lid != null, angleOk = !has || lid <= 100, accepted = camOk && HPAGE.state !== 'none', paperOk = camOk && HPAGE.state === 'found';
+    var cov = paperOk ? 1 : HPAGE.state === 'outside' ? 0.4 : 0;
+    return { checks: { camera: camOk, angle: angleOk, paper: paperOk }, angle: lid, angleText: has ? Math.round(lid) + '°' : '',
+             hint: !has ? 'Screen angle unavailable' : Math.abs(lid - 90) <= 5 ? 'Good angle' : lid > 90 ? 'Tilt toward you a little' : 'Tilt back a little',
+             angleProgress: has ? lidQuality(lid) : 1, coverage: cov,   // distanceCm: the camera's height over the desk, 19.5 cm up the screen
+             distanceCm: has ? 19.5 * Math.abs(Math.sin(lid * Math.PI / 180)) : null,
+             locked: FLOW.f && FLOW.f.state().phase === 'locked', paper: { accepted: accepted, conf: accepted ? Math.min(1, HPAGE.hits / 3) || 1 : 0 }, light: light };
+  }
+  function renderFlow(s) {
+    if (!HOME.open || !FLOW.f) return;
+    var lid = s && s.lid != null ? s.lid : null;
+    LID.lid = lid;
+    var m = homeMeasure(), camOk = !!m && m.mean >= 12;
+    if (camOk) { if (!FLOW.scanAt) FLOW.scanAt = Date.now(); flowDispatch('camera-ok'); }
+    if (!HOME.open) return;
+    var st = flowAlignState(camOk, lid, m), ck = st.checks || {};
+    FLOW.all = !!(ck.camera && ck.angle && ck.paper);
+    var v = AlignView.model(st);
+    v.checklist.forEach(function (c) { flowCheck(c.key, c.ok, c.text); });
+    els.sfAngle.textContent = v.angleText; els.sfHint.textContent = v.hint;
+    els.sfMeterFill.style.width = Math.max(lid == null ? 0 : 4, v.meter.now) + '%'; els.sfMeterFill.style.background = lidColor(v.meter.now / 100);
+    els.sfMeter.setAttribute('aria-valuenow', String(v.meter.now)); els.sfMeter.setAttribute('aria-valuetext', v.meter.text);
+    var hud = v.hud.map(function (r) { return '<li><b>' + escapeHtml(r.label) + '</b> ' + escapeHtml(r.text) + '</li>'; }).join('');
+    if (els.sfHud.innerHTML !== hud) els.sfHud.innerHTML = hud;
+    if (FLOW.label !== v.ariaLabel) { FLOW.label = v.ariaLabel; els.sfScene.setAttribute('aria-label', v.ariaLabel); }
+    if (FLOW.scene) FLOW.scene.set({ angle: lid == null ? 90 : lid });
+    els.sfStart.disabled = !FLOW.all;
+    var paperOk = !!ck.paper && HPAGE.state === 'found';
     HOMEK.target = paperOk ? clamp(HPAGE.uv.reduce(function (r, p) { return Math.max(r, 2 * Math.abs(p[0] - 0.5), 2 * Math.abs(p[1] - 0.5)); }, 0) + 0.12, 0.3, 1) : 1;
     if (!HOMEK.raf) HOMEK.raf = requestAnimationFrame(homeTick);
+    if (st.locked && FLOW.align) flowDispatch('align-locked');
+    if (HOME.open) flowPaint();
   }
   var SETUP = { open: false, done: false, warp: true, steadySince: 0, last: null, manual: null, drag: null, quality: 0, liveHint: '', liveCount: 0, sample: null, sctx: null, sampledAt: 0, light: null };
   function cornersOf(s) { return SETUP.manual || (s && s.page && s.corners) || null; }
@@ -733,19 +810,19 @@
     els.setupSkip.addEventListener('click', function () { closeSetup(false); });
     els.setupBtn.addEventListener('click', function () { openSetup(); });
     els.homeBtn.addEventListener('click', function () { openHome(false); });
-    els.homeStart.addEventListener('click', function () { closeHome(); });
-    document.getElementById('homeAnyway').addEventListener('click', function () { closeHome(); });
-    document.addEventListener('keydown', function (e) {   // Return starts scanning once all three checks are green
-      if (!HOME.open || e.key !== 'Enter' || e.repeat || els.homeStart.disabled || e.metaKey || e.ctrlKey || e.altKey) return;
+    els.sfSkip.addEventListener('click', function () { flowDispatch('skip'); });
+    els.sfAnyway.addEventListener('click', function () { flowDispatch('start-anyway'); });
+    els.sfStart.addEventListener('click', function () { flowDispatch('enter'); });
+    document.addEventListener('keydown', function (e) {   // Return starts scanning once every check passes (the flow decides)
+      if (!HOME.open || e.key !== 'Enter' || e.repeat || e.metaKey || e.ctrlKey || e.altKey) return;
       var tag = (e.target.tagName || '').toLowerCase();
       if (tag === 'button' || tag === 'input' || tag === 'select' || tag === 'textarea' || tag === 'a') return;   // they handle Return themselves
-      e.preventDefault(); closeHome();
+      e.preventDefault(); flowDispatch('enter');
     });
-    els.home.addEventListener('wheel', function (e) { e.stopPropagation(); }, { passive: true });   // the set-up screen scrolls; no zooming under it
-    initHomeLid();
+    els.setupFlow.addEventListener('wheel', function (e) { e.stopPropagation(); }, { passive: true });   // the set-up screen scrolls; no zooming under it
     els.liveHintBtn.addEventListener('click', function () { openSetup(); });
     els.setup.addEventListener('wheel', function (e) { e.stopPropagation(); }, { passive: true });   // no zooming under the outline
-    window.addEventListener('resize', function () { if (SETUP.open) renderSetup(CAM.status); if (HOME.open) renderHome(CAM.status); });
+    window.addEventListener('resize', function () { if (SETUP.open) renderSetup(CAM.status); if (HOME.open) renderFlow(CAM.status); });
     $$('.setup-handle', els.setup).forEach(function (h) {
       var i = Number(h.dataset.i);
       h.addEventListener('pointerdown', function (e) {
@@ -3666,7 +3743,7 @@
     if (desktop) desktop.getSettings().then(function (st) { state.source = st.capture || 'camera'; CAM.device = st.camera || ''; startSource(); }).catch(function () { startSource(); });
     else startSource();
     // Test hook: feed frames from a canvas or image when there is no Desk View (dev server in a browser).
-    window.__cs = { feed: function (src) { state.running = true; takeFrame(src); }, state: state, cam: CAM, setFit: setFit, SETUP: SETUP, HOME: HOME, LIVE: LIVE, GATE: GATE, TR: TR, PHASE: PHASE, HOMEK: HOMEK, openHome: openHome, closeHome: closeHome, renderHome: renderHome, openSetup: openSetup, closeSetup: closeSetup, status: function (s) { CAM.status = s; renderSetup(s); liveHints(s); }, scanNow: function () { return scan({ live: true, thumb: thumbOf() }); }, LV: LV, TR: TR, describe: describe, setWords: setWords, renderPng: function () { var d = Schematic.render(state.circuit); return svgToPng(d.svg, d.width, d.height, 2, state.description && els.descInPng.checked ? notesText() : ''); }, ask: function (t) { els.askInput.value = t; askAI(); }, richText: richText, plainMath: plainMath };
+    window.__cs = { feed: function (src) { state.running = true; takeFrame(src); }, state: state, cam: CAM, setFit: setFit, SETUP: SETUP, HOME: HOME, LIVE: LIVE, GATE: GATE, TR: TR, PHASE: PHASE, HOMEK: HOMEK, openHome: openHome, closeHome: closeHome, renderFlow: renderFlow, FLOW: FLOW, flow: flowDispatch, openSetup: openSetup, closeSetup: closeSetup, status: function (s) { CAM.status = s; renderSetup(s); liveHints(s); }, scanNow: function () { return scan({ live: true, thumb: thumbOf() }); }, LV: LV, TR: TR, describe: describe, setWords: setWords, renderPng: function () { var d = Schematic.render(state.circuit); return svgToPng(d.svg, d.width, d.height, 2, state.description && els.descInPng.checked ? notesText() : ''); }, ask: function (t) { els.askInput.value = t; askAI(); }, richText: richText, plainMath: plainMath };
   }
 
   document.addEventListener('DOMContentLoaded', init);

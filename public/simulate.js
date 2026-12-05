@@ -60,6 +60,15 @@
     }
   }
 
+  // A transistor's current gain: the number right after β, beta or hFE (any case, then an optional = or :), wherever
+  // it is in the label, so the part number ("BC547 hFE=300") is never read as the gain. 100 when there is none, or
+  // when it is not a positive number.
+  function gainOf(text) {
+    var m = /(?:β|beta|hfe)\s*[=:]?\s*([+-]?\d*\.?\d+(?:e[+-]?\d+)?)/i.exec(String(text == null ? '' : text));
+    var b = m ? parseFloat(m[1]) : NaN;
+    return isFinite(b) && b > 0 ? b : 100;
+  }
+
   var SI = [[1e9, 'G'], [1e6, 'M'], [1e3, 'k'], [1, ''], [1e-3, 'm'], [1e-6, 'µ'], [1e-9, 'n'], [1e-12, 'p']];
   function format(v, unit) {
     if (v == null || !isFinite(v)) return '—';
@@ -234,7 +243,7 @@
         }
         case 'npn': case 'pnp':
           if (!assumptions.some(function (s) { return /^Transistors/.test(s); })) assumptions.push('Transistors: β = 100, I_S = 10 fA');
-          els.push({ kind: 'Q', id: p.id, pnp: t === 'pnp', nodes: [pin(p, 'c'), pin(p, 'b'), pin(p, 'e')], pins: ['c', 'b', 'e'], beta: parseValue(p.value, '$') && /β|beta|hfe/i.test(p.value) ? parseValue(p.value) : 100, is: 1e-14 });
+          els.push({ kind: 'Q', id: p.id, pnp: t === 'pnp', nodes: [pin(p, 'c'), pin(p, 'b'), pin(p, 'e')], pins: ['c', 'b', 'e'], beta: gainOf(p.value), is: 1e-14 });
           break;
         case 'nmos': case 'pmos': {
           if (!assumptions.some(function (s) { return /^MOSFETs/.test(s); })) assumptions.push('MOSFETs: square law, V_t = 1 V, k′ = 200 µA/V² × W/L (W/L = 10 unless written)');

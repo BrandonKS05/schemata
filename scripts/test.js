@@ -5,6 +5,8 @@
 //   2. On macOS with swiftc: builds build/deskview if it is missing or older than native/deskview.swift, then
 //      `deskview selftest` and `deskview seentest` on tests/fixtures/desk-page.jpg (a drawn sheet on a desk, no
 //      people), which must find the page. Elsewhere (Linux CI) these are skipped, with a message saying so.
+//   3. The SPICE export through ngspice (scripts/ngspice-check.js): skipped with one line when ngspice is not
+//      installed; CI always runs it (.github/workflows/ngspice.yml).
 // Nothing is installed or launched, and no app opens.
 const { spawnSync } = require('child_process');
 const fs = require('fs');
@@ -55,6 +57,10 @@ if (!hasSwift) {
       page ? 'pageConf ' + msg.pageConf.toFixed(2) + ', centre ' + cx.toFixed(2) + ',' + cy.toFixed(2) : 'no page in: ' + (seen.stdout || seen.stderr).trim().slice(0, 200));
   }
 }
+
+// 3. The SPICE export, checked by ngspice against solve()
+const ng = run(process.execPath, [path.join(__dirname, 'ngspice-check.js')], { stdio: 'inherit' });
+if (ng.status !== 0) failed++;
 
 console.log(failed ? failed + ' check(s) failed' : 'all checks passed');
 process.exit(failed ? 1 : 0);

@@ -1,0 +1,38 @@
+name: SPICE export (ngspice)
+
+# Runs the SPICE decks the app exports through a real simulator: scripts/ngspice-check.js exports a divider, an LED, a
+# zener and a rail-limited op-amp with toSpice, runs each through `ngspice -b` (.op) and compares every node with the
+# app's own solve() (within 2% or 10 mV). Any ngspice error, convergence failure or missing node fails the job (#178).
+# ngspice comes from Ubuntu's apt; nothing else is installed and the job only reads the repository.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ngspice-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  ngspice:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install ngspice
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q --no-install-recommends ngspice
+          ngspice -v | head -n 2
+      - name: Compare the exported decks with solve()
+        env:
+          NGSPICE: ngspice
+        run: node scripts/ngspice-check.js

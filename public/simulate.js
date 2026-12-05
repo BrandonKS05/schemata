@@ -373,6 +373,21 @@
     return seen;
   }
 
+  // Is there a DC path from net `a` to net `b` through anything but open parts, leaving out the element `skip`?
+  function dcPath(net, a, b, skip) {
+    var adj = net.nets.map(function () { return []; });
+    net.els.forEach(function (e) {
+      if (e === skip || e.kind === 'C' || e.kind === 'meter' || e.kind === 'open') return;
+      var n = e.nodes.slice();
+      if (e.kind === 'E') n = [n[0], 0];
+      if (e.kind === 'M') n = [n[0], n[2]];
+      for (var i = 1; i < n.length; i++) { adj[n[0]].push(n[i]); adj[n[i]].push(n[0]); }
+    });
+    var seen = {}, stack = [a];
+    while (stack.length) { var k = stack.pop(); if (k === b) return true; if (seen[k]) continue; seen[k] = true; adj[k].forEach(function (m) { stack.push(m); }); }
+    return false;
+  }
+
   // When there is no DC solution, the two common reasons by name: a voltage source (a battery, a supply, or a part
   // treated as 0 V such as an ammeter or a closed switch) whose two ends are on the same net, or two of them across
   // the same pair of nets. Either leaves the equations with no single answer. '' when neither is the cause.
@@ -477,6 +492,9 @@
         if (r.i > 0.03) warnings.push(e.id + ' carries ' + format(r.i, 'A') + ': most LEDs are rated for 20–30 mA');
         if (r.v < -5) warnings.push(e.id + ' is reverse biased by ' + format(-r.v, 'V') + ': LEDs only stand about 5 V in reverse');
       }
+      // a current source whose current has no way back (an open pin, an open switch in its loop): the solver only finds
+      // an answer through the tiny leak to ground, at an absurd voltage
+      if (e.kind === 'I' && e.i && !dcPath(net, e.nodes[0], e.nodes[1], e)) warnings.push(e.id + ' has nowhere to send its current: its loop is open (an unconnected pin or an open switch), so its voltage is meaningless');
       if (e.kind === 'V' && e.source && Math.abs(e._i) > 2) warnings.push(e.id + ' delivers ' + format(Math.abs(e._i), 'A') + ': is it shorted?');
       if (e.kind === 'R' && e.part === 'b' && Math.abs(r.p) > 0.25) warnings.push(e.id + ' dissipates ' + format(Math.abs(r.p), 'W') + ', more than a small potentiometer can take');
     });

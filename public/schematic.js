@@ -324,8 +324,9 @@
       if (typeof ref !== 'string') return null;
       var t = ref.trim(), comp = null, pin = null;
       for (var k = t.length; k > 0 && !pin; k = t.lastIndexOf('.', k - 1)) {
-        comp = partNamed(t.slice(0, k));
-        pin = comp ? resolvePin(comp.type, k < t.length ? t.slice(k + 1).trim() : undefined) : null;
+        var after = k < t.length ? t.slice(k + 1).trim() : undefined;   // "R1." names no pin: skipped, as before
+        comp = after === '' ? null : partNamed(t.slice(0, k));
+        pin = comp ? resolvePin(comp.type, after) : null;
       }
       if (!pin) return null;
       var local = PINS[comp.type][pin], r = rot(local, comp.rotation);

@@ -10,6 +10,7 @@
 //   applyTeam(readmeText, markdown) -> readmeText with the text between <!-- team:start --> and <!-- team:end --> replaced; throws if
 //     a marker is missing; applying the same markdown twice gives the same text.
 //   decideTeamPr({ changed, existingPr, headSubject }) -> { action: 'none' | 'create' | 'update', branch, title, labels }
+//     A headSubject starting with the stats PR's own title means its merge triggered the run: action 'none'.
 //     (existingPr: number of the open team-stats PR or null; headSubject: the subject of the commit that triggered the run).
 'use strict';
 const assert = require('node:assert/strict');
@@ -129,19 +130,20 @@ test('decideTeamPr: changed with a PR already open updates that one, never a sec
 });
 
 test('decideTeamPr: the stats PR merging does not start another (no loop)', () => {
-  for (const s of ['README: team stats (#31)', 'README: team stats', 'README: team stats (#31) [skip ci]']) {
+  for (const s of ['README: team stats (#31)', 'README: team stats']) {
     assert.equal(decideTeamPr({ changed: true, existingPr: null, headSubject: s }).action, 'none', s);
   }
 });
 
-test('the workflow runs on push to main and by hand, never pushes to main, and carries [skip ci]', () => {
+test('the workflow runs on push to main and by hand, never pushes to main, opens or updates a PR, and has no [skip ci]', () => {
   const dir = path.join(root, '.github', 'workflows');
   const f = fs.readdirSync(dir).find(n => /team/i.test(n) || fs.readFileSync(path.join(dir, n), 'utf8').includes('team-stats'));
   assert.ok(f, 'a workflow for the team section exists');
   const yml = fs.readFileSync(path.join(dir, f), 'utf8');
   assert.ok(/workflow_dispatch/.test(yml));
   assert.ok(/push:\s*\n\s*branches:\s*\[?\s*main/.test(yml), 'on push to main');
-  assert.ok(yml.includes('[skip ci]'));
+  assert.ok(!yml.includes('[skip ci]'), 'the stats PR needs CI to run, or automerge never fires');
+  assert.ok(/gh pr (create|edit)|pulls/.test(yml), 'it creates or updates a PR (gh pr create/edit or the API)');
   assert.ok(yml.includes('team-stats'));
   assert.ok(/scripts\/team\.js/.test(yml) && /scripts\/team-pr\.js/.test(yml), 'the workflow calls the scripts');
   assert.ok(!/git push[^\n]*(origin\s+)?(HEAD:)?(refs\/heads\/)?main\b/.test(yml), 'no direct push to main');

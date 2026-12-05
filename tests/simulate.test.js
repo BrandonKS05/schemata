@@ -905,6 +905,60 @@ test('the SPICE export of the 741 amp is the same deck as with the named pins', 
   assert.match(deck, /^XU1 \S+ \S+ \S+ \S+ \S+ IDEAL_OPAMP/m, 'the X line carries all five nodes');
 });
 
+// ---- battery type labels (#217) ----
+const cell = (label, type = 'battery') => run({
+  components: [c('V1', type, 10, 30, label, 90), c('R1', 'resistor', 30, 10, '1k'), c('G', 'ground', 30, 60)],
+  wires: [w('V1.1', 'R1.1'), w('R1.2', 'G.1'), w('V1.2', 'G.1')],
+});
+const volts = (label, type) => { const r = cell(label, type); assert.ok(r.ok, label + ': ' + r.error); return { v: r.parts.R1.i * 1000, notes: r.assumptions.filter(a => /^V1:/.test(a)) }; };
+
+test('known cell labels read as their voltage, with a note (#217)', () => {
+  for (const [label, want] of [['AA', 1.5], ['AAA', 1.5], ['C', 1.5], ['D', 1.5], ['LR44', 1.5], ['PP3', 9], ['CR2032', 3], ['CR2025', 3], ['CR2016', 3], ['18650', 3.7], ['aa', 1.5], ['pp3', 9]]) {
+    const { v, notes } = volts(label);
+    near(v, want, 1e-6, label);
+    assert.ok(notes.length >= 1, `${label}: needs an assumption note`);
+  }
+});
+
+test('"2xAA" and "4×AA" multiply the cell voltage (#217)', () => {
+  for (const [label, want] of [['2xAA', 3], ['2x AA', 3], ['4×AA', 6], ['4 x AAA', 6], ['3xLR44', 4.5], ['2X AA', 3]]) {
+    const { v, notes } = volts(label);
+    near(v, want, 1e-6, label);
+    assert.ok(notes.length >= 1, label + ': note');
+  }
+});
+
+test('the same labels work on a voltage source symbol (#217)', () => {
+  near(volts('CR2032', 'voltage_source').v, 3, 1e-6, 'CR2032');
+  near(volts('2xAA', 'voltage_source').v, 3, 1e-6, '2xAA');
+});
+
+test('digits glued to letters are a model number, not volts, for an unknown cell (#217)', () => {
+  for (const label of ['XY44', 'LM358', 'ABC123']) {
+    const { v, notes } = volts(label);
+    assert.ok(v < 100, `${label} read as ${v} V`);
+    assert.ok(notes.length >= 1, label + ': a note');
+  }
+  near(volts('XY44').v, 9, 1e-6, 'falls back to the 9 V default');
+});
+
+test('a value with no volts and no known cell keeps the 9 V fallback with a note (#217 guard)', () => {
+  for (const label of ['hello', '']) {
+    const { v, notes } = volts(label);
+    near(v, 9, 1e-6, JSON.stringify(label));
+    assert.ok(notes.length >= 1, label + ': note');
+  }
+});
+
+test('plain voltages are unchanged and need no note: 9V, 9 V, 3.3V, 12 V, 1.5, 4.5V (#217 guard)', () => {
+  for (const [label, want] of [['9V', 9], ['9 V', 9], ['3.3V', 3.3], ['12 V', 12], ['1.5', 1.5], ['4.5V', 4.5], ['-5V', -5], ['500mV', 0.5]]) {
+    const { v, notes } = volts(label);
+    near(v, want, 1e-6, label);
+    assert.deepEqual(notes, [], label + ' should not get a note');
+  }
+});
+
+
 // ---- supply rails named GND, COM, V-, VCC ... (#212) ----
 // A rail symbol is a supply with a value: a number is its voltage; GND, AGND, DGND, GROUND, COM and VSS are 0 V and the
 // reference; V-, VEE and VNEG are negative rails; any other name is only a label on a net that already has a source or ground.

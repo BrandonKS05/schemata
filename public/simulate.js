@@ -490,10 +490,21 @@
     var pinI = {}, parts = {};
     function into(id, p, i) { pinI[id + '.' + p] = (pinI[id + '.' + p] || 0) + i; }
     sol.branches.forEach(function (e, k) { e._i = sol.Ib[k]; });
+    // The GMIN leak: every net leaks GMIN x |V| to ground, so in an open loop a resistor or source "carries" picoamps
+    // that are only the leak. A current under ten times the whole leak (and under 1 nA) is read as 0, and so is the
+    // voltage it makes across a resistor. Diodes and transistors keep theirs: their leakage is real and worth showing.
+    var leak = 0;
+    for (var k = 1; k < V.length; k++) leak += Math.abs(V[k]);
+    leak = Math.min(1e-9, 10 * GMIN * leak);
     net.els.forEach(function (e) {
       var n = e.nodes, i = 0;
-      if (e.kind === 'R') { i = (V[n[0]] - V[n[1]]) / e.r; into(e.id, e.pins[0], i); into(e.id, e.pins[1], -i); }
-      else if (e.kind === 'V') { i = e._i; into(e.id, e.pins[0], i); if (e.pins[1]) into(e.id, e.pins[1], -i); }
+      e._leak = false;
+      if (e.kind === 'R') {
+        i = (V[n[0]] - V[n[1]]) / e.r;
+        if (Math.abs(i) < leak) { i = 0; e._leak = true; }
+        into(e.id, e.pins[0], i); into(e.id, e.pins[1], -i);
+      }
+      else if (e.kind === 'V') { i = Math.abs(e._i) < leak ? 0 : e._i; into(e.id, e.pins[0], i); if (e.pins[1]) into(e.id, e.pins[1], -i); }
       else if (e.kind === 'I') { i = e.i; into(e.id, '1', i); into(e.id, '2', -i); }
       else if (e.kind === 'E') { into(e.id, 'out', e._i); into(e.id, 'inp', 0); into(e.id, 'inn', 0); }
       else if (e.kind === 'D' || e.kind === 'Q' || e.kind === 'M') { var I = deviceCurrents(e, V); e.pins.forEach(function (p, k) { into(e.id, p, I[k]); }); }
@@ -526,7 +537,7 @@
         if (e.sat) warnings.push(e.id + ' is saturated at its ' + (e.sat > 0 ? '+' : '−') + ' rail (' + format(V[n[0]], 'V') + '): the circuit asks for more than the supply can give');
         else if (top == null && bot == null && Math.abs(V[n[0]]) > 15) warnings.push(e.id + ' output is ' + format(V[n[0]], 'V') + ': a real op-amp would saturate near its supply (draw its supply pins to simulate that)');
       } else {
-        var v = e.kind === 'V' && e.rail ? V[n[0]] : V[n[0]] - V[n[1]];
+        var v = e.kind === 'V' && e.rail ? V[n[0]] : e._leak ? 0 : V[n[0]] - V[n[1]];   // a resistor with only the leak through it
         var i = pinI[e.id + '.' + e.pins[0]] || 0;
         if (e.part === 'b') { r.v2 = v; r.i2 = i; r.p = (r.p || 0) + v * i; return; }
         r.v = v; r.i = i; r.p = (r.p || 0) + v * i;

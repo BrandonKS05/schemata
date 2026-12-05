@@ -41,6 +41,10 @@
     op_amp: 'opamp', operational_amplifier: 'opamp', polarized_capacitor: 'capacitor_polarized', capacitor_polarised: 'capacitor_polarized',
     polarised_capacitor: 'capacitor_polarized', electrolytic_capacitor: 'capacitor_polarized', pot: 'potentiometer', bulb: 'lamp',
     dc_source: 'voltage_source', dc_voltage_source: 'voltage_source', ac_voltage_source: 'ac_source', zener_diode: 'zener', light_emitting_diode: 'led',
+    // long names for common parts (#248)
+    npn_transistor: 'npn', pnp_transistor: 'pnp', gnd: 'ground', earth: 'ground', variable_resistor: 'potentiometer',
+    schottky: 'diode', schottky_diode: 'diode', push_button: 'switch', pushbutton: 'switch',
+    n_channel_mosfet: 'nmos', p_channel_mosfet: 'pmos',
   };
   // Every lookup by a name that came from a drawing goes through has(): a plain `map[name]` also finds what every object
   // inherits, so a part typed "constructor", "toString" or "__proto__" (or a pin named so) would be taken as known.
@@ -60,7 +64,9 @@
     pnp: { '1': 'b', '2': 'c', '3': 'e', base: 'b', collector: 'c', emitter: 'e' },
     nmos: { '1': 'g', '2': 'd', '3': 's', gate: 'g', drain: 'd', source: 's' },
     pmos: { '1': 'g', '2': 'd', '3': 's', gate: 'g', drain: 'd', source: 's' },
-    potentiometer: { '3': 'w', wiper: 'w', tap: 'w' },
+    // a pot's ends as printed: A / CCW is pin 1 (the end the wiper reaches turned fully counter-clockwise), B / CW is
+    // pin 2, W / wiper / tap the wiper (the usual A-W-B and CCW-W-CW labels)
+    potentiometer: { '3': 'w', wiper: 'w', tap: 'w', a: '1', ccw: '1', b: '2', cw: '2' },
   };
   var GENERIC_ALIASES = { '+': '1', '-': '2', '−': '2', a: '1', k: '2', anode: '1', cathode: '2', pos: '1', neg: '2', positive: '1', negative: '2', left: '1', right: '2', in: '1', out: '2', p: '1', n: '2' };
 
@@ -291,6 +297,8 @@
       var id = String(raw.id || ('X' + (i + 1)));
       var type = canonType(raw.type), c = { id: id, type: has(PINS, type) ? type : 'other', value: raw.value == null ? '' : String(raw.value), x: num(raw.x, 50), y: num(raw.y, 50), rotation: normRot(raw.rotation), notes: raw.notes || '' };
       if (!has(PINS, type) && raw.type) c.value = c.value || String(raw.type);
+      // a part with no symbol here (a JFET, a transformer) is drawn as a box; say so once, by the type as written
+      if (!has(PINS, type) && typeof raw.type === 'string' && raw.type.trim() && raw.type.trim().toLowerCase() !== 'other') problems.push('unsupported part: ' + raw.type.trim());
       if (opts.exportGeometry) {
         if (Object.prototype.hasOwnProperty.call(byId, id.toLowerCase())) exportWarnings.push('Duplicate component ID: ' + id);
         if (!has(PINS, type) && raw.type) exportWarnings.push('Unknown component type for ' + id + ': ' + raw.type);
@@ -314,7 +322,7 @@
       return { comp: comp, pin: pin, key: comp.id + '.' + pin, x: comp.x + r.x, y: comp.y + r.y, d: rotDir(local.d, comp.rotation) };
     }
 
-    var polylines = [], wireEnds = [];
+    var polylines = [], wireEnds = [], joined = {};
     wires.forEach(function (w, i) {
       var a = endpoint(w && w.from), b = endpoint(w && w.to);
       if (!a || !b) {
@@ -322,6 +330,11 @@
         return;
       }
       if (a.key === b.key) return;
+      // the same two pins joined again (the model often lists a wire both ways, "V1.1 -> R1.1" and "R1.1 -> V1.1"):
+      // one wire, so it is drawn, counted and dotted once
+      var pair = a.key < b.key ? a.key + '|' + b.key : b.key + '|' + a.key;
+      if (Object.prototype.hasOwnProperty.call(joined, pair)) return;
+      joined[pair] = true;
       [a, b].forEach(function (e) {
         (used[e.comp.id] = used[e.comp.id] || Object.create(null))[e.pin] = true;
         counts[e.key] = (counts[e.key] || 0) + 1;
@@ -444,7 +457,9 @@
           var fs = labelSize(l);
           return { x: +l.x, y: +l.y + fs * 0.35, text: String(l.text), size: fs, anchor: 'middle', bold: num(l.size, 1) >= 1.5 };
         }),
-        warnings: exportWarnings.concat(problems),
+        // the export names an unknown type itself ("Unknown component type for X1: ..."), so render's "unsupported
+        // part" line for the same part is not said twice
+        warnings: exportWarnings.concat(problems.filter(function (p) { return !/^unsupported part: /.test(p); })),
       };
     }
     return result;

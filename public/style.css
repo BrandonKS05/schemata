@@ -34,6 +34,8 @@
   --danger: #B0442E; --danger-rgb: 176,68,46;
   --ok: #5E8A3C; --ok-rgb: 94,138,60;   /* green dark enough for marks on cream */
   --warn: #A8701A; --warn-rgb: 168,112,26;
+  --warn-text: #875611;    /* amber text for warnings and "to check" notes, 5 to 1 on cream (#223) */
+  --warn-text-2: #8A5A12;  /* its label ("Check on the paper"), a touch lighter, 4.7 to 1 */
   --radius: 12px;
   --sat: env(safe-area-inset-top, 0px);
   --sab: env(safe-area-inset-bottom, 0px);
@@ -47,6 +49,7 @@
   --accent-hover: #93735A; --accent-light: var(--brown-light); --accent-glow: #D2AD85; --glow-rgb: 210,173,133;
   --shutter: var(--cream); --danger: #E58468; --danger-rgb: 229,132,104;
   --ok: var(--green); --ok-rgb: var(--green-rgb); --warn: var(--amber); --warn-rgb: var(--amber-rgb);
+  --warn-text: #F2C27F; --warn-text-2: #E9B45E;
 } }
 .theme-dark {
   color-scheme: dark;
@@ -56,6 +59,7 @@
   --accent-hover: #93735A; --accent-light: var(--brown-light); --accent-glow: #D2AD85; --glow-rgb: 210,173,133;
   --shutter: var(--cream); --danger: #E58468; --danger-rgb: 229,132,104;
   --ok: var(--green); --ok-rgb: var(--green-rgb); --warn: var(--amber); --warn-rgb: var(--amber-rgb);
+  --warn-text: #F2C27F; --warn-text-2: #E9B45E;
   color: var(--text);
 }
 * { box-sizing: border-box; }
@@ -206,7 +210,7 @@ main { max-width: 1400px; margin: 0 auto; padding: 16px 18px 0; display: grid; g
 .btn.primary:hover { background: var(--accent-hover); }
 .btn.small { padding: 6px 10px; font-size: 12.5px; }
 .btn.danger { color: var(--danger); }
-.btn:disabled { opacity: .45; cursor: not-allowed; }
+.btn:disabled { opacity: .62; cursor: not-allowed; }   /* still 3.5:1 in light (#223) */
 
 /* schematic panel */
 .result-h { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; padding: 12px 14px; border-bottom: 1px solid var(--line); }
@@ -342,7 +346,7 @@ main { max-width: 1400px; margin: 0 auto; padding: 16px 18px 0; display: grid; g
 .sim-controls label { display: flex; align-items: center; gap: 6px; color: var(--muted); }
 .sim-controls input[type=range] { width: 120px; accent-color: var(--accent-light); }
 .sim-error { color: var(--danger); }
-.sim-warn { margin: 4px 0 8px; padding-left: 18px; color: #f2b233; }
+.sim-warn { margin: 4px 0 8px; padding-left: 18px; color: var(--warn-text); }
 .sim-table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
 .sim-table th { text-align: left; color: var(--muted); font-weight: 500; padding: 3px 6px; border-bottom: 1px solid var(--line2); }
 .sim-table td { padding: 3px 6px; border-bottom: 1px solid var(--line); font-family: ui-monospace, "SF Mono", Menlo, monospace; font-size: 12px; }
@@ -365,7 +369,7 @@ main { max-width: 1400px; margin: 0 auto; padding: 16px 18px 0; display: grid; g
 #simBtn[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: #fff; }
 
 /* toast */
-.toast { position: fixed; left: 50%; bottom: calc(20px + var(--sab)); transform: translateX(-50%); background: var(--espresso-2); color: var(--cream); padding: 9px 14px; border-radius: 8px; border: 1px solid var(--line2); box-shadow: 0 10px 30px rgba(0,0,0,.4); font-weight: 500; font-size: 13px; z-index: 20; max-width: 90vw; }
+.toast { position: fixed; left: 50%; bottom: calc(20px + var(--sab)); transform: translateX(-50%); background: var(--espresso-2); color: var(--cream); padding: 9px 14px; border-radius: 8px; border: 1px solid var(--line2); box-shadow: 0 10px 30px rgba(0,0,0,.4); font-weight: 500; font-size: 13px; z-index: 40; max-width: 90vw; }
 
 /* settings sheet */
 .sheet { position: fixed; inset: 0; z-index: 30; background: rgba(var(--scrim-rgb),.55); display: grid; place-items: center; padding: 16px; }
@@ -386,6 +390,8 @@ main { max-width: 1400px; margin: 0 auto; padding: 16px 18px 0; display: grid; g
 .set-h:first-of-type { margin-top: 0; }
 .key-row { display: flex; gap: 8px; margin-top: 6px; }
 .key-row input { margin-top: 0 !important; flex: 1; min-width: 0; }
+.set-alert { margin: 0 0 10px; font-size: 12.5px; padding: 7px 10px; border-radius: 8px; color: var(--danger); background: rgba(var(--danger-rgb),.08); border: 1px solid rgba(var(--danger-rgb),.35); }
+.set-alert[hidden] { display: none; }
 .key-test { margin: -4px 0 12px; font-size: 12.5px; padding: 7px 10px; border-radius: 8px; background: var(--bg); border: 1px solid var(--line2); }
 .key-test.ok { color: #6fcf8f; border-color: rgba(111,207,143,.35); }
 .key-test.bad { color: var(--danger); border-color: rgba(239,107,107,.35); }
@@ -462,7 +468,7 @@ main { max-width: 1400px; margin: 0 auto; padding: 16px 18px 0; display: grid; g
    most of the window and the camera stays beside it, small. It only grows back with Start over. */
 main.phased { max-width: none; transition: grid-template-columns .9s cubic-bezier(.3,.8,.2,1), gap .9s; }
 main.phase-scan { grid-template-columns: minmax(0, 1fr) minmax(0, 0fr); gap: 0; }
-main.phase-scan .result { opacity: 0; pointer-events: none; border-width: 0; }
+main.phase-scan .result { opacity: 0; pointer-events: none; border-width: 0; visibility: hidden; }   /* hidden from Tab and screen readers too (#221) */
 main.phase-scan .viewfinder { aspect-ratio: auto; height: calc(100vh - var(--chrome-h) - var(--sat, 0px) - 16px - 86px); min-height: 320px; }
 main.phase-scan .controls .help { display: none; }
 main.phase-scan .controls { justify-content: center; }
@@ -694,21 +700,26 @@ main.phase-scan .viewfinder.sflow-open { height: auto; min-height: 0; }   /* the
 main.phase-trace .phase-badge, main.phase-trace .vf-zoom { display: none !important; }
 /* a part the model could not read for sure: amber, with what to check, until it is checked */
 .tag.unsure { --hud: #f0a443; }
-.tag.unsure .lab .role { color: #ffc77d; }
+.tag.unsure .lab .role { color: var(--warn-text); }
 .tag.unsure .lab .role::before { content: '? '; font-weight: 700; }
 .paper svg g.lbl.unsure text { fill: #b4601a; }
 .paper svg g.lbl.unsure tspan.q { font-weight: 700; }
-.insp-unsure { display: inline-flex; align-items: center; gap: 8px; padding: 3px 4px 3px 9px; border-radius: 6px; background: rgba(240,164,67,.14); border: 1px solid rgba(240,164,67,.45); color: #f6c27f; font-size: 12px; }
+.insp-unsure { display: inline-flex; align-items: center; gap: 8px; padding: 3px 4px 3px 9px; border-radius: 6px; background: rgba(240,164,67,.14); border: 1px solid rgba(240,164,67,.45); color: var(--warn-text); font-size: 12px; }
 .insp-unsure[hidden] { display: none; }
-.insp-unsure > span::before { content: 'Check on the paper: '; color: #d9a466; }
+.insp-unsure > span::before { content: 'Check on the paper: '; color: var(--warn-text-2); }
 .insp-unsure.ours > span::before { content: 'Check: '; }
-.rc-unsure { display: block; color: #ffc77d; font-size: 10.5px; }
+.rc-unsure { display: block; color: var(--warn-text); font-size: 10.5px; }
 /* the notes after a hand edit that changed the circuit: dimmed until they are written again */
 .desc.stale .desc-text, .desc.stale .desc-qa { opacity: .55; }
-.desc-stale { font-size: 11.5px; color: #f6c27f; margin-right: auto; margin-left: 10px; }
+.desc-stale { font-size: 11.5px; color: var(--warn-text); margin-right: auto; margin-left: 10px; }
 .desc-stale[hidden] { display: none; }
+/* a reply or read the token limit cut off: what arrived stays, with this line under it (#258) */
+.cut-note { margin: 6px 0 0; font-size: 12px; color: var(--warn-text); }
+.cut-note[hidden] { display: none; }
+.cut-note::before { content: '⚠ '; }
+.meta .cut-note { margin: 0; font-size: inherit; }
 .panel.result:has(.desc.stale) { overflow: clip; }   /* still clipped to the rounded corners, but the header below can stick */
-.desc.stale .desc-h { position: sticky; top: calc(48px + var(--sat));   /* under the sticky top bar */ z-index: 2; background: rgba(30,26,22,.97); box-shadow: 0 6px 12px -8px rgba(0,0,0,.6); }
+.desc.stale .desc-h { position: sticky; top: calc(48px + var(--sat));   /* under the sticky top bar */ z-index: 2; background: var(--panel); box-shadow: 0 6px 12px -8px rgba(var(--scrim-rgb),.45); }
 /* a part named in the notes or the chat: points at the part on the schematic */
 .pref { cursor: pointer; border-bottom: 1px dotted rgba(var(--accent-rgb),.75); border-radius: 2px; transition: background .15s; }
 .pref:hover { background: rgba(var(--accent-rgb),.22); border-bottom-style: solid; }
@@ -716,7 +727,7 @@ main.phase-trace .phase-badge, main.phase-trace .vf-zoom { display: none !import
 .paper g.comp.ref-hl polygon { fill: var(--accent-ink) !important; stroke: var(--accent-ink) !important; }
 .paper g.lbl.ref-hl text { fill: var(--accent-ink) !important; }
 .paper g.comp.ref-hl { filter: drop-shadow(0 0 3px rgba(var(--accent-rgb),.55)); }
-.to-check { font: inherit; color: #f6c27f; background: rgba(240,164,67,.12); border: 1px solid rgba(240,164,67,.4); border-radius: 999px; padding: 0 7px; cursor: pointer; }
+.to-check { font: inherit; color: var(--warn-text); background: rgba(240,164,67,.12); border: 1px solid rgba(240,164,67,.4); border-radius: 999px; padding: 0 7px; cursor: pointer; }
 .to-check:hover { background: rgba(240,164,67,.24); }
 /* a crowded picture: the parts reached earlier show only their name and value */
 .tag.brief .lab .role { display: none; }

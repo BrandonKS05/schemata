@@ -206,3 +206,140 @@ test('a capacitor code solves like any capacitor: it is open at DC, with its vol
     assert.ok(!r.assumptions.some(a => /^C1:/.test(a)), 'no assumption for a readable code: ' + JSON.stringify(r.assumptions));
   }
 });
+
+// ---- comments stay comments; numbers keep their digits (#215) ----
+const spiceVal = (s) => {
+  const x = /^([+-]?[0-9.]+(?:e[+-]?\d+)?)(meg|g|k|m|u|n|p|f)?$/i.exec(s.trim());
+  if (!x) return NaN;
+  return Number(x[1]) * ({ meg: 1e6, g: 1e9, k: 1e3, m: 1e-3, u: 1e-6, n: 1e-9, p: 1e-12, f: 1e-15 }[(x[2] || '').toLowerCase()] || 1);
+};
+const valueOf = (deck, name) => { const l = deck.split('\n').find(x => x.toUpperCase().startsWith(name.toUpperCase() + ' ')); return l ? spiceVal(l.trim().split(/\s+/).pop()) : NaN; };
+// lines that are none of: a comment, a dot-card, an element (name, then plain tokens, optional "; note")
+const everyLineIsSpice = (deck) => deck.split(/\r\n|\r|\n/).map(l => l.trim()).filter(l => l !== '')
+  .filter(l => !(/^\*/.test(l) || /^\./.test(l) || /^[RCLVIDQMEXB][A-Za-z0-9_]*(\s+[A-Za-z0-9_.+=*()\/,-]+)+\s*(;.*)?$/.test(l)));
+
+test('a multi-line value does not put a line of its own in the deck (#215)', () => {
+  const deck = toSpice(render({
+    components: [c('V1', 'battery', 10, 30, '9 V', 90), c('R1', 'resistor', 30, 10, 'abc\ndef'), c('G', 'ground', 30, 60)],
+    wires: [w('V1.1', 'R1.1'), w('R1.2', 'G.1'), w('V1.2', 'G.1')],
+  }));
+  assert.deepEqual(everyLineIsSpice(deck), [], deck);
+  assert.ok(!/[\r]/.test(deck));
+  assert.ok(/abc\s+def/.test(deck), 'the text is kept, flattened to a space:\n' + deck);
+});
+
+test('a multi-line value with CR LF, and a multi-line id, are flattened everywhere (#215)', () => {
+  const deck = toSpice(render({
+    components: [c('V1', 'battery', 10, 30, '9 V', 90), c('R1', 'resistor', 30, 10, 'x\r\ny\rz'), c('S1\nA', 'switch', 50, 10, 'SPST'), c('G', 'ground', 30, 60)],
+    wires: [w('V1.1', 'R1.1'), w('R1.2', 'S1\nA.1'), w('S1\nA.2', 'G.1'), w('V1.2', 'G.1')],
+  }), 'T', { switches: { 'S1\nA': true } });
+  assert.deepEqual(everyLineIsSpice(deck), [], JSON.stringify(deck));
+  assert.ok(!/\r/.test(deck), 'no carriage return survives');
+});
+
+test('every line of a multi-line assumption starts with * (#215)', () => {
+  const deck = toSpice(render({
+    components: [c('V1', 'battery', 10, 30, '9 V', 90), c('R1', 'resistor', 30, 10, 'one\ntwo\nthree'), c('G', 'ground', 30, 60)],
+    wires: [w('V1.1', 'R1.1'), w('R1.2', 'G.1'), w('V1.2', 'G.1')],
+  }));
+  const body = deck.split('\n');
+  const start = body.findIndex(l => /^\* Assumed/.test(l));
+  assert.ok(start >= 0);
+  for (let i = start; i < body.length && body[i].trim() !== ''; i++) assert.ok(body[i].startsWith('*'), JSON.stringify(body[i]));
+});
+
+test('ordinary decks have only comments, elements and dot-cards (#215 guard)', () => {
+  const deck = toSpice(render(batteryAndResistor()));
+  assert.deepEqual(everyLineIsSpice(deck), []);
+});
+
+test('spiceNum keeps the digits the solver uses: 12345 ohms and 4.7e-9 F survive (#215)', () => {
+  const deck = toSpice(render({
+    components: [c('V1', 'battery', 10, 30, '9 V', 90), c('R1', 'resistor', 30, 10, '12345'), c('R2', 'resistor', 50, 10, '123456'), c('C1', 'capacitor', 70, 10, '4.7e-9'), c('R3', 'resistor', 90, 10, '4.7k'), c('R4', 'resistor', 110, 10, '1.5Meg'), c('G', 'ground', 30, 60)],
+    wires: [w('V1.1', 'R1.1'), w('R1.2', 'R2.1'), w('R2.2', 'C1.1'), w('C1.2', 'R3.1'), w('R3.2', 'R4.1'), w('R4.2', 'G.1'), w('V1.2', 'G.1')],
+  }));
+  const near6 = (got, want, what) => assert.ok(Math.abs(got - want) <= 1e-5 * Math.abs(want), `${what}: ${got} vs ${want}\n${deck}`);
+  near6(valueOf(deck, 'R1'), 12345, 'R1');
+  near6(valueOf(deck, 'R2'), 123456, 'R2');
+  near6(valueOf(deck, 'C1'), 4.7e-9, 'C1');
+  near6(valueOf(deck, 'R3'), 4700, 'R3');
+  near6(valueOf(deck, 'R4'), 1.5e6, 'R4');
+});
+
+test('short values are still written short (#215 guard)', () => {
+  const deck = toSpice(render(batteryAndResistor()));
+  assert.ok(/^R1 \S+ \S+ 1k$/m.test(deck), deck);
+});
+
+// ---- one model per distinct parameter set (#214) ----
+const modelsOf = (deck) => {
+  const m = {};
+  deck.split('\n').forEach(l => { const x = /^\.model\s+(\S+)\s+(\w+)\s*\((.*)\)/i.exec(l.trim()); if (x) m[x[1].toLowerCase()] = { type: x[2].toUpperCase(), params: x[3] }; });
+  return m;
+};
+const paramOf = (model, name) => { const x = new RegExp('\\b' + name + '\\s*=\\s*([0-9.eE+-]+)', 'i').exec(model.params); return x ? Number(x[1]) : null; };
+// {instance name: its model record}, from the element lines whose last token is a model name
+const modelOfInstance = (deck, first) => {
+  const m = modelsOf(deck), out = {};
+  deck.split('\n').map(l => l.trim()).filter(l => /^[QD]/i.test(l) && !l.startsWith('*')).forEach(l => {
+    const t = l.split(/\s+/); out[t[0].toUpperCase()] = m[t[t.length - 1].toLowerCase()];
+  });
+  return out;
+};
+const parts = (q1, q2, d1, d2) => ({
+  components: [c('V1', 'battery', 10, 30, '9 V', 90), c('Q1', 'npn', 30, 10, q1), c('Q2', 'npn', 60, 10, q2), c('D1', 'led', 30, 40, d1), c('D2', 'led', 60, 40, d2), c('G', 'ground', 30, 60)],
+  wires: [],
+});
+
+test('transistors with different gains get their own models, each with its own Bf (#214)', () => {
+  const deck = toSpice(render(parts('hFE=50', 'hFE=300', '', '')));
+  const inst = modelOfInstance(deck);
+  assert.equal(paramOf(inst.Q1, 'Bf'), 50, deck);
+  assert.equal(paramOf(inst.Q2, 'Bf'), 300, deck);
+  assert.notEqual(inst.Q1, inst.Q2);
+});
+
+test('transistors with the same gain share one model; the default-gain case is unchanged (#214 guard)', () => {
+  const deck = toSpice(render(parts('hFE=120', 'hFE=120', '', '')));
+  const inst = modelOfInstance(deck);
+  assert.equal(inst.Q1, inst.Q2);
+  assert.equal(paramOf(inst.Q1, 'Bf'), 120);
+  assert.equal(Object.keys(modelsOf(deck)).filter(k => /^q/.test(k)).length, 1, 'one transistor model');
+  // plain parts, no gain given: one model, as before
+  const plain = toSpice(render(parts('', '', '', '')));
+  assert.equal(Object.keys(modelsOf(plain)).filter(k => /^q/.test(k)).length, 1, plain);
+  assert.equal(paramOf(modelOfInstance(plain).Q1, 'Bf'), 100);
+});
+
+test('an NPN and a PNP never share a model, and each keeps its own Bf (#214)', () => {
+  const deck = toSpice(render({ components: [c('Q1', 'npn', 30, 10, 'hFE=80'), c('Q2', 'pnp', 60, 10, 'hFE=200'), c('G', 'ground', 30, 60)], wires: [] }));
+  const inst = modelOfInstance(deck);
+  assert.equal(inst.Q1.type, 'NPN'); assert.equal(inst.Q2.type, 'PNP');
+  assert.equal(paramOf(inst.Q1, 'Bf'), 80); assert.equal(paramOf(inst.Q2, 'Bf'), 200);
+});
+
+test('LEDs whose Vf differ by less than 0.1 V get different models, each with its own Is (#214)', () => {
+  const deck = toSpice(render(parts('', '', 'Vf=1.85 V', 'Vf=1.94 V')));
+  const inst = modelOfInstance(deck);
+  assert.notEqual(inst.D1, inst.D2, 'they collide as DLED19:\n' + deck);
+  assert.ok(paramOf(inst.D1, 'Is') > 0 && paramOf(inst.D2, 'Is') > 0);
+  assert.notEqual(paramOf(inst.D1, 'Is'), paramOf(inst.D2, 'Is'));
+  assert.ok(paramOf(inst.D1, 'Is') > paramOf(inst.D2, 'Is'), 'lower Vf means a larger Is');
+  assert.equal(Object.keys(modelsOf(deck)).filter(k => /led/i.test(k)).length, 2);
+});
+
+test('LEDs with the same Vf share one model; a single LED is unchanged (#214 guard)', () => {
+  const deck = toSpice(render(parts('', '', 'Vf=2 V', 'Vf=2 V')));
+  const inst = modelOfInstance(deck);
+  assert.equal(inst.D1, inst.D2);
+  assert.equal(Object.keys(modelsOf(deck)).filter(k => /led/i.test(k)).length, 1);
+});
+
+test('the header comment does not claim a gain the deck does not use (#214)', () => {
+  const deck = toSpice(render(parts('hFE=50', 'hFE=300', '', '')));
+  const claim = deck.split('\n').filter(l => /^\*/.test(l) && /β\s*=\s*100|beta\s*=\s*100/i.test(l));
+  assert.deepEqual(claim, [], 'neither transistor has β = 100:\n' + deck);
+  // a part that really is at the default keeps saying so
+  const plain = toSpice(render(parts('', '', '', '')));
+  assert.ok(/β\s*=\s*100/.test(plain) || /Bf=100/.test(plain));
+});

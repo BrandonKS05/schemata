@@ -80,7 +80,7 @@
   function bindEls() {
     ['frame', 'overlay', 'viewfinder', 'tags', 'cameraMsg', 'cameraMsgText', 'openDeskBtn', 'restartBtn', 'privacyBtn', 'dbg', 'dbgStat', 'dbgGrid', 'dbgForget', 'dbgDefaults', 'setup', 'setupCard', 'setupOutline', 'setupPoly', 'setupHint', 'setupBar', 'setupScore', 'setupUse', 'setupSkip', 'setupFlow', 'sfTitle', 'sfSkip', 'sfScan', 'sfScanStatus', 'sfScanCanvas', 'sfScanHud', 'sfPrompt', 'sfArrow', 'sfRing', 'sfLines', 'sfScanBar', 'sfScanFill', 'sfAlign', 'sfAngle', 'sfHint', 'sfMeter', 'sfMeterFill', 'sfChecks', 'sfBadge', 'sfScene', 'sfHud', 'sfMorph', 'sfStart', 'sfAnyway', 'homeBtn', 'phaseBadge', 'readCard', 'rcTitle', 'rcTime', 'rcSteps', 'rcThink', 'rcList', 'rcMini', 'rcFoot', 'fly', 'liveHint', 'liveHintText', 'liveHintBtn', 'setupBtn', 'hudStatus', 'hudMode', 'hudBar', 'hudInfo', 'hudStats', 'hudLog', 'zoomBar', 'zoomRange', 'zoomLabel', 'zoomReset',
       'settingsBtn', 'liveControls', 'frozenControls', 'shutterBtn', 'retakeBtn',
-      'resultCard', 'title', 'meta', 'clearBtn', 'undoBtn', 'pngBtn', 'svgBtn', 'pdfBtn', 'steadyMark', 'recentBtn', 'recentDialog', 'recentClose', 'recentList', 'recentEmpty', 'latexBtn', 'latexDialog', 'latexClose', 'latexAnnotations', 'latexCode', 'latexWarnings', 'latexStatus', 'latexCopy', 'simBtn', 'spiceBtn', 'simPanel', 'simControls', 'simError', 'simWarn', 'simTable', 'simAssumeBox', 'simAssume', 'editbar', 'addType', 'addBtn', 'paper', 'errorBox', 'errRetry',
+      'resultCard', 'title', 'meta', 'clearBtn', 'undoBtn', 'pngBtn', 'svgBtn', 'pdfBtn', 'steadyMark', 'recentBtn', 'recentStartBtn', 'recentDialog', 'recentClose', 'recentList', 'recentEmpty', 'latexBtn', 'latexDialog', 'latexClose', 'latexAnnotations', 'latexCode', 'latexWarnings', 'latexStatus', 'latexCopy', 'simBtn', 'spiceBtn', 'simPanel', 'simControls', 'simError', 'simWarn', 'simTable', 'simAssumeBox', 'simAssume', 'editbar', 'addType', 'addBtn', 'paper', 'errorBox', 'errRetry',
       'inspector', 'inspHint', 'inspComp', 'inspWire', 'popType', 'popId', 'popValue', 'popRole', 'popRotate', 'popDelete', 'wireLabel', 'wireDelete',
       'chat', 'chatLog', 'askbar', 'askInput', 'askBtn', 'problems', 'toast', 'inspLabel', 'popText', 'popSize', 'labelDelete', 'descBox', 'descText', 'descRefresh', 'descInPng', 'descQa', 'descQ', 'descA'].forEach(function (id) { els[id] = document.getElementById(id); });
   }
@@ -1991,6 +1991,7 @@
     PHASE.now = p; PHASE.movedAt = 0;
     var m = document.querySelector('main');
     m.classList.toggle('after-trace', p === 'locked' && prev === 'trace');   // the schematic is already in: it does not slide in again
+    els.recentStartBtn.hidden = p !== 'scan';   // the result panel's Recent takes over once it shows
     m.classList.add('phased'); m.classList.toggle('phase-scan', p === 'scan'); m.classList.toggle('phase-locked', p === 'locked'); m.classList.toggle('phase-trace', p === 'trace');
     renderBadge();
     var t0 = performance.now();   // the picture, the reticles and the setup outline follow the panels as they resize
@@ -2546,7 +2547,10 @@
       .then(function (last) {
         state.model = last.model || state.model; state.readMs = last.ms || 0;
         if (opts.chat) {
-          turn.a = last.reply || turn.a || (last.changed ? 'Done.' : 'No reply.'); turn.changed = !!(last.changed && last.result); turn.pending = false;
+          var cutChat = CutOff.split(last.reply || turn.a, CutOff.read(last));   // the reply so far, marked as cut off, the note once (#258)
+          turn.a = cutChat.text || (cutChat.note ? '' : last.changed ? 'Done.' : 'No reply.'); turn.cut = cutChat.note;
+          turn.changed = !!(last.changed && last.result); turn.pending = false;
+          if (turn.cut) toast(turn.cut);   // announced once; the line under the reply stays
           state.incoming = null;
           if (turn.changed) { applyResult(last.result, shot, opts); hudLog('✓ schematic changed', 'ok'); toast('Schematic changed'); if (state.frozen && (autoNotes() || state.description)) describe(true); }   // the notes follow the change
           else hudLog('✓ replied · ' + ((last.ms || 0) / 1000).toFixed(1) + ' s', 'ok');
@@ -2560,6 +2564,8 @@
           if (opts.live) { if (careful) { liveFail('No circuit in this picture', 'The model found no circuit inside the box. Put a drawing under the camera and hold it still.'); GATE.blocked = GATE.held || GATE.box; release(); } hudLog('– nothing read in this frame'); if (!comps().length) { els.meta.textContent = 'No circuit in view yet'; keepMeta = true; } return; }
           throw new Error((r.summary && r.kind === 'unclear' ? r.summary + ' ' : '') + 'No circuit could be read from this frame. Lay the paper flat under the camera, zoom in on the drawing and try again.');
         }
+        var cutRead = CutOff.read(last);   // a read cut off keeps its whole parts and wires, with a note in the header (#258)
+        state.readCut = cutRead.truncated ? CutOff.circuitNote(cutRead.note, list.filter(function (x) { return x && !isNet(x); }).length) : '';
         var first = careful && PHASE.now === 'scan';
         if (first) {   // the answer is complete: once the live read has shown all of it, the schematic is drawn
           return liveFinish(r, last.ms).then(function () {
@@ -2582,6 +2588,7 @@
             });
           }).then(function () {
             if (PHASE.now !== 'locked') return;
+            if (state.readCut) toast(state.readCut);
             hudLog('✓ locked · <b>' + comps().filter(function (c) { return !isNet(c); }).length + '</b> parts · <b>' + wires().length + '</b> wires · ' + ((last.ms || 0) / 1000).toFixed(1) + ' s', 'ok');
           });
         }
@@ -2589,6 +2596,7 @@
         applyResult(r, shot, opts);
         hudLog('✓ locked · <b>' + comps().filter(function (c) { return !isNet(c); }).length + '</b> parts · <b>' + wires().length + '</b> wires · ' + ((last.ms || 0) / 1000).toFixed(1) + ' s', 'ok');
         if (opts.frozen) toast('Read in ' + Math.round((last.ms || 0) / 1000) + ' s');
+        if (state.readCut) toast(state.readCut);
       })
       .catch(function (err) {
         var msg = err && err.name === 'AbortError' ? 'The read timed out. Try again.' : (err && err.message) || 'Something went wrong.';
@@ -2597,7 +2605,8 @@
         if (opts.chat) { if (turn) { turn.a = msg; turn.error = true; turn.pending = false; renderChat(); } }
         else if (opts.live) { LV.failedAt = Date.now(); els.meta.textContent = 'Last read failed: ' + msg; keepMeta = true; }
         else showError(msg);
-        if (desktop && /ANTHROPIC_API_KEY|API key/.test(msg)) { setLive(false); openSettings('Add your Anthropic API key to read circuits.'); }
+        // only a refused key (bad_key) or a missing one (no_key) opens Settings, from the server's code, not from the wording
+        if (desktop && err && (err.code === 'bad_key' || err.code === 'no_key')) { setLive(false); openSettings('Add your Anthropic API key to read circuits.'); }
       })
       .then(function () {
         clearTimeout(timer);
@@ -2633,7 +2642,7 @@
     return fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), signal: signal })
       .then(function (res) {
         if (!res.ok || !res.body || !/ndjson/.test(res.headers.get('content-type') || '')) {
-          return res.json().catch(function () { return null; }).then(function (json) { throw new Error((json && json.error) || ('Request failed (' + res.status + ')')); });
+          return res.json().catch(function () { return null; }).then(function (json) { var e = new Error((json && json.error) || ('Request failed (' + res.status + ')')); e.code = json && json.code; throw e; });
         }
         var reader = res.body.getReader(), dec = new TextDecoder(), buf = '', last = null;
         function take(line) {
@@ -2652,7 +2661,7 @@
         }
         return pump().then(function () {
           if (!last) throw new Error('The connection closed before the reply finished. Try again.');
-          if (last.type === 'error') throw new Error(last.error || 'Request failed');
+          if (last.type === 'error') { var e = new Error(last.error || 'Request failed'); e.code = last.code; throw e; }
           addUsage(last.usage, last.model);
           return last;
         });
@@ -2766,7 +2775,8 @@
     // public/states.js: "1 part · 1 wire · read 2 min ago"; the "to check" button goes before " · editing", as it always has
     var html = escapeHtml(States.metaLine({ parts: n, wires: wires().length, readAgo: readAgo })) +
       (unsure ? ' · <button class="to-check" type="button" title="Show the next part to check">' + unsure + ' to check</button>' : '') +
-      (state.frozen ? ' · editing' : '');
+      (state.frozen ? ' · editing' : '') +
+      (state.readCut ? '<br><span class="cut-note">' + escapeHtml(state.readCut) + '</span>' : '');
     if (els.meta.innerHTML !== html) els.meta.innerHTML = html;   // unchanged, the button stays put under the pointer
     checksFollow();
   }
@@ -2851,7 +2861,7 @@
     if (state.frozen) retake();   // the frozen photo belongs to the drawing being replaced
     if (CAM.stillWait) { clearTimeout(CAM.stillWait.timer); CAM.stillWait = null; }   // a freeze still waiting for its picture is called off
     state.circuit = ScanMath.dropEmptyLabels(copy(item.circuit)); state.original = ScanMath.dropEmptyLabels(copy(item.circuit)); state.title = item.title; state.drawId = item.id; state.reopened = true;
-    state.sel = null; state.wiring = null; state.readAt = item.at; state.scans = 1; state.layout = null; state.src = {};
+    state.readCut = ''; state.sel = null; state.wiring = null; state.readAt = item.at; state.scans = 1; state.layout = null; state.src = {};
     state.chat = []; renderChat(); els.tags.innerHTML = ''; LV.scanned = null; clearDesc();
     if (item.notes) { state.description = item.notes.description || ''; state.question = item.notes.question || ''; state.answer = item.notes.answer || ''; }
     histReset();
@@ -2879,22 +2889,33 @@
       info.appendChild(t); info.appendChild(sub);
       var open = document.createElement('button'); open.className = 'btn small primary'; open.textContent = 'Open';
       open.disabled = item.id === state.drawId;
-      open.addEventListener('click', function () { openRecent(item); });
+      open.setAttribute('aria-label', Recent.openLabel(item));   // "Open Voltage divider", not just "Open" (#226)
+      open.addEventListener('click', function () {
+        openRecent(item);
+        if (state.drawId === item.id) { els.paper.focus({ preventScroll: true }); setTimeout(function () { if (!els.recentDialog.open) els.paper.focus({ preventScroll: true }); }, 0); }   // the drawing just opened, not the page
+      });
       var del = document.createElement('button'); del.className = 'icon-btn'; del.textContent = '✕'; del.title = 'Remove from the list'; del.setAttribute('aria-label', 'Remove ' + (item.title || 'drawing'));
-      del.addEventListener('click', function () { recentWrite(recentList().filter(function (x) { return x.id !== item.id; })); renderRecent(); });
+      del.addEventListener('click', function () {
+        var rows = [].slice.call(box.querySelectorAll('.recent-row')), at = rows.indexOf(row), next = Recent.focusAfterRemove(rows.length, at);
+        recentWrite(recentList().filter(function (x) { return x.id !== item.id; })); renderRecent();
+        var target = next.to === 'remove' ? (box.querySelectorAll('.recent-row')[next.index] || {}).lastChild : null;   // the row's Remove button
+        (target && target.focus ? target : els.recentClose).focus();
+      });
       row.appendChild(pic); row.appendChild(info); row.appendChild(open); row.appendChild(del);
       box.appendChild(row);
     });
   }
   function initRecent() {
-    els.recentBtn.addEventListener('click', function () { saveRecent(); renderRecent(); els.recentDialog.showModal(); });
+    function showRecent() { saveRecent(); renderRecent(); els.recentDialog.showModal(); }
+    els.recentBtn.addEventListener('click', showRecent);
+    els.recentStartBtn.addEventListener('click', showRecent);   // the first screen's way to Recent: the panel's own button is hidden there (#221)
     els.recentClose.addEventListener('click', function () { els.recentDialog.close(); });
     window.addEventListener('beforeunload', function () { clearTimeout(recentTimer); saveRecent(); });
   }
 
   function clearAll() {
     clearTimeout(recentTimer); saveRecent(); state.drawId = null; state.reopened = false;   // the drawing so far stays in Recent
-    state.circuit = null; state.original = null; state.title = ''; state.sel = null; state.wiring = null; state.tags = null; state.scans = 0;
+    state.readCut = ''; state.circuit = null; state.original = null; state.title = ''; state.sel = null; state.wiring = null; state.tags = null; state.scans = 0;
     histReset();
     state.src = {}; state.layout = null; state.chat = []; renderChat();
     els.tags.innerHTML = '';
@@ -3058,7 +3079,7 @@
     if (!list.length) { log.innerHTML = ''; return; }
     log.innerHTML = list.map(function (t) {
       var ai = t.a ? (t.error ? escapeHtml(t.a) : richText(t.a)) : t.pending ? '<span class="spin"></span>Thinking…' : '';
-      return '<div class="msg user">' + escapeHtml(t.q) + '</div><div class="msg ai' + (t.error ? ' bad' : '') + (t.pending && !t.a ? ' busy' : '') + '">' + ai + (t.changed ? '<span class="chg">schematic changed</span>' : '') + '</div>';
+      return '<div class="msg user">' + escapeHtml(t.q) + '</div><div class="msg ai' + (t.error ? ' bad' : '') + (t.pending && !t.a ? ' busy' : '') + '">' + ai + (t.changed ? '<span class="chg">schematic changed</span>' : '') + (t.cut ? '<p class="cut-note">' + escapeHtml(t.cut) + '</p>' : '') + '</div>';
     }).join('');
     log.scrollTop = log.scrollHeight;
   }
@@ -3086,6 +3107,7 @@
     var ctrl = descCtrl = new AbortController(), timer = setTimeout(function () { ctrl.abort(); }, 240000);
     state.describing = true; state.descError = ''; state.descFresh = {}; state.descSig = circuitSig(); state.descStale = false;
     if (again !== true) { state.description = ''; state.question = ''; state.answer = ''; }
+    state.descCut = '';
     renderDesc(); renderHud();
     hudLog('… writing the notes');
     var body = { image: state.capture.dataUrl, mode: 'schematic', want: 'describe', hint: '', circuit: plainCircuit(state.capture.crop), words: state.words, stream: true };
@@ -3096,7 +3118,10 @@
       renderDesc();
     }).then(function (last) {
       if (ctrl !== descCtrl) return;
-      state.description = last.description || ''; state.question = last.question || ''; state.answer = last.answer || ''; saveRecentSoon();
+      var cutDesc = CutOff.read(last), descSplit = CutOff.split(last.description, cutDesc);   // the notes so far, the note once (#258)
+      state.description = descSplit.text; state.question = last.question || ''; state.answer = last.answer || ''; saveRecentSoon();
+      state.descCut = cutDesc.truncated ? cutDesc.note : '';
+      if (state.descCut) toast(state.descCut);
       hudLog(state.answer ? '✓ notes ready · question answered' : '✓ notes ready', 'ok');
     }).catch(function (err) { if (ctrl === descCtrl) state.descError = err && err.name === 'AbortError' ? 'The notes timed out. Try Refresh.' : (err && err.message) || 'Could not write the notes.'; })
       .then(function () { clearTimeout(timer); if (ctrl !== descCtrl) return; descCtrl = null; state.describing = false; state.descFresh = null; renderDesc(); renderHud(); });
@@ -3104,12 +3129,12 @@
   function notesText() { return plainMath(state.description) + (state.question ? '\n\nQuestion: ' + plainMath(state.question) : '') + (state.answer ? '\n\nAnswer: ' + plainMath(state.answer) : ''); }
   function clearDesc() {
     if (descCtrl) { descCtrl.abort(); descCtrl = null; }
-    state.description = ''; state.question = ''; state.answer = ''; state.descError = ''; state.describing = false; state.descFresh = null; state.descSig = ''; state.descStale = false;
+    state.descCut = ''; state.description = ''; state.question = ''; state.answer = ''; state.descError = ''; state.describing = false; state.descFresh = null; state.descSig = ''; state.descStale = false;
     renderDesc();
   }
   function renderDesc() {
-    var manual = state.frozen && !!state.capture && !autoNotes() && comps().length && !state.describing && !state.description && !state.descError;
-    var show = state.frozen && (state.describing || state.description || state.descError || manual);
+    var manual = state.frozen && !!state.capture && !autoNotes() && comps().length && !state.describing && !state.description && !state.descError && !state.descCut;
+    var show = state.frozen && (state.describing || state.description || state.descError || state.descCut || manual);
     els.descBox.hidden = !show; if (!show) return;
     els.descRefresh.textContent = manual ? 'Write' : 'Refresh';
     els.descRefresh.title = manual ? 'Have the AI explain this circuit and work out any question on the page' : 'Write the notes again for the current schematic';
@@ -3122,7 +3147,7 @@
     var writing = state.describing && !state.descError;
     els.descText.classList.toggle('busy', writing && !state.description);
     if (state.descError) els.descText.textContent = state.descError;
-    else if (!state.description) els.descText.innerHTML = '<span class="spin"></span>Describing the picture…';
+    else if (!state.description) els.descText.innerHTML = writing ? '<span class="spin"></span>Describing the picture…' : '';   // cut off before any text: only the note (#258)
     else els.descText.innerHTML = richText(state.description);
     var qa = !!(state.question || state.answer);
     els.descQa.hidden = !qa;
@@ -3133,6 +3158,7 @@
       else els.descA.innerHTML = writing ? '<span class="spin"></span>Working it out…' : '';
     }
     els.descRefresh.disabled = writing;
+    var cutEl = $('.desc .cut-note'); if (cutEl) { cutEl.textContent = state.descCut || ''; cutEl.hidden = !state.descCut || writing || !!state.descError; }
     state.descStale = descIsStale();   // also when the notes finish while the schematic was being edited
     var stale = state.descStale && !writing;
     els.descBox.classList.toggle('stale', stale); els.descStale.hidden = !stale;
@@ -3382,7 +3408,12 @@
   // ---------- edit history: every hand edit (and every change the conversation makes) can be stepped back and forward
   // (public/history.js: at most 200 entries; same-key edits a second apart merge)
   var HIST = History.create(200);
-  function histReset() { History.reset(HIST, state.circuit ? JSON.stringify(state.circuit) : null); }
+  // a different drawing starts over (a new read, a Recent drawing, Clear): its undo history, and the switches flipped and
+  // wipers turned by hand in the last one, so each switch starts as drawn (#218). Undo and redo keep them.
+  function histReset() {
+    History.reset(HIST, state.circuit ? JSON.stringify(state.circuit) : null);
+    state.simOpen = {}; state.simWiper = {};
+  }
   function histPush(key) {
     if (!state.circuit) return;
     History.push(HIST, JSON.stringify(state.circuit), key, Date.now());
@@ -3685,6 +3716,7 @@
     return fmt(p.v, 'V') + ' · ' + fmt(Math.abs(p.i), 'A') + ' · ' + fmt(p.p, 'W');
   }
   // switches flip and potentiometers turn while the simulation runs
+  var SIM_FOCUS = null;   // the switch toggle that was just pressed, to focus again after the rebuild
   function renderSimControls(d) {
     var sw = d.parts.filter(function (c) { return c.type === 'switch'; }), pots = d.parts.filter(function (c) { return c.type === 'potentiometer'; });
     // a switch is as drawn ("open", "off") until the user flips it; the flip is kept in state.simOpen, so a re-render
@@ -3698,9 +3730,15 @@
     sw.forEach(function (c) {
       var b = document.createElement('button'); b.className = 'btn small';
       b.textContent = c.id + ': ' + (isOpen(c) ? 'open' : 'closed');
-      b.addEventListener('click', function () { state.simOpen[c.id] = !isOpen(c); renderPaper(); });
+      b.setAttribute('aria-pressed', isOpen(c) ? 'false' : 'true');   // pressed = closed, conducting (#226)
+      b.setAttribute('data-sw', c.id);
+      b.addEventListener('click', function () { SIM_FOCUS = c.id; state.simOpen[c.id] = !isOpen(c); renderPaper(); });
       els.simControls.appendChild(b);
     });
+    if (SIM_FOCUS) {   // the toggle just pressed was rebuilt: it keeps the focus
+      var keep = [].slice.call(els.simControls.querySelectorAll('[data-sw]')).filter(function (x) { return x.getAttribute('data-sw') === SIM_FOCUS; })[0];
+      SIM_FOCUS = null; if (keep) keep.focus();
+    }
     pots.forEach(function (c) {
       var l = document.createElement('label'), r = document.createElement('input');
       r.type = 'range'; r.min = 0; r.max = 100; r.value = Math.round((state.simWiper[c.id] != null ? state.simWiper[c.id] : 0.5) * 100);
@@ -3744,7 +3782,7 @@
       if (e.key === 'ArrowDown') { e.preventDefault(); open(true); }
       else if (e.key === 'Escape' && !list.hidden) { e.preventDefault(); e.stopPropagation(); close(true); }
     });
-    list.addEventListener('click', function (e) { if (e.target.closest('.menu-item')) close(false); });   // after the item's own handler
+    list.addEventListener('click', function (e) { if (e.target.closest('.menu-item')) close(true); });   // after the item's own handler: focus back on Export (#226)
     list.addEventListener('keydown', function (e) {
       var it = items(), i = it.indexOf(document.activeElement);
       if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); var n = it.length; if (n) it[(i + (e.key === 'ArrowDown' ? 1 : n - 1)) % n].focus(); }
@@ -3762,8 +3800,10 @@
     }
     function copyText(text) {   // the Clipboard API (browser, and Electron with clipboard-sanitized-write), else execCommand
       var fallback = function () {
-        var ta = document.createElement('textarea'), ok = false; ta.value = text; ta.setAttribute('readonly', ''); ta.style.cssText = 'position:fixed;opacity:0';
-        document.body.appendChild(ta); ta.select(); try { ok = document.execCommand('copy'); } catch (e) {} ta.remove(); return ok;
+        var ta = document.createElement('textarea'), ok = false, had = document.activeElement; ta.value = text; ta.setAttribute('readonly', ''); ta.style.cssText = 'position:fixed;opacity:0';
+        document.body.appendChild(ta); ta.select(); try { ok = document.execCommand('copy'); } catch (e) {} ta.remove();
+        if (had && had.focus && document.contains(had)) had.focus();   // the textarea took the focus: give it back (#226)
+        return ok;
       };
       return navigator.clipboard && navigator.clipboard.writeText ? navigator.clipboard.writeText(text).then(function () { return true; }, fallback) : Promise.resolve(fallback());
     }
@@ -3864,7 +3904,10 @@
       els.latexDialog.showModal();
     });
     els.latexClose.addEventListener('click', function () { els.latexDialog.close(); });
-    els.latexDialog.addEventListener('close', function () { if (!els.latexDialog.open) { snapshot = null; revision++; } });
+    els.latexDialog.addEventListener('close', function () {
+      if (!els.latexDialog.open) { snapshot = null; revision++; }
+      var ex = document.getElementById('exportBtn'); if (ex && ex.getClientRects().length) ex.focus();   // where it was opened from (#226)
+    });
     els.latexAnnotations.addEventListener('change', update);
     els.latexCopy.addEventListener('click', async function () {
       var code = els.latexCode.value, current = revision;
@@ -3906,7 +3949,7 @@
   function openSettings(note) {
     if (!desktop) return;
     if (sheet.hidden) sheetOpener = document.activeElement !== document.body ? document.activeElement : null;
-    desktop.getSettings().then(function (st) { renderSettings(st, note); showKeyTest(null); sheet.hidden = false; $('#setKey').focus(); }).catch(function (e) { toast(e.message); });
+    desktop.getSettings().then(function (st) { renderSettings(st, note); showKeyTest(null); $('#setAlert').hidden = true; sheet.hidden = false; $('#setKey').focus(); }).catch(function (e) { toast(SettingsActions.plain(e, 'load')); });
   }
   function closeSettings() {
     if (sheet.hidden) return;
@@ -3923,6 +3966,7 @@
     e.preventDefault();
     if (i >= 0) list[i].focus();
   }
+  var SET = { actions: null, keepForm: false };
   function saveSettings() {
     var patch = { model: $('#setModel').value, effort: $('#setEffort').value, liveFast: $('#setLive').value === '1', fastFirst: $('#setFast').checked, showThinking: $('#setThinking').checked };
     // these two live in this window, not in the config file
@@ -3937,15 +3981,19 @@
     renderDesc();
     var k = KeyShape.forSave($('#setKey').value), keyOdd = k.odd;   // the other settings still save; the key waits until it looks like one
     if (k.key) patch.key = k.key;
-    desktop.saveSettings(patch).then(function (st) {
+    SET.keepForm = keyOdd;   // an odd key stays in the field for the user to fix: no re-render of the form
+    SET.actions.save(patch).then(function (r) {
+      SET.keepForm = false;
+      if (!r.ok) return;   // the sheet's alert line says why, in plain words
+      var st = r.result;
       if (keyOdd) { $('#keyHint').hidden = false; $('#setKey').focus(); toast('Other settings saved. The key wasn’t: it doesn’t look like an Anthropic key' + (st.hasKey ? '. Your saved key is still in use.' : '.')); }
-      else { renderSettings(st, null); closeSettings(); showError(null); toast(st.hasKey ? 'Settings saved' : 'Saved, but no API key yet'); }
+      else { closeSettings(); showError(null); toast(st.hasKey ? 'Settings saved' : 'Saved, but no API key yet'); }
       if (st.hasKey && !state.live) setLive(true);
       if (st.capture !== state.source || (st.camera || '') !== CAM.device) {   // a new picture source: switch over now
         state.source = st.capture; CAM.device = st.camera || '';
         if (!state.frozen) startSource(); else state.running = false;
       }
-    }).catch(function (e) { toast((e && e.message || 'Could not save').replace(/^Error invoking remote method '[^']+': Error: /, '')); });
+    });
   }
   function showKeyTest(r) {
     var box = $('#keyTest');
@@ -3956,14 +4004,22 @@
   function testKey() {
     var btn = $('#setTest');
     btn.disabled = true; showKeyTest({ busy: true, message: 'Checking with Anthropic…' });
-    desktop.testKey(KeyShape.clean($('#setKey').value), $('#setModel').value)
-      .then(showKeyTest)
-      .catch(function (e) { showKeyTest({ ok: false, message: e && e.message || 'Could not check the key' }); })
-      .then(function () { btn.disabled = false; });
+    SET.actions.test(KeyShape.clean($('#setKey').value), $('#setModel').value).then(function (r) {
+      showKeyTest(r.ok ? r.result : null);   // a failure to check at all is in the alert line, in plain words
+      btn.disabled = false;
+    });
   }
   function initDesktop() {
     if (!desktop) return;
     sheet = $('#settingsSheet');
+    SET.actions = SettingsActions.create({   // public/settingsactions.js: failures in plain words, in the sheet (#227)
+      api: desktop,
+      show: function (m) {   // cleared, then set on the next frame: the same failure twice is read out twice
+        var a = $('#setAlert'); a.textContent = ''; a.hidden = !m;
+        if (m) requestAnimationFrame(function () { a.textContent = m; });
+      },
+      render: function (st) { if (!SET.keepForm) renderSettings(st, null); },
+    });
     els.settingsBtn.hidden = false;
     els.settingsBtn.addEventListener('click', function () { openSettings(null); });
     sheet.addEventListener('click', function (e) { if (e.target === sheet || e.target.closest('[data-close]')) closeSettings(); });
@@ -3974,7 +4030,7 @@
     $('#setKey').addEventListener('keydown', function (e) { if (e.key === 'Enter') saveSettings(); });
     els.privacyBtn.addEventListener('click', function () { desktop.openPrivacy(state.source === 'camera' ? 'camera' : 'screen'); });
     $('#setRemove').addEventListener('click', function () {
-      desktop.saveSettings({ key: '' }).then(function (st) { renderSettings(st, null); toast('Key removed'); });
+      SET.actions.remove().then(function (r) { if (r.ok) toast('Key removed'); });   // a failure leaves the key status as it was
     });
     document.addEventListener('keydown', function (e) {
       if (e.key === 'Escape' && !sheet.hidden) closeSettings();

@@ -11,7 +11,7 @@ const path = require('node:path');
 
 const WF = path.join(__dirname, '..', '.github', 'workflows');
 const wf = (f) => fs.readFileSync(path.join(WF, f), 'utf8');
-const group = (f) => /\nconcurrency:\n  group: (.+?)(\s+#.*)?\n/.exec(wf(f))?.[1] || '';
+const group = (f) => /\nconcurrency:\n(?:  #.*\n)*  group: (.+?)(\s+#.*)?\n/.exec(wf(f))?.[1] || '';
 
 // a small evaluator for the one expression shape used: ${{ github.workflow }}-${{ <cond> && <a> || <b> }}
 function evalGroup(expr, ctx) {
@@ -71,7 +71,7 @@ for (const [f, name] of [['tests.yml', 'Tests'], ['ngspice.yml', 'SPICE export']
     assert.equal(evalGroup(g, prCtx('BrandonKS05', 'issue-9-x', name)), evalGroup(g, refCtx('workflow_dispatch', 'issue-9-x', name)));
     // two forks with the same branch name do not cancel each other either
     assert.notEqual(evalGroup(g, prCtx('a', 'fix', name)), evalGroup(g, prCtx('b', 'fix', name)));
-    assert.match(wf(f), /\nconcurrency:\n  group: .+\n  cancel-in-progress: true/);
+    assert.match(wf(f), /\nconcurrency:\n(?:  #.*\n)*  group: .+\n  cancel-in-progress: true/);
   });
 }
 

@@ -34,7 +34,8 @@ test('no workflow-level grant: permissions: {} at the top, and each job asks for
 const redStep = () => am().slice(am().indexOf('- name: Open an issue for each check whose newest run on main is red'));
 test('main-red reports a workflow only when its newest run on main, of any status, is completed and red (#271)', () => {
   const j = redStep();
-  assert.match(j, /gh run list --workflow "\$w" --branch main --limit 1 --json/);
+  // since #319 through the API, keeping only this repository's pushes and dispatches (tests/automerge-forks.test.js)
+  assert.match(j, /actions\/workflows\/\$w\/runs\?branch=main/);
   assert.doesNotMatch(j, /--status completed/, 'a newer run in progress or queued must hide an older red one');
   assert.match(j, /status=.*\.status/);
   assert.match(j, /\[ "\$status" != completed \]/);

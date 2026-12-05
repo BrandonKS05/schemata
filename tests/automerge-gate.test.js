@@ -96,7 +96,7 @@ test('after each merge the checks run on main, and a red one on main opens an in
   const job = am.slice(am.indexOf('- name: Open an issue for each check whose newest run on main is red'));
   assert.ok(job.length > 0, 'a step for red runs on main');
   assert.match(job, /automerge-plan\.js all-checks/);
-  assert.match(job, /gh run list --workflow "\$w" --branch main --limit 1/);
+  assert.match(job, /actions\/workflows\/\$w\/runs\?branch=main/);   // #319: only this repository's main
   assert.match(job, /failure\|timed_out/);
   assert.match(job, /automerge-plan\.js red/);
   assert.match(job, /gh issue create/);

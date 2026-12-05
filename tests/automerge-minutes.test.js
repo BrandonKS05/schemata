@@ -175,7 +175,8 @@ test('SPICE export has a path filter, so it runs (and is required) only for what
 test('the checks cancel an older run of the same branch, whether it came from a pull request or a dispatch (#307)', () => {
   for (const f of ['tests.yml', 'ngspice.yml', 'latex-export.yml', 'deskview-macos.yml']) {
     const c = wf(f).split('\nconcurrency:\n')[1] || '';
-    assert.match(c, /^  group: \$\{\{ github\.workflow \}\}-\$\{\{ github\.head_ref \|\| github\.ref_name \}\}/, f);
+    // the branch, with its repository since #319 (tests/automerge-forks.test.js checks which runs share a group)
+    assert.match(c, /^  group: \$\{\{ github\.workflow \}\}-\$\{\{ .*github\.head_ref.*github\.ref_name.* \}\}/m, f);
     assert.match(c, /^  cancel-in-progress: true/m, f);
   }
 });

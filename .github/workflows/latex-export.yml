@@ -27,7 +27,9 @@ permissions:
 
 # A newer push to the same branch or pull request cancels the run still going for the older one.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.head_ref || github.ref_name }}   # a pull request's run and a dispatched one on its branch share it (#307)
+  # <workflow>-<repository>:<branch>: a pull request's run and a dispatched one on the same branch of this repository share
+  # it (#307); a fork's branch, even one called main, never shares ours (#319)
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && format('{0}:{1}', github.event.pull_request.head.repo.full_name, github.head_ref) || format('{0}:{1}', github.repository, github.ref_name) }}
   cancel-in-progress: true
 
 jobs:

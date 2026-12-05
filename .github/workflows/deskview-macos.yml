@@ -46,9 +46,17 @@ jobs:
         run: |
           sw_vers
           xcrun swiftc --version
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - name: Install dependencies
+        env:
+          ELECTRON_SKIP_BINARY_DOWNLOAD: '1'   # the tests never start Electron; skip its ~100 MB download
+        run: npm ci --no-audit --no-fund
       - name: Build the helper
         run: npm run build:deskview
       - name: npm test (JS tests, deskview selftest, seentest on the fixture)
-        # the JS tests need no packages, so there is no npm ci here; on macOS scripts/test.js runs the helper's checks
-        # and fails if the page is not found in tests/fixtures/desk-page.jpg
+        # on macOS scripts/test.js runs the helper's checks and fails if the page is not found in
+        # tests/fixtures/desk-page.jpg; the JS tests need the dependencies (e.g. @anthropic-ai/sdk), hence npm ci above
         run: npm test

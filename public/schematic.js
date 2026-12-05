@@ -34,6 +34,21 @@
     junction: ONE, node: ONE, terminal: ONE,
     supply: { 1: { x: 0, y: 0, d: 's' } }, supply_bar: { 1: { x: 0, y: 0, d: 's' } }, supply_circle: { 1: { x: 0, y: 0, d: 's' } }, supply_arrow: { 1: { x: 0, y: 0, d: 's' } },
   };
+  // A part type as written ("NPN", "Op-Amp", "LED ", "Capacitor Polarized") -> the key of PINS it means: trimmed,
+  // lower-cased, "-" and spaces as "_", then a few synonyms. A type that is still unknown comes back as written, so
+  // the caller can keep its text.
+  var TYPE_SYNONYMS = {
+    op_amp: 'opamp', operational_amplifier: 'opamp', polarized_capacitor: 'capacitor_polarized', capacitor_polarised: 'capacitor_polarized',
+    polarised_capacitor: 'capacitor_polarized', electrolytic_capacitor: 'capacitor_polarized', pot: 'potentiometer', bulb: 'lamp',
+    dc_source: 'voltage_source', dc_voltage_source: 'voltage_source', ac_voltage_source: 'ac_source', zener_diode: 'zener', light_emitting_diode: 'led',
+  };
+  function canonType(type) {
+    if (typeof type !== 'string') return type;
+    if (PINS[type]) return type;
+    var k = type.trim().toLowerCase().replace(/[-\s]+/g, '_');
+    k = TYPE_SYNONYMS[k] || k;
+    return PINS[k] ? k : type;
+  }
   var TYPE_ALIASES = {
     opamp: { '1': 'inn', '2': 'inp', '3': 'out', '4': 'vp', '5': 'vn', '+': 'inp', '-': 'inn', '−': 'inn', 'in+': 'inp', 'in-': 'inn', 'in−': 'inn', plus: 'inp', minus: 'inn', noninverting: 'inp', inverting: 'inn', output: 'out', o: 'out', 'v+': 'vp', 'v-': 'vn', vcc: 'vp', vee: 'vn', vdd: 'vp', vss: 'vn' },
     npn: { '1': 'b', '2': 'c', '3': 'e', base: 'b', collector: 'c', emitter: 'e' },
@@ -269,11 +284,11 @@
     comps.forEach(function (raw, i) {
       if (!raw || typeof raw !== 'object') return;
       var id = String(raw.id || ('X' + (i + 1)));
-      var c = { id: id, type: PINS[raw.type] ? raw.type : 'other', value: raw.value == null ? '' : String(raw.value), x: num(raw.x, 50), y: num(raw.y, 50), rotation: normRot(raw.rotation), notes: raw.notes || '' };
-      if (!PINS[raw.type] && raw.type) c.value = c.value || String(raw.type);
+      var type = canonType(raw.type), c = { id: id, type: PINS[type] ? type : 'other', value: raw.value == null ? '' : String(raw.value), x: num(raw.x, 50), y: num(raw.y, 50), rotation: normRot(raw.rotation), notes: raw.notes || '' };
+      if (!PINS[type] && raw.type) c.value = c.value || String(raw.type);
       if (opts.exportGeometry) {
         if (Object.prototype.hasOwnProperty.call(byId, id.toLowerCase())) exportWarnings.push('Duplicate component ID: ' + id);
-        if (!PINS[raw.type] && raw.type) exportWarnings.push('Unknown component type for ' + id + ': ' + raw.type);
+        if (!PINS[type] && raw.type) exportWarnings.push('Unknown component type for ' + id + ': ' + raw.type);
       }
       byId[id.toLowerCase()] = c;
       list.push(c);
@@ -458,5 +473,5 @@
 
   function exportGeometry(circuit) { return render(circuit, { exportGeometry: true }).geometry; }
 
-  global.Schematic = { render: render, renderResistorBands: renderResistorBands, PINS: PINS, exportGeometry: exportGeometry };
+  global.Schematic = { render: render, renderResistorBands: renderResistorBands, PINS: PINS, exportGeometry: exportGeometry, canonType: canonType };
 })(typeof window !== 'undefined' ? window : globalThis);

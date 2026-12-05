@@ -8,6 +8,7 @@
   'use strict';
 
   var VT = 0.025852;           // thermal voltage at 300 K
+  var ZENER_IBV = 1e-3;        // a zener's reverse current at exactly its rated voltage
   var GMIN = 1e-12;            // tiny conductance from every node to ground, so nothing is left floating in the matrix
   var OPAMP_GAIN = 1e6;
 
@@ -25,7 +26,16 @@
       .replace(/(^|[^\dA-Za-z.,])(\d{1,3})((?:[    ]\d{3})+)(?![\d.,])/g, function (all, pre, head, groups) { return pre + head + groups.replace(/[    ]/g, ''); })
       // thousands written with dots or commas in two or more groups ("1.000.000", "1,000,000"); one group stays a decimal
       .replace(/(^|[^\d.,])(\d{1,3})((?:([.,])\d{3})(?:\4\d{3})+)(?![\d.,])/g, function (all, pre, head, groups) { return pre + head + groups.replace(/[.,]/g, ''); })
-      .replace(/,/g, '.');
+      .replace(/,/g, '.')
+      // RKM with a unit letter as the decimal point: "3V3" is 3.3 V, "2A5" 2.5 A, "1W5" 1.5 W. Not inside a word or
+      // after a decimal ("1.2V3" stays as it is), and only between digits, so "16V 100µF" and "1/4W" are untouched.
+      // The digits after the letter must end the number: not followed by any letter in any script (µ, μ, Ω, Ω, k…) or
+      // a degree sign, so a rating run into the value ("16V100µF", "10V47Ω") keeps its value.
+      .replace(/(^|[^\d\p{L}.])(\d+)([VvAW])(\d+)(?![\d.\p{L}°])/gu, '$1$2.$4$3');
+    // RKM with a leading R: "R47" is 0.47, "R022" 0.022 (an optional ohm after it). Only when that is the whole value,
+    // so a part name beside the value ("R1 220") is not read as a fraction.
+    var lead = /^\s*([+-]?)\s*[Rr](\d+)\s*(?:Ω|Ω|ohms?)?\s*$/i.exec(s);
+    if (lead) s = lead[1] + '0.' + lead[2];
     // sign; a fraction (numerator, denominator) or a number with an optional exponent; prefix; RKM digits; unit
     var re = new RegExp('([+-]?)\\s*(?:(\\d+)\\s*/\\s*(\\d+)|(\\d*\\.?\\d+(?:[eE][+-]?\\d+)?))\\s*(?:(meg|Meg|MEG|[fpnuµμmkKMGRr])(\\d+)?)?\\s*' +
       (unit ? '(?:' + unit + ')' : ''), unit ? 'gi' : 'g');
@@ -173,7 +183,8 @@
           var lv = parseValue(p.value, 'V'), lw = parseValue(p.value, 'W'), lr = parseValue(p.value, 'Ω|ohm');
           var r = lr != null ? lr : lv != null && lw ? lv * lv / lw : null;
           if (r == null) { r = 100; assumptions.push(p.id + ': lamp taken as 100 Ω'); }
-          els.push({ kind: 'R', id: p.id, nodes: [a, b], r: Math.max(1e-3, Math.abs(r)), pins: ['1', '2'] });
+          // a lamp is limited by its own written wattage, never by a resistor's ¼ W
+          els.push({ kind: 'R', id: p.id, nodes: [a, b], r: Math.max(1e-3, Math.abs(r)), pins: ['1', '2'], lamp: true, rating: lw > 0 ? lw : null });
           break;
         }
         case 'voltmeter':
@@ -315,7 +326,9 @@
   // ---- nonlinear device currents. Each returns the current INTO each terminal (same order as nodes).
   function diodeI(d, v) {   // v = V(anode) - V(cathode)
     var nvt = d.n * VT, i = d.is * (sexp(v / nvt, expLimit(d.is)) - 1);
-    if (d.bv) i -= d.is * sexp((-v - d.bv) / VT);
+    // reverse breakdown: 1 mA at exactly -bv (IBV = 1 mA, as in the SPICE export), so a zener clamps near its rating
+    // at a few mA; with Is in front it took about 0.7 V more than bv to pass any useful current
+    if (d.bv) i -= ZENER_IBV * sexp((-v - d.bv) / VT);
     return i + GMIN * v;
   }
   function bjtI(q, vc, vb, ve) {   // into c, b, e
@@ -509,10 +522,21 @@
     var pinI = {}, parts = {};
     function into(id, p, i) { pinI[id + '.' + p] = (pinI[id + '.' + p] || 0) + i; }
     sol.branches.forEach(function (e, k) { e._i = sol.Ib[k]; });
+    // The GMIN leak: every net leaks GMIN x |V| to ground, so in an open loop a resistor or source "carries" picoamps
+    // that are only the leak. A current under ten times the whole leak (and under 1 nA) is read as 0, and so is the
+    // voltage it makes across a resistor. Diodes and transistors keep theirs: their leakage is real and worth showing.
+    var leak = 0;
+    for (var k = 1; k < V.length; k++) leak += Math.abs(V[k]);
+    leak = Math.min(1e-9, 10 * GMIN * leak);
     net.els.forEach(function (e) {
       var n = e.nodes, i = 0;
-      if (e.kind === 'R') { i = (V[n[0]] - V[n[1]]) / e.r; into(e.id, e.pins[0], i); into(e.id, e.pins[1], -i); }
-      else if (e.kind === 'V') { i = e._i; into(e.id, e.pins[0], i); if (e.pins[1]) into(e.id, e.pins[1], -i); }
+      e._leak = false;
+      if (e.kind === 'R') {
+        i = (V[n[0]] - V[n[1]]) / e.r;
+        if (Math.abs(i) < leak) { i = 0; e._leak = true; }
+        into(e.id, e.pins[0], i); into(e.id, e.pins[1], -i);
+      }
+      else if (e.kind === 'V') { i = Math.abs(e._i) < leak ? 0 : e._i; into(e.id, e.pins[0], i); if (e.pins[1]) into(e.id, e.pins[1], -i); }
       else if (e.kind === 'I') { i = e.i; into(e.id, '1', i); into(e.id, '2', -i); }
       else if (e.kind === 'E') { into(e.id, 'out', e._i); into(e.id, 'inp', 0); into(e.id, 'inn', 0); }
       else if (e.kind === 'D' || e.kind === 'Q' || e.kind === 'M') { var I = deviceCurrents(e, V); e.pins.forEach(function (p, k) { into(e.id, p, I[k]); }); }
@@ -545,7 +569,7 @@
         if (e.sat) warnings.push(e.id + ' is saturated at its ' + (e.sat > 0 ? '+' : '−') + ' rail (' + format(V[n[0]], 'V') + '): the circuit asks for more than the supply can give');
         else if (top == null && bot == null && Math.abs(V[n[0]]) > 15) warnings.push(e.id + ' output is ' + format(V[n[0]], 'V') + ': a real op-amp would saturate near its supply (draw its supply pins to simulate that)');
       } else {
-        var v = e.kind === 'V' && e.rail ? V[n[0]] : V[n[0]] - V[n[1]];
+        var v = e.kind === 'V' && e.rail ? V[n[0]] : e._leak ? 0 : V[n[0]] - V[n[1]];   // a resistor with only the leak through it
         var i = pinI[e.id + '.' + e.pins[0]] || 0;
         if (e.part === 'b') { r.v2 = v; r.i2 = i; r.p = (r.p || 0) + v * i; return; }
         r.v = v; r.i = i; r.p = (r.p || 0) + v * i;
@@ -557,12 +581,13 @@
     // power above the part's own rating when one is written ("… more than its 1 W rating"), else above ¼ W
     function overRating(e, r, plain) {
       var limit = e.rating || 0.25, p = Math.abs(r.p);
-      if (p <= limit) return;
+      if (p <= limit * (1 + 1e-9)) return;   // a part at exactly its rating (a 12 V 5 W lamp on 12 V) is fine
       warnings.push(e.id + ' dissipates ' + format(p, 'W') + ', ' + (e.rating ? 'more than its ' + Number(e.rating.toPrecision(3)) + ' W rating' : plain));
     }
     net.els.forEach(function (e) {
       var r = parts[e.id];
-      if (e.kind === 'R' && !e.part) overRating(e, r, 'more than a ¼ W resistor can take');
+      if (e.kind === 'R' && e.lamp) { if (e.rating) overRating(e, r); }   // a lamp with no wattage written: no limit to check
+      else if (e.kind === 'R' && !e.part) overRating(e, r, 'more than a ¼ W resistor can take');
       if (e.kind === 'D' && e.led) {
         if (r.i > 0.03) warnings.push(e.id + ' carries ' + format(r.i, 'A') + ': most LEDs are rated for 20–30 mA');
         if (r.v < -5) warnings.push(e.id + ' is reverse biased by ' + format(-r.v, 'V') + ': LEDs only stand about 5 V in reverse');

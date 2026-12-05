@@ -114,3 +114,74 @@ test('index.html loads simrows.js before app.js', () => {
   const a = html.indexOf('simrows.js'), b = html.indexOf('app.js');
   assert.ok(a > 0 && a < b);
 });
+
+// ---- the GMIN leak is not shown as a current or a voltage (#174) ----
+// An open circuit carries nothing: the solver's 1e-12 S leak to ground makes picoamps and nanovolts that the table,
+// the ammeter line and the hover card must show as 0. Real small values still show.
+const detail = (circuit, opts) => { const r = solve(render(circuit), opts); assert.ok(r.ok); return { circuit, r, rows: SimRows.rows(circuit.components, r) }; };
+
+test('battery -> ammeter -> 1k -> 1 µF -> ground: no fake currents or voltages, the ammeter reads 0 A', () => {
+  const d = detail({
+    components: [c('V1', 'battery', 10, 30, '9 V', 90), c('A1', 'ammeter', 30, 10), c('R1', 'resistor', 50, 10, '1k'), c('C1', 'capacitor', 70, 30, '1 µF', 90), c('G', 'ground', 30, 50)],
+    wires: [w('V1.1', 'A1.1'), w('A1.2', 'R1.1'), w('R1.2', 'C1.1'), w('C1.2', 'G.1'), w('V1.2', 'G.1')],
+  });
+  assert.equal(byId(d.rows, 'V1').i, '0 A');
+  assert.equal(byId(d.rows, 'R1').i, '0 A');
+  assert.equal(byId(d.rows, 'R1').v, '0 V');
+  assert.equal(byId(d.rows, 'C1').i, '0 A');
+  assert.equal(byId(d.rows, 'C1').v, '9.00 V', 'the capacitor still sits at 9 V');
+  assert.equal(byId(d.rows, 'A1').note, 'reads 0 A');
+  assert.deepEqual(d.r.parts.A1.lines, ['reads 0 A'], 'the line the hover card uses');
+});
+
+test('an open switch: the source and the resistor show 0, the switch shows open', () => {
+  const d = detail({
+    components: [c('V1', 'battery', 10, 30, '9 V', 90), c('S1', 'switch', 30, 10, 'SPST'), c('R1', 'resistor', 50, 10, '1k'), c('G', 'ground', 30, 50)],
+    wires: [w('V1.1', 'S1.1'), w('S1.2', 'R1.1'), w('R1.2', 'G.1'), w('V1.2', 'G.1')],
+  }, { switches: { S1: true } });
+  assert.equal(byId(d.rows, 'V1').i, '0 A');
+  assert.equal(byId(d.rows, 'S1').v, 'open');
+  assert.equal(byId(d.rows, 'R1').i, '0 A');
+  assert.equal(byId(d.rows, 'R1').v, '0 V');
+});
+
+test('a series voltmeter reads 9 V and the circuit around it carries nothing', () => {
+  const d = detail({
+    components: [c('V1', 'battery', 10, 30, '9 V', 90), c('M1', 'voltmeter', 30, 10), c('R1', 'resistor', 50, 10, '1k'), c('G', 'ground', 30, 50)],
+    wires: [w('V1.1', 'M1.1'), w('M1.2', 'R1.1'), w('R1.2', 'G.1'), w('V1.2', 'G.1')],
+  });
+  assert.equal(byId(d.rows, 'M1').note, 'reads 9.00 V');
+  assert.equal(byId(d.rows, 'V1').i, '0 A');
+  assert.equal(byId(d.rows, 'R1').i, '0 A');
+  assert.equal(byId(d.rows, 'R1').v, '0 V');
+});
+
+test('real small values still show: 4.50 µA in a 1 M + 1 M divider, and 200 µV across 22.2 ohm (guard)', () => {
+  const half = detail({
+    components: [c('V1', 'battery', 10, 30, '9 V', 90), c('R1', 'resistor', 30, 10, '1M'), c('R2', 'resistor', 50, 30, '1M', 90), c('G', 'ground', 30, 50)],
+    wires: [w('V1.1', 'R1.1'), w('R1.2', 'R2.1'), w('R2.2', 'G.1'), w('V1.2', 'G.1')],
+  });
+  assert.equal(byId(half.rows, 'R1').i, '4.50 µA');
+  assert.equal(byId(half.rows, 'V1').i, '4.50 µA');
+  const low = detail({
+    components: [c('V1', 'battery', 10, 30, '9 V', 90), c('R1', 'resistor', 30, 10, '1M'), c('R2', 'resistor', 50, 30, '22.2', 90), c('G', 'ground', 30, 50)],
+    wires: [w('V1.1', 'R1.1'), w('R1.2', 'R2.1'), w('R2.2', 'G.1'), w('V1.2', 'G.1')],
+  });
+  assert.equal(byId(low.rows, 'R2').v, '200 µV');
+  assert.equal(byId(low.rows, 'R2').i, '9.00 µA');
+});
+
+test('a reverse-biased diode row keeps showing its (tiny) leakage current (guard)', () => {
+  const d = detail({
+    components: [c('V1', 'battery', 10, 30, '9 V', 90), c('R1', 'resistor', 30, 10, '1k'), c('D1', 'diode', 50, 30, '1N4148', 90), c('G', 'ground', 30, 50)],
+    wires: [w('V1.1', 'D1.2'), w('D1.1', 'R1.1'), w('R1.2', 'G.1'), w('V1.2', 'G.1')],
+  });
+  assert.match(byId(d.rows, 'D1').i, /pA$/, 'leakage is the point for a diode: ' + byId(d.rows, 'D1').i);
+  assert.match(byId(d.rows, 'D1').v, /^-9\.0\d V$/);
+});
+
+test('an ordinary working circuit is unchanged (guard)', () => {
+  const d = divider();
+  assert.equal(byId(rowsOf(d), 'R1').i, '4.00 mA');
+  assert.equal(byId(rowsOf(d), 'R1').v, '4.00 V');
+});

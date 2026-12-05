@@ -643,14 +643,20 @@
     SCAN.thr = RV.throttle(15); SCAN.mesh = null; SCAN.snap = null; SCAN.prev = null; SCAN.pts = []; SCAN.tracks = [];
     SCAN.lastBmp = null; SCAN.frameAt = Date.now(); SCAN.times = []; SCAN.live = {}; SCAN.shown = null; SCAN.lines = []; SCAN.seen = {}; SCAN.state = null; SCAN.lastPaint = 0;
     SCAN.overlay = RV.createOverlay(els.sfScanCanvas, { reducedMotion: flowReduced() });
-    SCAN.timer = setInterval(scanStep, 33);
+    SCAN.timer = document.hidden ? 0 : setInterval(scanStep, 33);
     SCAN.raf = requestAnimationFrame(scanPaint);
   }
+  document.addEventListener('visibilitychange', function () {   // the analysis clock rests while the window is hidden, as painting does
+    if (!SCAN.overlay) return;
+    if (document.hidden) { clearInterval(SCAN.timer); SCAN.timer = 0; }
+    else if (!SCAN.timer) SCAN.timer = setInterval(scanStep, 33);
+  });
   function scanStop() {
     if (SCAN.timer) clearInterval(SCAN.timer); SCAN.timer = 0;
     if (SCAN.raf) cancelAnimationFrame(SCAN.raf); SCAN.raf = 0;
     if (SCAN.overlay) SCAN.overlay.destroy(); SCAN.overlay = null;
-    SCAN.prev = null; SCAN.lastBmp = null; SCAN.pts = []; SCAN.tracks = [];   // no picture kept past the scan
+    SCAN.prev = null; SCAN.lastBmp = null; SCAN.pts = []; SCAN.tracks = [];   // no picture kept past the scan,
+    if (SCAN.cv) { SCAN.cv.width = 0; SCAN.cv.height = 0; } SCAN.cv = null; SCAN.cx = null;   // not even the last 320 px copy
   }
   function scanGray() {   // the newest frame as a 320 px grey copy, or null when there is none new
     var bmp = state.bitmap;
@@ -666,7 +672,12 @@
   function scanLines(st) {   // the scan's status lines and the app's own notes, the newest four
     var notes = SCAN.lines.map(function (l) { return { text: l, at: SCAN.seen[l] }; });
     var all = (st.status || []).map(function (l) { scanLine(l); return { text: l, at: SCAN.seen[l] }; }).concat(notes);
-    return all.sort(function (a, b) { return a.at - b.at; }).slice(-4);
+    var byFact = {};   // lines that differ only in their numbers ("building mesh… 75%", "… 91%") are one fact: the newest text, in the first one's place
+    all.forEach(function (l) {
+      var k = l.text.replace(/[\d.]+/g, '#'), was = byFact[k];
+      byFact[k] = was ? { text: l.at >= was.last ? l.text : was.text, at: Math.min(was.at, l.at), last: Math.max(was.last, l.at) } : { text: l.text, at: l.at, last: l.at };
+    });
+    return Object.keys(byFact).map(function (k) { return byFact[k]; }).sort(function (a, b) { return a.at - b.at; }).slice(-4);
   }
   function scanNote(text) { if (SCAN.lines.indexOf(text) < 0) { SCAN.lines.push(text); scanLine(text); } }
   function scanStep() {

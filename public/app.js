@@ -80,7 +80,7 @@
   function bindEls() {
     ['frame', 'overlay', 'viewfinder', 'tags', 'cameraMsg', 'cameraMsgText', 'openDeskBtn', 'restartBtn', 'privacyBtn', 'dbg', 'dbgStat', 'dbgGrid', 'dbgForget', 'dbgDefaults', 'setup', 'setupCard', 'setupOutline', 'setupPoly', 'setupHint', 'setupBar', 'setupScore', 'setupUse', 'setupSkip', 'setupFlow', 'sfTitle', 'sfSkip', 'sfScan', 'sfScanStatus', 'sfScanCanvas', 'sfScanHud', 'sfPrompt', 'sfArrow', 'sfRing', 'sfLines', 'sfScanBar', 'sfScanFill', 'sfAlign', 'sfAngle', 'sfHint', 'sfMeter', 'sfMeterFill', 'sfChecks', 'sfBadge', 'sfScene', 'sfHud', 'sfMorph', 'sfStart', 'sfAnyway', 'homeBtn', 'phaseBadge', 'readCard', 'rcTitle', 'rcTime', 'rcSteps', 'rcThink', 'rcList', 'rcMini', 'rcFoot', 'fly', 'liveHint', 'liveHintText', 'liveHintBtn', 'setupBtn', 'hudStatus', 'hudMode', 'hudBar', 'hudInfo', 'hudStats', 'hudLog', 'zoomBar', 'zoomRange', 'zoomLabel', 'zoomReset',
       'settingsBtn', 'liveControls', 'frozenControls', 'shutterBtn', 'retakeBtn',
-      'resultCard', 'title', 'meta', 'clearBtn', 'undoBtn', 'pngBtn', 'svgBtn', 'pdfBtn', 'steadyMark', 'recentBtn', 'recentDialog', 'recentClose', 'recentList', 'recentEmpty', 'latexBtn', 'latexDialog', 'latexClose', 'latexAnnotations', 'latexCode', 'latexWarnings', 'latexStatus', 'latexCopy', 'simBtn', 'spiceBtn', 'simPanel', 'simControls', 'simError', 'simWarn', 'simTable', 'simAssumeBox', 'simAssume', 'editbar', 'addType', 'addBtn', 'paper', 'errorBox', 'errRetry',
+      'resultCard', 'title', 'meta', 'clearBtn', 'undoBtn', 'pngBtn', 'svgBtn', 'pdfBtn', 'steadyMark', 'recentBtn', 'recentStartBtn', 'recentDialog', 'recentClose', 'recentList', 'recentEmpty', 'latexBtn', 'latexDialog', 'latexClose', 'latexAnnotations', 'latexCode', 'latexWarnings', 'latexStatus', 'latexCopy', 'simBtn', 'spiceBtn', 'simPanel', 'simControls', 'simError', 'simWarn', 'simTable', 'simAssumeBox', 'simAssume', 'editbar', 'addType', 'addBtn', 'paper', 'errorBox', 'errRetry',
       'inspector', 'inspHint', 'inspComp', 'inspWire', 'popType', 'popId', 'popValue', 'popRole', 'popRotate', 'popDelete', 'wireLabel', 'wireDelete',
       'chat', 'chatLog', 'askbar', 'askInput', 'askBtn', 'problems', 'toast', 'inspLabel', 'popText', 'popSize', 'labelDelete', 'descBox', 'descText', 'descRefresh', 'descInPng', 'descQa', 'descQ', 'descA'].forEach(function (id) { els[id] = document.getElementById(id); });
   }
@@ -1991,6 +1991,7 @@
     PHASE.now = p; PHASE.movedAt = 0;
     var m = document.querySelector('main');
     m.classList.toggle('after-trace', p === 'locked' && prev === 'trace');   // the schematic is already in: it does not slide in again
+    els.recentStartBtn.hidden = p !== 'scan';   // the result panel's Recent takes over once it shows
     m.classList.add('phased'); m.classList.toggle('phase-scan', p === 'scan'); m.classList.toggle('phase-locked', p === 'locked'); m.classList.toggle('phase-trace', p === 'trace');
     renderBadge();
     var t0 = performance.now();   // the picture, the reticles and the setup outline follow the panels as they resize
@@ -2887,7 +2888,9 @@
     });
   }
   function initRecent() {
-    els.recentBtn.addEventListener('click', function () { saveRecent(); renderRecent(); els.recentDialog.showModal(); });
+    function showRecent() { saveRecent(); renderRecent(); els.recentDialog.showModal(); }
+    els.recentBtn.addEventListener('click', showRecent);
+    els.recentStartBtn.addEventListener('click', showRecent);   // the first screen's way to Recent: the panel's own button is hidden there (#221)
     els.recentClose.addEventListener('click', function () { els.recentDialog.close(); });
     window.addEventListener('beforeunload', function () { clearTimeout(recentTimer); saveRecent(); });
   }

@@ -462,7 +462,7 @@ main { max-width: 1400px; margin: 0 auto; padding: 16px 18px 0; display: grid; g
    most of the window and the camera stays beside it, small. It only grows back with Start over. */
 main.phased { max-width: none; transition: grid-template-columns .9s cubic-bezier(.3,.8,.2,1), gap .9s; }
 main.phase-scan { grid-template-columns: minmax(0, 1fr) minmax(0, 0fr); gap: 0; }
-main.phase-scan .result { opacity: 0; pointer-events: none; border-width: 0; }
+main.phase-scan .result { opacity: 0; pointer-events: none; border-width: 0; visibility: hidden; }   /* hidden from Tab and screen readers too (#221) */
 main.phase-scan .viewfinder { aspect-ratio: auto; height: calc(100vh - var(--chrome-h) - var(--sat, 0px) - 16px - 86px); min-height: 320px; }
 main.phase-scan .controls .help { display: none; }
 main.phase-scan .controls { justify-content: center; }

@@ -5,6 +5,7 @@
 //   node scripts/automerge-plan.js fresh <behind_by>   -> merge | update | wait
 //        behind_by: how many of main's commits the pull request's head lacks (compare API, main...head)
 //   node scripts/automerge-plan.js checks < files      -> the workflow files to run for these changed files, one a line
+//   node scripts/automerge-plan.js required < files    -> the names of the checks that must have run on its head
 //   node scripts/automerge-plan.js all-checks          -> every check's workflow file, one a line
 //   RUN_NAME= RUN_SHA= RUN_URL= RUN_EVENT= node scripts/automerge-plan.js red  -> {"title", "body", "labels"}
 const fs = require('fs');
@@ -22,15 +23,18 @@ function freshness(behindBy) {
   return n === 0 ? 'merge' : 'update';
 }
 
-// GitHub's path filter globs: ** crosses folders, * and ? stay within one, a leading ! excludes; the last match wins.
+// GitHub's path filter patterns (docs: "Filter pattern cheat sheet"): ** matches across folders, * within one; ? is
+// zero or one of the preceding character and + one or more of it; [..] is a character class; a leading ! excludes,
+// and the last pattern that matches wins.
 function globRe(p) {
   let re = '';
   for (let i = 0; i < p.length; i++) {
     const c = p[i];
     if (c === '*' && p[i + 1] === '*') { re += '.*'; i++; if (p[i + 1] === '/') { re = re.slice(0, -2) + '(?:.*/)?'; i++; } }
     else if (c === '*') re += '[^/]*';
-    else if (c === '?') re += '[^/]';
-    else re += c.replace(/[.+^${}()|[\]\\]/g, '\\$&');
+    else if (c === '?' || c === '+') re += c;   // a quantifier on the atom just written
+    else if (c === '[') { const j = p.indexOf(']', i + 1); if (j > i) { re += '[' + p.slice(i + 1, j).replace(/\\/g, '\\\\') + ']'; i = j; } else re += '\\['; }
+    else re += c.replace(/[.^${}()|[\]\\]/g, '\\$&');
   }
   return new RegExp('^' + re + '$');
 }
@@ -66,6 +70,10 @@ function checksFor(files) {
   });
 }
 
+// The names (as their runs report them) of the checks that must have run, green, on a pull request's head.
+const nameOf = (w) => (/^name:\s*['"]?(.+?)['"]?\s*$/m.exec(fs.readFileSync(path.join(WF, w), 'utf8')) || [])[1] || w;
+const requiredChecks = (files) => checksFor(files).map(nameOf);
+
 // One issue per workflow and commit: the title is stable, so the workflow finds an open one before making another.
 function redIssue({ name, sha, url, event }) {
   const short = String(sha || '').slice(0, 7);
@@ -78,7 +86,7 @@ function redIssue({ name, sha, url, event }) {
   };
 }
 
-module.exports = { freshness, matchPaths, prPaths, checksFor, redIssue, CHECKS };
+module.exports = { freshness, matchPaths, prPaths, checksFor, requiredChecks, redIssue, CHECKS };
 
 if (require.main === module) {
   const [cmd, arg] = process.argv.slice(2);
@@ -86,10 +94,13 @@ if (require.main === module) {
   else if (cmd === 'checks') {
     const files = fs.readFileSync(0, 'utf8').split('\n').map((s) => s.trim()).filter(Boolean);
     for (const w of checksFor(files)) console.log(w);
+  } else if (cmd === 'required') {
+    const files = fs.readFileSync(0, 'utf8').split('\n').map((s) => s.trim()).filter(Boolean);
+    for (const n of requiredChecks(files)) console.log(n);
   } else if (cmd === 'all-checks') {
     for (const w of CHECKS) console.log(w);
   } else if (cmd === 'red') {
     const e = process.env;
     console.log(JSON.stringify(redIssue({ name: e.RUN_NAME, sha: e.RUN_SHA, url: e.RUN_URL, event: e.RUN_EVENT })));
-  } else { console.error('usage: automerge-plan.js fresh <behind_by> | checks < files | all-checks | red'); process.exit(2); }
+  } else { console.error('usage: automerge-plan.js fresh <behind_by> | checks < files | required < files | all-checks | red'); process.exit(2); }
 }

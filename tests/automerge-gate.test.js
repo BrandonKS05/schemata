@@ -87,7 +87,7 @@ test('the workflow checks freshness against main before merging, and updates a s
 
 test('after each merge the checks run on main, and a red one on main opens an infra issue (#267)', () => {
   const am = automerge();
-  assert.match(am, /^  actions: write/m, 'actions: write to dispatch workflows');
+  assert.match(am, /^      actions: write/m, 'actions: write (on the merge job) to dispatch workflows');
   const after = am.slice(am.indexOf('gh pr merge'));
   assert.match(after, /automerge-plan\.js checks/);
   assert.match(after, /gh workflow run "\$w" --ref main/);
@@ -97,7 +97,7 @@ test('after each merge the checks run on main, and a red one on main opens an in
   // GITHUB_TOKEN): it looks at the latest completed run on main of every check, each time Automerge runs
   assert.doesNotMatch(job.split('steps:')[0], /^    if:/m, 'runs on every trigger');
   assert.match(job, /automerge-plan\.js all-checks/);
-  assert.match(job, /gh run list --workflow "\$w" --branch main --status completed --limit 1/);
+  assert.match(job, /gh run list --workflow "\$w" --branch main --limit 1/);
   assert.match(job, /failure\|timed_out/);
   assert.match(job, /automerge-plan\.js red/);
   assert.match(job, /gh issue create/);

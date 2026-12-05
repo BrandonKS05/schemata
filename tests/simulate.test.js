@@ -5,7 +5,7 @@ const { test } = require('node:test');
 require('../public/schematic');
 require('../public/simulate');
 const { render } = globalThis.Schematic;
-const { solve, toSpice, parseValue } = globalThis.Simulate;
+const { solve, toSpice, parseValue, format } = globalThis.Simulate;
 const sample = require('../public/sample.json').circuit;
 
 const c = (id, type, x, y, value = '', rotation = 0) => ({ id, type, x, y, rotation, value, notes: '' });
@@ -322,4 +322,50 @@ test('toSpice writes a "22 PF" capacitor as 22p, not 1u', () => {
   }));
   assert.match(deck, /^C\S* \S+ \S+ 22p$/m);
   assert.doesNotMatch(deck, /^C\S* \S+ \S+ 1u$/m);
+});
+
+// ---- format: three significant digits, rounding carries to the next prefix (#125) ----
+test('format rounds first, then picks the digits and the prefix', () => {
+  const table = [
+    [99.96, 'V', '100 V'], [9.996, 'V', '10.0 V'], [0.0099996, 'V', '10.0 mV'],
+    [999.96, 'V', '1.00 kV'], [0.99996, 'A', '1.00 A'], [999.96e-6, 'A', '1.00 mA'], [999.96e3, 'Ω', '1.00 MΩ'],
+    [-99.96, 'V', '-100 V'], [-9.996, 'V', '-10.0 V'], [-0.0099996, 'V', '-10.0 mV'], [-999.96, 'V', '-1.00 kV'],
+  ];
+  for (const [v, u, want] of table) assert.equal(format(v, u), want, `format(${v}, ${u})`);
+});
+
+test('format keeps ordinary values as they were (guards)', () => {
+  const table = [
+    [0.0047, 'A', '4.70 mA'], [5, 'V', '5.00 V'], [12.34, 'V', '12.3 V'], [123.4, 'V', '123 V'], [1234, 'Ω', '1.23 kΩ'],
+    [330, 'Ω', '330 Ω'], [1, 'V', '1.00 V'], [4.7e-6, 'A', '4.70 µA'], [0.001, 'A', '1.00 mA'], [0, 'V', '0 V'],
+    [-0.0047, 'A', '-4.70 mA'], [-12.34, 'V', '-12.3 V'], [-330, 'Ω', '-330 Ω'], [9.994, 'V', '9.99 V'], [99.94, 'V', '99.9 V'],
+  ];
+  for (const [v, u, want] of table) assert.equal(format(v, u), want, `format(${v}, ${u})`);
+});
+
+test('format always shows three significant digits', () => {
+  // 1-9.99 two decimals, 10-99.9 one decimal, 100 and up none; checked across many magnitudes, including just below each carry
+  const vals = [];
+  for (let e = -11; e <= 8; e++) for (const m of [1, 1.5, 2.2, 4.7, 9.5, 9.99, 9.996, 9.9996, 99.96, 99.5, 999.5, 999.96]) vals.push(m * 10 ** e);
+  for (const v of vals) for (const x of [v, -v]) {
+    const s = format(x, 'V');
+    assert.match(s, /^-?(\d\.\d\d|\d\d\.\d|\d\d\d) [GMkmµnp]?V$/, `format(${x}) = "${s}"`);
+  }
+});
+
+test('format never shows a negative zero', () => {
+  for (const v of [-0, -1e-13, -4e-13, -9e-13, -0.0000000000001]) {
+    const s = format(v, 'V');
+    assert.doesNotMatch(s, /^-/, `format(${v}) = "${s}"`);
+  }
+  assert.doesNotMatch(format(-1e-9 * 0.00001, 'A'), /^-0/);
+});
+
+test('format keeps huge values to three integer digits in G, or uses an exponent', () => {
+  for (const v of [1e12, 1e15, 5.5e14, -1e15]) {
+    const s = format(v, 'V');
+    assert.ok(/^-?\d{1,3}(\.\d+)? GV$/.test(s) || /e\+?\d+/i.test(s), `format(${v}) = "${s}"`);
+  }
+  assert.equal(format(999e9, 'V'), '999 GV');
+  assert.equal(format(1e9, 'V'), '1.00 GV');
 });

@@ -73,6 +73,28 @@
     }
   }
 
+  // A MOSFET's W/L as written: "W/L = 20/2" (a ratio or a fraction), or "W=30u L=2u" in either order, with the same
+  // prefix (or metres) on each. null when there is none to read, or it is not a positive number.
+  var NUM = '(\\d*\\.?\\d+(?:e[+-]?\\d+)?)';
+  function mosRatio(value) {
+    var t = String(value == null ? '' : value), r = null;
+    var m = new RegExp('w\\s*\\/\\s*l\\s*[=:]\\s*' + NUM + '(?:\\s*\\/\\s*' + NUM + ')?', 'i').exec(t);
+    if (m) r = m[2] != null ? +m[1] / +m[2] : +m[1];
+    else {
+      var len = function (name) {
+        var x = new RegExp('(?:^|[^a-z/])' + name + '\\s*[=:]\\s*' + NUM + '\\s*([a-zµμ]{0,2})(?![a-z])(?!\\s*[=:])', 'i').exec(t);
+        if (!x) return null;
+        var u = x[2].replace(/m$/i, '') || '', scale = u === '' ? 1 : PREFIX[u] != null ? PREFIX[u] : PREFIX[u.toLowerCase()];
+        return scale == null ? null : +x[1] * scale;
+      };
+      var W = len('w'), L = len('l');
+      if (W != null && L != null) r = W / L;
+    }
+    return r != null && isFinite(r) && r > 0 ? r : null;
+  }
+
+  // Is a switch drawn open? Its value or notes say "open", "off" or "drawn open" (any case), and not also "closed" or
+
   var NUM_AC = '(\\d*\\.?\\d+(?:e[+-]?\\d+)?)';
   // Is a switch drawn open? Its value or notes say "open", "off" or "drawn open" (any case), and not also "closed" or
   // "on" ("on/off" is a description, not a state). With no state written it is closed, as before. The simulation
@@ -394,8 +416,12 @@
           break;
         case 'nmos': case 'pmos': {
           if (!assumptions.some(function (s) { return /^MOSFETs/.test(s); })) assumptions.push('MOSFETs: square law, V_t = 1 V, k′ = 200 µA/V² × W/L (W/L = 10 unless written)');
-          var wl = /w\s*\/\s*l\s*=\s*([\d.]+)/i.exec(String(p.value || '')), k = 2e-4 * (wl ? parseFloat(wl[1]) : 10);
-          els.push({ kind: 'M', id: p.id, pmos: t === 'pmos', nodes: [pin(p, 'd'), pin(p, 'g'), pin(p, 's')], pins: ['d', 'g', 's'], k: k, vt: 1, wl: wl ? parseFloat(wl[1]) : 10 });
+          var wl = mosRatio(p.value);
+          if (wl == null) {
+            wl = 10;
+            if (/\b[wl]\s*(?:=|:|\/\s*[wl])/i.test(String(p.value || ''))) assumptions.push(p.id + ': W/L “' + String(p.value).trim() + '” could not be read, assumed 10');
+          }
+          els.push({ kind: 'M', id: p.id, pmos: t === 'pmos', nodes: [pin(p, 'd'), pin(p, 'g'), pin(p, 's')], pins: ['d', 'g', 's'], k: 2e-4 * wl, vt: 1, wl: wl });
           break;
         }
         case 'opamp': {
@@ -857,7 +883,7 @@
         case 'M': {
           var mm = e.pmos ? 'PMOS_SQ' : 'NMOS_SQ';
           models[mm] = '.model ' + mm + ' ' + (e.pmos ? 'PMOS' : 'NMOS') + '(Level=1 Vto=' + (e.pmos ? -e.vt : e.vt) + ' Kp=200u)';
-          lines.push(ref('M', e.id) + ' ' + nn(n[0]) + ' ' + nn(n[1]) + ' ' + nn(n[2]) + ' ' + nn(n[2]) + ' ' + mm + ' W=' + e.wl + 'u L=1u'); break;
+          lines.push(ref('M', e.id) + ' ' + nn(n[0]) + ' ' + nn(n[1]) + ' ' + nn(n[2]) + ' ' + nn(n[2]) + ' ' + mm + ' W=' + Number(e.wl.toPrecision(6)) + 'u L=1u'); break;
         }
         case 'E': {
           // the supply pins, when wired, go to the subcircuit so the output clips at them as it does in the app

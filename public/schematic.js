@@ -41,6 +41,10 @@
     op_amp: 'opamp', operational_amplifier: 'opamp', polarized_capacitor: 'capacitor_polarized', capacitor_polarised: 'capacitor_polarized',
     polarised_capacitor: 'capacitor_polarized', electrolytic_capacitor: 'capacitor_polarized', pot: 'potentiometer', bulb: 'lamp',
     dc_source: 'voltage_source', dc_voltage_source: 'voltage_source', ac_voltage_source: 'ac_source', zener_diode: 'zener', light_emitting_diode: 'led',
+    // long names for common parts (#248)
+    npn_transistor: 'npn', pnp_transistor: 'pnp', gnd: 'ground', earth: 'ground', variable_resistor: 'potentiometer',
+    schottky: 'diode', schottky_diode: 'diode', push_button: 'switch', pushbutton: 'switch',
+    n_channel_mosfet: 'nmos', p_channel_mosfet: 'pmos',
   };
   // Every lookup by a name that came from a drawing goes through has(): a plain `map[name]` also finds what every object
   // inherits, so a part typed "constructor", "toString" or "__proto__" (or a pin named so) would be taken as known.
@@ -293,6 +297,8 @@
       var id = String(raw.id || ('X' + (i + 1)));
       var type = canonType(raw.type), c = { id: id, type: has(PINS, type) ? type : 'other', value: raw.value == null ? '' : String(raw.value), x: num(raw.x, 50), y: num(raw.y, 50), rotation: normRot(raw.rotation), notes: raw.notes || '' };
       if (!has(PINS, type) && raw.type) c.value = c.value || String(raw.type);
+      // a part with no symbol here (a JFET, a transformer) is drawn as a box; say so once, by the type as written
+      if (!has(PINS, type) && typeof raw.type === 'string' && raw.type.trim() && raw.type.trim().toLowerCase() !== 'other') problems.push('unsupported part: ' + raw.type.trim());
       if (opts.exportGeometry) {
         if (Object.prototype.hasOwnProperty.call(byId, id.toLowerCase())) exportWarnings.push('Duplicate component ID: ' + id);
         if (!has(PINS, type) && raw.type) exportWarnings.push('Unknown component type for ' + id + ': ' + raw.type);
@@ -451,7 +457,9 @@
           var fs = labelSize(l);
           return { x: +l.x, y: +l.y + fs * 0.35, text: String(l.text), size: fs, anchor: 'middle', bold: num(l.size, 1) >= 1.5 };
         }),
-        warnings: exportWarnings.concat(problems),
+        // the export names an unknown type itself ("Unknown component type for X1: ..."), so render's "unsupported
+        // part" line for the same part is not said twice
+        warnings: exportWarnings.concat(problems.filter(function (p) { return !/^unsupported part: /.test(p); })),
       };
     }
     return result;

@@ -20,6 +20,9 @@
   function parseValue(text, unit) {
     if (text == null) return null;
     var s = String(text).replace(/[−–]/g, '-')
+      // thousands grouped by a space, no-break space or thin space ("1 000 Ω", "2 200 000"); not after a letter, so a
+      // name such as "R1 220" stays apart
+      .replace(/(^|[^\dA-Za-z.,])(\d{1,3})((?:[    ]\d{3})+)(?![\d.,])/g, function (all, pre, head, groups) { return pre + head + groups.replace(/[    ]/g, ''); })
       // thousands written with dots or commas in two or more groups ("1.000.000", "1,000,000"); one group stays a decimal
       .replace(/(^|[^\d.,])(\d{1,3})((?:([.,])\d{3})(?:\4\d{3})+)(?![\d.,])/g, function (all, pre, head, groups) { return pre + head + groups.replace(/[.,]/g, ''); })
       .replace(/,/g, '.');

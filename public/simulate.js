@@ -654,8 +654,9 @@
     if (!isFinite(v)) return '0';
     var a = Math.abs(v), units = [[1e9, 'G'], [1e6, 'Meg'], [1e3, 'k'], [1, ''], [1e-3, 'm'], [1e-6, 'u'], [1e-9, 'n'], [1e-12, 'p']];
     if (a === 0) return '0';
-    for (var i = 0; i < units.length; i++) if (a >= units[i][0] * 0.9995) return +(v / units[i][0]).toPrecision(4) + units[i][1];
-    return v.toExponential(3);
+    // 6 significant digits, so the deck simulates the value the app solved with (12345 is 12.345k, not 12.35k)
+    for (var i = 0; i < units.length; i++) if (a >= units[i][0] * 0.9999995) return +(v / units[i][0]).toPrecision(6) + units[i][1];
+    return v.toExponential(5);
   }
   function toSpice(drawn, title, opts) {
     var net = build(drawn, opts), names = net.nets.map(function (n, i) {
@@ -733,7 +734,9 @@
     lines.push('', '.op');
     if (net.els.some(function (e) { return e.ac != null; })) lines.push('.ac dec 20 10 1Meg');
     lines.push('.end', '');
-    return lines.join('\n');
+    // a line break inside a value, an id or a note must not start a line of its own (ngspice reads it as a card): every
+    // line is flattened, CR and LF to a space, so a comment stays one comment
+    return lines.map(function (l) { return String(l).replace(/[ \t]*[\r\n]+[ \t]*/g, ' '); }).join('\n');
   }
 
   global.Simulate = { solve: solve, toSpice: toSpice, parseValue: parseValue, format: format };

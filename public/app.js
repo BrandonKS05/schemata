@@ -2614,9 +2614,9 @@
       var pic = document.createElement('div'); pic.className = 'recent-pic';
       try { pic.innerHTML = Schematic.render(item.circuit).svg; } catch (e) {}
       var info = document.createElement('div'); info.className = 'recent-info';
-      var t = document.createElement('b'); t.textContent = item.title || 'Schematic';
-      var n = (item.circuit.components || []).filter(function (c) { return !isNet(c); }).length;
-      var sub = document.createElement('small'); sub.textContent = n + ' part' + (n === 1 ? '' : 's') + ' · ' + new Date(item.at).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }) + (item.id === state.drawId ? ' · on screen' : '');
+      var sm = Recent.summary(item, isNet), n = sm.parts;   // public/recent.js: never throws on an odd entry
+      var t = document.createElement('b'); t.textContent = sm.title;
+      var sub = document.createElement('small'); sub.textContent = n + ' part' + (n === 1 ? '' : 's') + (sm.when ? ' · ' + sm.when : '') + (item.id === state.drawId ? ' · on screen' : '');
       info.appendChild(t); info.appendChild(sub);
       var open = document.createElement('button'); open.className = 'btn small primary'; open.textContent = 'Open';
       open.disabled = item.id === state.drawId;

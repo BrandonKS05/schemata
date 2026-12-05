@@ -165,6 +165,33 @@
       if (v == null || !isFinite(v)) { assumptions.push(p.id + ': ' + (p.value ? '“' + p.value + '” is not a number, ' : 'no value, ') + 'assumed ' + format(fallback, what)); return fallback; }
       return v;
     }
+    // A battery's or voltage source's volts. Written volts win ("9V", "3.3 V", "500mV"); then a cell type, alone or
+    // counted ("AA", "PP3", "CR2032", "2xAA", "4 × AAA"), read as its nominal voltage with a note; then a bare number
+    // ("1.5"). Digits glued to letters are a model number ("LM358", "XY44"), never volts: the fallback, with a note.
+    function sourceVolts(p, fallback) {
+      var text = String(p.value == null ? '' : p.value).trim();
+      var v = parseValue(text, 'V');
+      if (v != null && isFinite(v)) return v;
+      var m = /^(?:(\d+)\s*[x×]\s*)?([a-z0-9]+)$/i.exec(text), cell = m && cellVolts(m[2]);
+      if (cell != null) {
+        var n = m[1] ? parseInt(m[1], 10) : 1, total = n * cell;
+        assumptions.push(p.id + ': “' + text + '” read as ' + (n > 1 ? n + ' × ' : '') + m[2].toUpperCase() + ' cell' + (n > 1 ? 's' : '') + ' at ' + format(cell, 'V') +
+          (n > 1 ? ' each: ' + format(total, 'V') : ''));
+        return total;
+      }
+      if (!/[a-z]\d|\d[a-z]/i.test(text)) return val(p, null, fallback, 'V');   // a bare number, or nothing usable
+      assumptions.push(p.id + ': “' + text + '” looks like a part number, not volts, assumed ' + format(fallback, 'V'));
+      return fallback;
+    }
+    // nominal cell voltages by type
+    function cellVolts(name) {
+      var k = name.toUpperCase();
+      if (/^(AAA|AA|C|D|LR44|AG13)$/.test(k)) return 1.5;
+      if (/^(PP3|6LR61|9V)$/.test(k)) return 9;
+      if (/^CR\d{4}$/.test(k)) return 3;
+      if (/^(18650|21700|14500)$/.test(k)) return 3.7;
+      return null;
+    }
     // a value the simulation cannot do without (a capacitance, an inductance, an AC amplitude): read like val(), and 0
     // (or a negative capacitance or inductance) is no usable value either; each fallback is noted as an assumption
     function usable(p, unit, fallback, what) {
@@ -222,7 +249,7 @@
           break;
         case 'battery': case 'voltage_source':
           a = pin(p, '1'); b = pin(p, '2');
-          els.push({ kind: 'V', id: p.id, nodes: [a, b], v: val(p, 'V', t === 'battery' ? 9 : 5, 'V'), pins: ['1', '2'], source: true });
+          els.push({ kind: 'V', id: p.id, nodes: [a, b], v: sourceVolts(p, t === 'battery' ? 9 : 5), pins: ['1', '2'], source: true });
           break;
         case 'ac_source':
           a = pin(p, '1'); b = pin(p, '2');

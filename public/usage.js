@@ -37,8 +37,11 @@
   }
   function line(t) {
     if (!t.calls) return 'nothing yet';
-    var k = t.tokens >= 1e6 ? (t.tokens / 1e6).toFixed(2) + 'M' : t.tokens >= 1e3 ? Math.round(t.tokens / 1e3) + 'k' : String(t.tokens);
-    return t.calls + ' call' + (t.calls === 1 ? '' : 's') + ' · ' + k + ' tokens · ' + (t.priced ? '' : 'at least ') + '$' + t.usd.toFixed(2);
+    // M from 999500 up: what would round to "1000k" is shown as "1.00M"
+    var k = t.tokens >= 999500 ? (t.tokens / 1e6).toFixed(2) + 'M' : t.tokens >= 1e3 ? Math.round(t.tokens / 1e3) + 'k' : String(t.tokens);
+    // under half a cent: "<$0.01", not "$0.00" next to a real call (with unpriced calls, "at least" as before)
+    var cost = !t.priced ? 'at least $' + t.usd.toFixed(2) : t.usd < 0.005 ? '<$0.01' : '$' + t.usd.toFixed(2);
+    return t.calls + ' call' + (t.calls === 1 ? '' : 's') + ' · ' + k + ' tokens · ' + cost;
   }
 
   global.Usage = { PRICES: PRICES, cost: cost, tokens: tokens, add: add, dayKey: dayKey, empty: empty, valid: valid, line: line };

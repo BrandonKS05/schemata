@@ -70,6 +70,23 @@
     }
   }
 
+  // A capacitor's label in the forms parseValue reads -> { text, note }. A printed 3-digit code (the whole label, with
+  // an optional tolerance letter and an optional voltage rating before or after it, "104 50V") is two digits times a
+  // multiplier in pF: 10^third for 0-7, and by convention 0.01 for 8 and 0.1 for 9 ("104K" is 100 nF, "473J" 47 nF,
+  // "109" 1.0 pF). A bare code ending in 0 ("100", "470", no tolerance letter) is also how people write µF on an
+  // electrolytic, so it comes with a note; a tolerance letter ("100K") marks it as a printed code. "MMFD" is pF and "MFD" µF, the old way of writing them ("470 MFD" is 470 µF, not 470 MF). Anything else
+  // is left as it is, with no note.
+  var CAP_CODE = /^\s*(?:\d+(?:\.\d+)?\s*V(?:DC)?[\s,/]+)?(\d\d)(\d)\s*([BCDFGJKMZ])?(?:[\s,/]+\d+(?:\.\d+)?\s*V(?:DC)?)?\s*$/i;
+  function capText(text) {
+    var s = String(text == null ? '' : text), code = CAP_CODE.exec(s);
+    if (code) {
+      var d = +code[2], pf = Number((+code[1] * (d <= 7 ? Math.pow(10, d) : d === 8 ? 0.01 : 0.1)).toPrecision(6));
+      // in pF: a bare "F" after a number would be read as the femto prefix
+      return { text: pf + ' pF', note: d === 0 && !code[3] ? '“' + s.trim() + '” read as the code ' + code[1] + code[2] + ' = ' + format(pf * 1e-12, 'F') + '; write ' + code[1] + code[2] + 'µF if you meant microfarads' : '' };
+    }
+    return { text: s.replace(/(\d)\s*MMFD\b/gi, '$1 pF').replace(/(\d)\s*MFD\b/gi, '$1 µF'), note: '' };
+  }
+
   var SI = [[1e9, 'G'], [1e6, 'M'], [1e3, 'k'], [1, ''], [1e-3, 'm'], [1e-6, 'µ'], [1e-9, 'n'], [1e-12, 'p']];
   function format(v, unit) {
     if (v == null || !isFinite(v)) return '—';
@@ -176,7 +193,9 @@
           break;
         case 'capacitor': case 'capacitor_polarized':
           a = pin(p, '1'); b = pin(p, '2');
-          els.push({ kind: 'C', id: p.id, nodes: [a, b], c: usable(p, 'F|$', 1e-6, 'F'), pins: ['1', '2'] });   // open at DC
+          var ct = capText(p.value);
+          if (ct.note) assumptions.push(p.id + ': ' + ct.note);
+          els.push({ kind: 'C', id: p.id, nodes: [a, b], c: usable(Object.assign({}, p, { value: ct.text }), 'F|$', 1e-6, 'F'), pins: ['1', '2'] });   // open at DC
           break;
         case 'switch': {
           a = pin(p, '1'); b = pin(p, '2');

@@ -29,7 +29,9 @@
       .replace(/,/g, '.')
       // RKM with a unit letter as the decimal point: "3V3" is 3.3 V, "2A5" 2.5 A, "1W5" 1.5 W. Not inside a word or
       // after a decimal ("1.2V3" stays as it is), and only between digits, so "16V 100µF" and "1/4W" are untouched.
-      .replace(/(^|[^\dA-Za-z.])(\d+)([VvAW])(\d+)(?![\d.A-Za-z])/g, '$1$2.$4$3');
+      // The digits after the letter must end the number: not followed by any letter in any script (µ, μ, Ω, Ω, k…) or
+      // a degree sign, so a rating run into the value ("16V100µF", "10V47Ω") keeps its value.
+      .replace(/(^|[^\d\p{L}.])(\d+)([VvAW])(\d+)(?![\d.\p{L}°])/gu, '$1$2.$4$3');
     // RKM with a leading R: "R47" is 0.47, "R022" 0.022 (an optional ohm after it). Only when that is the whole value,
     // so a part name beside the value ("R1 220") is not read as a fraction.
     var lead = /^\s*([+-]?)\s*[Rr](\d+)\s*(?:Ω|Ω|ohms?)?\s*$/i.exec(s);

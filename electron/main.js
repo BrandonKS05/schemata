@@ -5,6 +5,7 @@ const { app, BrowserWindow, ipcMain, nativeTheme, session, shell, systemPreferen
 const path = require('path');
 const fs = require('fs');
 const { listen, loadEnvFile, ROOT } = require('../lib/server');
+const { isSafeExternal, isAppUrl } = require('../lib/external');
 const KeyShape = require('../public/keyshape.js');   // the same key rule as the settings sheet
 
 const MODELS = ['claude-opus-5-5', 'claude-sonnet-5-5'];
@@ -93,7 +94,14 @@ function createWindow() {
   });
   win.once('ready-to-show', () => { if (!process.env.SCHEMATA_SMOKE) win.show(); });   // the launch check stays out of sight
   win.loadURL(serverUrl);
-  win.webContents.setWindowOpenHandler(({ url }) => { shell.openExternal(url); return { action: 'deny' }; });
+  // links that open a window: http(s) go to the user's browser, anything else (file:, javascript:, custom schemes) is
+  // dropped; no new app window is ever made. The page itself may only move within the app's own server.
+  win.webContents.setWindowOpenHandler(({ url }) => { if (isSafeExternal(url)) shell.openExternal(url); return { action: 'deny' }; });
+  win.webContents.on('will-navigate', (event, url) => {
+    if (isAppUrl(url, serverUrl)) return;
+    event.preventDefault();
+    if (isSafeExternal(url)) shell.openExternal(url);
+  });
   win.on('closed', () => { win = null; cameraStop(); });
 }
 

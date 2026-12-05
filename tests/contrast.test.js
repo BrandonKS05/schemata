@@ -3,6 +3,9 @@
 // hard-coded colour); the variable resolves to a #hex or rgb() colour in the light :root block and in the dark one (prefers-color-scheme: dark,
 // falling back to the light value). The text sits on --panel, --bg or --panel2 (the worst of the three counts). Amber character: hue 25-50
 // degrees and HSL saturation of at least 0.4. Disabled buttons: `.btn:disabled` text (its colour, default --text) at its `opacity`, over --panel, is at least 3:1.
+// #239 adds .desc-stale (on the themed notes header, whose sticky background must then be a theme variable) and the two camera-surface
+// ambers, .tag.unsure .lab .role and .rc-unsure: inside .theme-dark, so they resolve with its variables and sit on its --panel/--bg/--panel2 or
+// the read card's own rgba(21,19,16,.86) (taken as opaque).
 // Not covered (needs a browser): the translucent amber chip background behind the text, and elements inside .theme-dark surfaces.
 'use strict';
 const assert = require('node:assert/strict');
@@ -44,7 +47,7 @@ function hsl([r, g, b]) {
   return { h: ((h * 60) + 360) % 360, s, l };
 }
 
-const TARGETS = ['.sim-warn', '.insp-unsure', '.insp-unsure > span::before', '.to-check'];
+const TARGETS = ['.sim-warn', '.insp-unsure', '.insp-unsure > span::before', '.to-check', '.desc-stale'];   // .desc-stale: #239
 for (const [theme, vars] of [['light', light], ['dark', dark]]) {
   for (const sel of TARGETS) {
     test(`${sel} in ${theme}: a theme variable, at least 4.5:1, and still amber`, () => {
@@ -68,3 +71,24 @@ for (const [theme, vars] of [['light', light], ['dark', dark]]) {
     assert.ok(cr >= 3, `disabled text is ${cr.toFixed(2)}:1 (opacity ${op})`);
   });
 }
+
+// #239: the amber "check" notes on the camera view (the label under a part, the read card's row) use the theme variables too
+const themeDark = Object.assign({}, light, decls(/(?:^|\n)\.theme-dark\s*\{([^}]*)\}/.exec(css)[1]));
+for (const sel of ['.tag.unsure .lab .role', '.rc-unsure']) {
+  test(`${sel} on the always-dark camera view: a theme variable, at least 4.5:1, and still amber`, () => {
+    const r = rule(sel);
+    assert.ok(r && r.color, `${sel} sets a colour`);
+    assert.ok(/^var\(--[\w-]+\)$/.test(r.color), `${sel} uses a theme variable, not ${r.color}`);
+    const fg = rgb(resolve(r.color, themeDark));
+    const backs = ['--panel', '--bg', '--panel2'].map(b => rgb(resolve(`var(${b})`, themeDark))).concat([[21, 19, 16]]);
+    const worst = Math.min(...backs.map(b => ratio(fg, b)));
+    assert.ok(worst >= 4.5, `${sel} is ${worst.toFixed(2)}:1`);
+    const { h, s } = hsl(fg);
+    assert.ok(h >= 25 && h <= 50 && s >= 0.4, `${sel} keeps its amber: hue ${h.toFixed(0)}, saturation ${s.toFixed(2)}`);
+  });
+}
+test('the stale notes header is on a theme background, not a hard-coded dark one, so .desc-stale sits on the panel in light mode', () => {
+  const r = rule('.desc.stale .desc-h');
+  assert.ok(r && r.background, 'the sticky header sets a background');
+  assert.ok(/var\(--(panel|bg|panel2)\)/.test(r.background), `background is ${r.background}`);
+});

@@ -50,6 +50,7 @@ signal(SIGPIPE, SIG_IGN)
 // ---- output: framed messages on stdout, logs on stderr
 let outLock = NSLock()
 var plainStatus = false   // `warp` / `selftest`: print status as a JSON line instead of a framed message
+let seenPrinted = DispatchSemaphore(value: 0)   // `seentest`: signalled once the "seen" answer is printed
 func writeAll(_ data: Data) -> Bool {
   var ok = true
   data.withUnsafeBytes { (p: UnsafeRawBufferPointer) in
@@ -76,7 +77,7 @@ func printJSON(_ obj: Any) {
   FileHandle.standardOutput.write("\n".data(using: .utf8)!)
 }
 func status(_ obj: [String: Any]) {
-  if plainStatus { printJSON(obj); return }
+  if plainStatus { printJSON(obj); if obj["type"] as? String == "seen" { seenPrinted.signal() }; return }
   if let d = try? JSONSerialization.data(withJSONObject: obj) { send(0x53, d) }
 }
 func log(_ s: String) { FileHandle.standardError.write((s + "\n").data(using: .utf8)!) }
@@ -1433,7 +1434,9 @@ case "seentest":
   guard let pb = pbOut else { log("seentest: no pixel buffer"); exit(1) }
   e.ci.render(img, to: pb)
   e.detectPose(pb, [[0.19, 1], [0.81, 1], [0.66, 0.6], [0.34, 0.6]])
-  Thread.sleep(forTimeInterval: 3)   // it answers on its own queue
+  // it answers on its own queue: wait for the answer itself. A fixed 3 s sleep used to exit before a slow answer
+  // (Vision under load, several test runs at once) and printed nothing (#160).
+  if seenPrinted.wait(timeout: .now() + 60) == .timedOut { log("seentest: no answer from the pose request in 60 s"); exit(1) }
   exit(0)
 case "cleantest":
   // deskview cleantest IN.jpg OUT.jpg: shades the picture (dark at one side, as a lamp would) and cleans it; prints

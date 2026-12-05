@@ -131,7 +131,11 @@
         ctx.fillText(b.label + ' ' + Math.round(b.conf * 100) + '%', p[0] + s + 4, p[1] - s + 8);
       });
     }
-    return { paint: paint, destroy: function () { dead = true; ctx.clearRect(0, 0, canvas.width, canvas.height); } };
+    function project(points, w, h) {   // frame pixels -> canvas pixels (CSS), as paint draws them
+      var W = canvas.clientWidth || canvas.width, H = canvas.clientHeight || canvas.height, f = fit(W, H, w || 320, h || 240);
+      return (points || []).map(function (p) { return { x: f.x + p.x * f.k, y: f.y + p.y * f.k }; });
+    }
+    return { paint: paint, project: project, destroy: function () { dead = true; ctx.clearRect(0, 0, canvas.width, canvas.height); } };
   }
   // the 3-5 strongest tracked points, spread out, as bracket targets
   function brackets(tracks, max) {

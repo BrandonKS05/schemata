@@ -124,3 +124,10 @@ test('European dot grouping is thousands, not two decimal points', () => {
 test('the server and the page share one copy of the value check', () => {
   assert.strictEqual(valueNote, require('../public/scanmath').valueNote);
 });
+
+test('a space-grouped value is never flagged (#109)', () => {
+  assert.strictEqual(valueNote('resistor', '1 000 Ω'), '');
+  assert.strictEqual(valueNote('resistor', '2 200 000'), '');
+  assert.strictEqual(valueNote('resistor', '10 000'), '');
+  assert.strictEqual(valueNote('capacitor', '10 000 µF'), '');
+});

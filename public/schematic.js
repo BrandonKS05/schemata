@@ -457,7 +457,9 @@
           var fs = labelSize(l);
           return { x: +l.x, y: +l.y + fs * 0.35, text: String(l.text), size: fs, anchor: 'middle', bold: num(l.size, 1) >= 1.5 };
         }),
-        warnings: exportWarnings.concat(problems),
+        // the export names an unknown type itself ("Unknown component type for X1: ..."), so render's "unsupported
+        // part" line for the same part is not said twice
+        warnings: exportWarnings.concat(problems.filter(function (p) { return !/^unsupported part: /.test(p); })),
       };
     }
     return result;

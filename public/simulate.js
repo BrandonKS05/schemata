@@ -166,7 +166,8 @@
           var lv = parseValue(p.value, 'V'), lw = parseValue(p.value, 'W'), lr = parseValue(p.value, 'Ω|ohm');
           var r = lr != null ? lr : lv != null && lw ? lv * lv / lw : null;
           if (r == null) { r = 100; assumptions.push(p.id + ': lamp taken as 100 Ω'); }
-          els.push({ kind: 'R', id: p.id, nodes: [a, b], r: Math.max(1e-3, Math.abs(r)), pins: ['1', '2'] });
+          // a lamp is limited by its own written wattage, never by a resistor's ¼ W
+          els.push({ kind: 'R', id: p.id, nodes: [a, b], r: Math.max(1e-3, Math.abs(r)), pins: ['1', '2'], lamp: true, rating: lw > 0 ? lw : null });
           break;
         }
         case 'voltmeter':
@@ -550,12 +551,13 @@
     // power above the part's own rating when one is written ("… more than its 1 W rating"), else above ¼ W
     function overRating(e, r, plain) {
       var limit = e.rating || 0.25, p = Math.abs(r.p);
-      if (p <= limit) return;
+      if (p <= limit * (1 + 1e-9)) return;   // a part at exactly its rating (a 12 V 5 W lamp on 12 V) is fine
       warnings.push(e.id + ' dissipates ' + format(p, 'W') + ', ' + (e.rating ? 'more than its ' + Number(e.rating.toPrecision(3)) + ' W rating' : plain));
     }
     net.els.forEach(function (e) {
       var r = parts[e.id];
-      if (e.kind === 'R' && !e.part) overRating(e, r, 'more than a ¼ W resistor can take');
+      if (e.kind === 'R' && e.lamp) { if (e.rating) overRating(e, r); }   // a lamp with no wattage written: no limit to check
+      else if (e.kind === 'R' && !e.part) overRating(e, r, 'more than a ¼ W resistor can take');
       if (e.kind === 'D' && e.led) {
         if (r.i > 0.03) warnings.push(e.id + ' carries ' + format(r.i, 'A') + ': most LEDs are rated for 20–30 mA');
         if (r.v < -5) warnings.push(e.id + ' is reverse biased by ' + format(-r.v, 'V') + ': LEDs only stand about 5 V in reverse');

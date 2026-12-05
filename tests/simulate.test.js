@@ -538,3 +538,51 @@ test('a circuit with no ground part at all is unchanged (guard)', () => {
   near(netV(r, 'V1.1'), 9, 1e-6, 'V1 plus');
   near(netV(r, 'V1.2'), 0, 1e-9, 'V1 minus');
 });
+
+// ---- a lamp is limited by its own rating, not the 1/4 W of a resistor (#172) ----
+const lampOn = (value, volts = '12 V') => {
+  const circuit = { components: [c('V1', 'battery', 10, 30, volts, 90), c('L1', 'lamp', 30, 10, value), c('G', 'ground', 30, 50)], wires: [w('V1.1', 'L1.1'), w('L1.2', 'G.1'), w('V1.2', 'G.1')] };
+  const r = solve(render(circuit));
+  assert.ok(r.ok);
+  return { circuit, r, warns: r.warnings.filter(x => /^L1 /.test(x)) };
+};
+
+test('a lamp "12V 5W" on 12 V runs at its rated 5 W with no warning', () => {
+  const { r, warns } = lampOn('12V 5W');
+  near(r.parts.L1.p, 5, 1e-6, '12 V, 5 W lamp power');   // R = 12^2 / 5 = 28.8 ohm, P = 12^2 / 28.8
+  assert.deepEqual(warns, []);
+});
+
+test('a lamp is warned only above its own rating, and the message names the lamp and the rating', () => {
+  // a 6 V 5 W lamp is 7.2 ohm; on 12 V it takes 20 W
+  const { r, warns } = lampOn('6V 5W');
+  near(r.parts.L1.p, 20, 1e-6, '6 V lamp on 12 V');
+  assert.equal(warns.length, 1, JSON.stringify(r.warnings));
+  assert.match(warns[0], /^L1 dissipates/);
+  assert.match(warns[0], /more than its 5 W rating/);
+  assert.doesNotMatch(warns[0], /¼ W|resistor/);
+});
+
+test('a lamp with no wattage gets no 1/4 W resistor warning', () => {
+  for (const value of ['', '100 Ω', '10 Ω', 'bulb']) {
+    const { warns } = lampOn(value);
+    assert.deepEqual(warns.filter(x => /dissipates/.test(x)), [], `"${value}"`);
+  }
+});
+
+test('the lamp row in the Simulate table is not hot at its rated power, and is hot above it', () => {
+  const SimRows = require('../public/simrows.js');
+  const rated = lampOn('12V 5W'), over = lampOn('6V 5W');
+  assert.equal(SimRows.rows(rated.circuit.components, rated.r).find(x => x.id === 'L1').hot, false);
+  assert.equal(SimRows.rows(over.circuit.components, over.r).find(x => x.id === 'L1').hot, true);
+});
+
+test('resistors warn exactly as before (guard)', () => {
+  const ws = (value) => run({
+    components: [c('V1', 'battery', 10, 30, '5 V', 90), c('R1', 'resistor', 30, 10, value), c('G', 'ground', 30, 50)],
+    wires: [w('V1.1', 'R1.1'), w('R1.2', 'G.1'), w('V1.2', 'G.1')],
+  }).warnings.filter(x => /^R1 dissipates/.test(x));
+  assert.match(ws('10')[0], /more than a ¼ W resistor can take/);
+  assert.match(ws('1W 10')[0], /\b1 W rating/);
+  assert.deepEqual(ws('5W 10'), []);
+});

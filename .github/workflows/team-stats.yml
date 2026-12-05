@@ -6,7 +6,9 @@ name: Team stats
 #
 # When it runs: on push to main (hand merges), when an Automerge run finishes (a merge made with GITHUB_TOKEN does not
 # start push workflows, so automerged PRs would otherwise never update the table), and by hand.
-# No loop: when the stats PR's own merge is the head of main, team-pr.js answers "none".
+# No loop: when the stats PR's own merge is the head of main, team-pr.js answers "none"; and when team-stats already
+# holds the same README, the open PR is left alone (no push, no new Tests run to cancel the one in flight). Only
+# successful Automerge runs count: a cancelled or skipped one starts nothing here.
 # CI on the stats PR: a push or PR made with GITHUB_TOKEN starts no workflows, so this dispatches Tests on the
 # team-stats branch itself (workflow_dispatch is the exception GitHub allows); Automerge then sees a green Tests run.
 
@@ -30,6 +32,7 @@ concurrency:
 
 jobs:
   team:
+    if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
@@ -47,7 +50,10 @@ jobs:
           result=$(node scripts/team.js)
           echo "README team section: $result"
           existing=$(gh pr list --state open --head team-stats --base main --json number --jq '.[0].number // empty')
-          action=$(CHANGED=$([ "$result" = changed ] && echo 1 || echo 0) EXISTING_PR="$existing" HEAD_SUBJECT="$head_subject" node scripts/team-pr.js)
+          same=0
+          if git fetch -q --depth=1 origin team-stats 2>/dev/null && git show FETCH_HEAD:README.md | cmp -s - README.md; then same=1; fi
+          echo "team-stats already has this README: $same"
+          action=$(CHANGED=$([ "$result" = changed ] && echo 1 || echo 0) EXISTING_PR="$existing" HEAD_SUBJECT="$head_subject" BRANCH_SAME="$same" node scripts/team-pr.js)
           echo "action: $action"
           [ "$action" = none ] && exit 0
           git config user.name 'github-actions[bot]'

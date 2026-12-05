@@ -2547,8 +2547,9 @@
       .then(function (last) {
         state.model = last.model || state.model; state.readMs = last.ms || 0;
         if (opts.chat) {
-          turn.a = last.reply || turn.a || (last.changed ? 'Done.' : 'No reply.'); turn.changed = !!(last.changed && last.result); turn.pending = false;
-          var cutChat = CutOff.read(last); turn.cut = cutChat.truncated ? cutChat.note : '';   // the reply so far, marked as cut off (#258)
+          var cutChat = CutOff.split(last.reply || turn.a, CutOff.read(last));   // the reply so far, marked as cut off, the note once (#258)
+          turn.a = cutChat.text || (cutChat.note ? '' : last.changed ? 'Done.' : 'No reply.'); turn.cut = cutChat.note;
+          turn.changed = !!(last.changed && last.result); turn.pending = false;
           if (turn.cut) toast(turn.cut);   // announced once; the line under the reply stays
           state.incoming = null;
           if (turn.changed) { applyResult(last.result, shot, opts); hudLog('✓ schematic changed', 'ok'); toast('Schematic changed'); if (state.frozen && (autoNotes() || state.description)) describe(true); }   // the notes follow the change
@@ -3116,8 +3117,9 @@
       renderDesc();
     }).then(function (last) {
       if (ctrl !== descCtrl) return;
-      state.description = last.description || ''; state.question = last.question || ''; state.answer = last.answer || ''; saveRecentSoon();
-      var cutDesc = CutOff.read(last); state.descCut = cutDesc.truncated ? cutDesc.note : '';   // the notes so far, marked (#258)
+      var cutDesc = CutOff.read(last), descSplit = CutOff.split(last.description, cutDesc);   // the notes so far, the note once (#258)
+      state.description = descSplit.text; state.question = last.question || ''; state.answer = last.answer || ''; saveRecentSoon();
+      state.descCut = cutDesc.truncated ? cutDesc.note : '';
       if (state.descCut) toast(state.descCut);
       hudLog(state.answer ? '✓ notes ready · question answered' : '✓ notes ready', 'ok');
     }).catch(function (err) { if (ctrl === descCtrl) state.descError = err && err.name === 'AbortError' ? 'The notes timed out. Try Refresh.' : (err && err.message) || 'Could not write the notes.'; })
@@ -3130,8 +3132,8 @@
     renderDesc();
   }
   function renderDesc() {
-    var manual = state.frozen && !!state.capture && !autoNotes() && comps().length && !state.describing && !state.description && !state.descError;
-    var show = state.frozen && (state.describing || state.description || state.descError || manual);
+    var manual = state.frozen && !!state.capture && !autoNotes() && comps().length && !state.describing && !state.description && !state.descError && !state.descCut;
+    var show = state.frozen && (state.describing || state.description || state.descError || state.descCut || manual);
     els.descBox.hidden = !show; if (!show) return;
     els.descRefresh.textContent = manual ? 'Write' : 'Refresh';
     els.descRefresh.title = manual ? 'Have the AI explain this circuit and work out any question on the page' : 'Write the notes again for the current schematic';
@@ -3144,7 +3146,7 @@
     var writing = state.describing && !state.descError;
     els.descText.classList.toggle('busy', writing && !state.description);
     if (state.descError) els.descText.textContent = state.descError;
-    else if (!state.description) els.descText.innerHTML = '<span class="spin"></span>Describing the picture…';
+    else if (!state.description) els.descText.innerHTML = writing ? '<span class="spin"></span>Describing the picture…' : '';   // cut off before any text: only the note (#258)
     else els.descText.innerHTML = richText(state.description);
     var qa = !!(state.question || state.answer);
     els.descQa.hidden = !qa;

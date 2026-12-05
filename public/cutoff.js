@@ -4,7 +4,9 @@
      the note is the server's, or a default sentence; anything else is { truncated: false, note: '' }.
    CutOff.fromStream(text): the same from a streamed reply's NDJSON text (its `done` line).
    CutOff.circuitNote(note, parts): "Cut off after N parts. Try a closer shot of a smaller part.", N from the server's note
-     ("cut off after 3 parts") or else `parts`. */
+     ("cut off after 3 parts") or else `parts`; a note with no part count (the user's own drawing kept) is shown as it is.
+   CutOff.split(text, cut): { text, note } to show, the note under the text; a reply that is the note itself, or empty,
+     shows only the note, once. */
 (function (global) {
   'use strict';
   var NONE = function () { return { truncated: false, note: '' }; };
@@ -24,11 +26,20 @@
     return done && done.type === 'done' ? read(done) : NONE();
   }
   function circuitNote(note, parts) {
-    var m = /cut off after (\d+) part/i.exec(typeof note === 'string' ? note : '');
+    var said = typeof note === 'string' ? note.trim() : '';
+    var m = /cut off after (\d+) part/i.exec(said);
+    if (said && !m) return said;   // no part count: e.g. the user's own drawing kept as it was, in the server's words
     var n = m ? Number(m[1]) : Math.max(0, Math.floor(Number(parts) || 0));
     return 'Cut off after ' + n + ' part' + (n === 1 ? '' : 's') + '. Try a closer shot of a smaller part.';
   }
-  var CutOff = { read: read, fromStream: fromStream, circuitNote: circuitNote };
+  // split(text, cut): the reply to show and the note under it. A reply cut off before any text may be the note itself:
+  // then only the note shows, once.
+  function split(text, cut) {
+    var t = typeof text === 'string' ? text : '';
+    if (!cut || !cut.truncated) return { text: t, note: '' };
+    return { text: t.trim() === cut.note || !t.trim() ? '' : t, note: cut.note };
+  }
+  var CutOff = { read: read, fromStream: fromStream, circuitNote: circuitNote, split: split };
   if (typeof module !== 'undefined' && module.exports) module.exports = CutOff;
   else global.CutOff = CutOff;
 })(typeof window !== 'undefined' ? window : globalThis);

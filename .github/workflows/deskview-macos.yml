@@ -3,7 +3,8 @@ name: Desk helper (macOS)
 # Builds the Desk View camera helper (native/deskview.swift) and runs its own checks: `deskview selftest` (tracking
 # scenes) and `deskview seentest` on tests/fixtures/desk-page.jpg, which must find the page. These need macOS (Vision,
 # Core Image), so the Linux Tests job skips them. macOS runner minutes cost about 10x Linux ones, so this runs only
-# when the helper, its fixtures or this file change.
+# when the helper, its fixtures, the scripts that build and check it (scripts/deskview-check.js, scripts/test.js,
+# package.json's build:deskview, tests/deskview-check.test.js) or this file change.
 
 on:
   pull_request:
@@ -11,12 +12,22 @@ on:
       - 'native/**'
       - 'tests/fixtures/**'
       - '.github/workflows/deskview-macos.yml'
+      # what builds and runs the helper's checks: a change to these alone must run them too (#187)
+      - 'scripts/deskview-check.js'
+      - 'scripts/test.js'
+      - 'package.json'
+      - 'tests/deskview-check.test.js'
   push:
     branches: [main]
     paths:
       - 'native/**'
       - 'tests/fixtures/**'
       - '.github/workflows/deskview-macos.yml'
+      # what builds and runs the helper's checks: a change to these alone must run them too (#187)
+      - 'scripts/deskview-check.js'
+      - 'scripts/test.js'
+      - 'package.json'
+      - 'tests/deskview-check.test.js'
 
 permissions:
   contents: read
@@ -35,9 +46,17 @@ jobs:
         run: |
           sw_vers
           xcrun swiftc --version
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - name: Install dependencies
+        env:
+          ELECTRON_SKIP_BINARY_DOWNLOAD: '1'   # the tests never start Electron; skip its ~100 MB download
+        run: npm ci --no-audit --no-fund
       - name: Build the helper
         run: npm run build:deskview
       - name: npm test (JS tests, deskview selftest, seentest on the fixture)
-        # the JS tests need no packages, so there is no npm ci here; on macOS scripts/test.js runs the helper's checks
-        # and fails if the page is not found in tests/fixtures/desk-page.jpg
+        # on macOS scripts/test.js runs the helper's checks and fails if the page is not found in
+        # tests/fixtures/desk-page.jpg; the JS tests need the dependencies (e.g. @anthropic-ai/sdk), hence npm ci above
         run: npm test

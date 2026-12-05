@@ -538,3 +538,95 @@ test('a circuit with no ground part at all is unchanged (guard)', () => {
   near(netV(r, 'V1.1'), 9, 1e-6, 'V1 plus');
   near(netV(r, 'V1.2'), 0, 1e-9, 'V1 minus');
 });
+
+// ---- a transistor's gain is the number after beta, hfe or β, not the part number (#170) ----
+const npnAt = (value, rb = '2M') => ({
+  components: [c('VCC', 'supply', 50, 4, '+12 V'), c('RC', 'resistor', 50, 14, '2.2k', 90), c('RB', 'resistor', 30, 14, rb, 90), c('Q1', 'npn', 50, 30, value), c('G', 'ground', 50, 44)],
+  wires: [w('VCC.1', 'RC.1'), w('VCC.1', 'RB.1'), w('RC.2', 'Q1.c'), w('RB.2', 'Q1.b'), w('Q1.e', 'G.1')],
+});
+// 12 V, RB 2 M: I_B = (12 - 0.65) / 2e6 = 5.7 µA, so I_C = β * 5.7 µA while it stays active (2.2 k drops < 12 V up to β of about 900)
+const ic = (value) => { const r = run(npnAt(value)); assert.ok(r.ok); return Math.abs(r.pinI['Q1.c']); };
+const IB = (12 - 0.65) / 2e6;
+
+test('β is the number right after β, beta, hfe or hFE, wherever it is in the label', () => {
+  for (const [label, beta] of [['BC547 hFE=300', 300], ['2N3904 β=300', 300], ['beta 200', 200], ['HFE:150', 150], ['hfe 250 2N2222', 250], ['BC547 Beta = 180', 180], ['β=300 2N3904', 300], ['BC547 hFE=300', 300]]) {
+    near(ic(label), beta * IB, 0.25 * beta * IB, `${label}: I_C for β ${beta}`);
+  }
+});
+
+test('a label with a part number and no gain keeps β = 100 (guard)', () => {
+  for (const label of ['', '2N3904', 'BC547', '2N2222A']) near(ic(label), 100 * IB, 0.25 * 100 * IB, `"${label}"`);
+});
+
+test('a gain of zero or less, or not a number, is ignored and β stays 100', () => {
+  for (const label of ['BC547 β=0', 'BC547 hFE=-5', 'BC547 beta=abc', 'BC547 hfe=', '2N3904 beta:', 'BC547 hFE=0']) near(ic(label), 100 * IB, 0.25 * 100 * IB, `"${label}"`);
+});
+
+test('"2N3904 β=300" saturates in the 9 V, 100 k, 1 k repro', () => {
+  const r = run({
+    components: [c('V1', 'battery', 10, 30, '9 V', 90), c('RB', 'resistor', 30, 14, '100k', 90), c('RC', 'resistor', 50, 14, '1k', 90), c('Q1', 'npn', 50, 30, '2N3904 β=300'), c('G', 'ground', 50, 44)],
+    wires: [w('V1.1', 'RC.1'), w('V1.1', 'RB.1'), w('RC.2', 'Q1.c'), w('RB.2', 'Q1.b'), w('Q1.e', 'G.1'), w('V1.2', 'G.1')],
+  });
+  assert.ok(r.ok);
+  // I_B = 83 µA would give 25 mA at β = 300, but 9 V across 1 k limits I_C to about 8.8 mA
+  const i = Math.abs(r.pinI['Q1.c']);
+  assert.ok(i > 7.5e-3 && i < 9.5e-3, 'I_C ' + i);
+  assert.equal(r.parts.Q1.region, 'saturated');
+});
+
+test('the SPICE model takes Bf from the label: "BC547 hFE=300" is Bf=300', () => {
+  const deck = toSpice(render(npnAt('BC547 hFE=300')), 'T');
+  assert.match(deck, /^\.model QNPN NPN\(Is=1e-14 Bf=300\)$/m);
+  assert.doesNotMatch(deck, /Bf=547/);
+  assert.match(toSpice(render(npnAt('2N3904 β=300')), 'T'), /Bf=300\)/);
+  assert.match(toSpice(render(npnAt('BC547')), 'T'), /Bf=100\)/);
+  assert.match(toSpice(render(npnAt('BC547 β=0')), 'T'), /Bf=100\)/);
+});
+
+// ---- a lamp is limited by its own rating, not the 1/4 W of a resistor (#172) ----
+const lampOn = (value, volts = '12 V') => {
+  const circuit = { components: [c('V1', 'battery', 10, 30, volts, 90), c('L1', 'lamp', 30, 10, value), c('G', 'ground', 30, 50)], wires: [w('V1.1', 'L1.1'), w('L1.2', 'G.1'), w('V1.2', 'G.1')] };
+  const r = solve(render(circuit));
+  assert.ok(r.ok);
+  return { circuit, r, warns: r.warnings.filter(x => /^L1 /.test(x)) };
+};
+
+test('a lamp "12V 5W" on 12 V runs at its rated 5 W with no warning', () => {
+  const { r, warns } = lampOn('12V 5W');
+  near(r.parts.L1.p, 5, 1e-6, '12 V, 5 W lamp power');   // R = 12^2 / 5 = 28.8 ohm, P = 12^2 / 28.8
+  assert.deepEqual(warns, []);
+});
+
+test('a lamp is warned only above its own rating, and the message names the lamp and the rating', () => {
+  // a 6 V 5 W lamp is 7.2 ohm; on 12 V it takes 20 W
+  const { r, warns } = lampOn('6V 5W');
+  near(r.parts.L1.p, 20, 1e-6, '6 V lamp on 12 V');
+  assert.equal(warns.length, 1, JSON.stringify(r.warnings));
+  assert.match(warns[0], /^L1 dissipates/);
+  assert.match(warns[0], /more than its 5 W rating/);
+  assert.doesNotMatch(warns[0], /¼ W|resistor/);
+});
+
+test('a lamp with no wattage gets no 1/4 W resistor warning', () => {
+  for (const value of ['', '100 Ω', '10 Ω', 'bulb']) {
+    const { warns } = lampOn(value);
+    assert.deepEqual(warns.filter(x => /dissipates/.test(x)), [], `"${value}"`);
+  }
+});
+
+test('the lamp row in the Simulate table is not hot at its rated power, and is hot above it', () => {
+  const SimRows = require('../public/simrows.js');
+  const rated = lampOn('12V 5W'), over = lampOn('6V 5W');
+  assert.equal(SimRows.rows(rated.circuit.components, rated.r).find(x => x.id === 'L1').hot, false);
+  assert.equal(SimRows.rows(over.circuit.components, over.r).find(x => x.id === 'L1').hot, true);
+});
+
+test('resistors warn exactly as before (guard)', () => {
+  const ws = (value) => run({
+    components: [c('V1', 'battery', 10, 30, '5 V', 90), c('R1', 'resistor', 30, 10, value), c('G', 'ground', 30, 50)],
+    wires: [w('V1.1', 'R1.1'), w('R1.2', 'G.1'), w('V1.2', 'G.1')],
+  }).warnings.filter(x => /^R1 dissipates/.test(x));
+  assert.match(ws('10')[0], /more than a ¼ W resistor can take/);
+  assert.match(ws('1W 10')[0], /\b1 W rating/);
+  assert.deepEqual(ws('5W 10'), []);
+});

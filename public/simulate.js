@@ -70,6 +70,32 @@
     }
   }
 
+  // A transistor's current gain: the number right after β, beta or hFE (any case, then an optional = or :), wherever
+  // it is in the label, so the part number ("BC547 hFE=300") is never read as the gain. 100 when there is none, or
+  // when it is not a positive number.
+  function gainOf(text) {
+    var m = /(?:β|beta|hfe)\s*[=:]?\s*([+-]?\d*\.?\d+(?:e[+-]?\d+)?)/i.exec(String(text == null ? '' : text));
+    var b = m ? parseFloat(m[1]) : NaN;
+    return isFinite(b) && b > 0 ? b : 100;
+  }
+
+  // A capacitor's label in the forms parseValue reads -> { text, note }. A printed 3-digit code (the whole label, with
+  // an optional tolerance letter and an optional voltage rating before or after it, "104 50V") is two digits times a
+  // multiplier in pF: 10^third for 0-7, and by convention 0.01 for 8 and 0.1 for 9 ("104K" is 100 nF, "473J" 47 nF,
+  // "109" 1.0 pF). A bare code ending in 0 ("100", "470", no tolerance letter) is also how people write µF on an
+  // electrolytic, so it comes with a note; a tolerance letter ("100K") marks it as a printed code. "MMFD" is pF and "MFD" µF, the old way of writing them ("470 MFD" is 470 µF, not 470 MF). Anything else
+  // is left as it is, with no note.
+  var CAP_CODE = /^\s*(?:\d+(?:\.\d+)?\s*V(?:DC)?[\s,/]+)?(\d\d)(\d)\s*([BCDFGJKMZ])?(?:[\s,/]+\d+(?:\.\d+)?\s*V(?:DC)?)?\s*$/i;
+  function capText(text) {
+    var s = String(text == null ? '' : text), code = CAP_CODE.exec(s);
+    if (code) {
+      var d = +code[2], pf = Number((+code[1] * (d <= 7 ? Math.pow(10, d) : d === 8 ? 0.01 : 0.1)).toPrecision(6));
+      // in pF: a bare "F" after a number would be read as the femto prefix
+      return { text: pf + ' pF', note: d === 0 && !code[3] ? '“' + s.trim() + '” read as the code ' + code[1] + code[2] + ' = ' + format(pf * 1e-12, 'F') + '; write ' + code[1] + code[2] + 'µF if you meant microfarads' : '' };
+    }
+    return { text: s.replace(/(\d)\s*MMFD\b/gi, '$1 pF').replace(/(\d)\s*MFD\b/gi, '$1 µF'), note: '' };
+  }
+
   var SI = [[1e9, 'G'], [1e6, 'M'], [1e3, 'k'], [1, ''], [1e-3, 'm'], [1e-6, 'µ'], [1e-9, 'n'], [1e-12, 'p']];
   function format(v, unit) {
     if (v == null || !isFinite(v)) return '—';
@@ -166,7 +192,8 @@
           var lv = parseValue(p.value, 'V'), lw = parseValue(p.value, 'W'), lr = parseValue(p.value, 'Ω|ohm');
           var r = lr != null ? lr : lv != null && lw ? lv * lv / lw : null;
           if (r == null) { r = 100; assumptions.push(p.id + ': lamp taken as 100 Ω'); }
-          els.push({ kind: 'R', id: p.id, nodes: [a, b], r: Math.max(1e-3, Math.abs(r)), pins: ['1', '2'] });
+          // a lamp is limited by its own written wattage, never by a resistor's ¼ W
+          els.push({ kind: 'R', id: p.id, nodes: [a, b], r: Math.max(1e-3, Math.abs(r)), pins: ['1', '2'], lamp: true, rating: lw > 0 ? lw : null });
           break;
         }
         case 'voltmeter':
@@ -175,7 +202,9 @@
           break;
         case 'capacitor': case 'capacitor_polarized':
           a = pin(p, '1'); b = pin(p, '2');
-          els.push({ kind: 'C', id: p.id, nodes: [a, b], c: usable(p, 'F|$', 1e-6, 'F'), pins: ['1', '2'] });   // open at DC
+          var ct = capText(p.value);
+          if (ct.note) assumptions.push(p.id + ': ' + ct.note);
+          els.push({ kind: 'C', id: p.id, nodes: [a, b], c: usable(Object.assign({}, p, { value: ct.text }), 'F|$', 1e-6, 'F'), pins: ['1', '2'] });   // open at DC
           break;
         case 'switch': {
           a = pin(p, '1'); b = pin(p, '2');
@@ -244,7 +273,7 @@
         }
         case 'npn': case 'pnp':
           if (!assumptions.some(function (s) { return /^Transistors/.test(s); })) assumptions.push('Transistors: β = 100, I_S = 10 fA');
-          els.push({ kind: 'Q', id: p.id, pnp: t === 'pnp', nodes: [pin(p, 'c'), pin(p, 'b'), pin(p, 'e')], pins: ['c', 'b', 'e'], beta: parseValue(p.value, '$') && /β|beta|hfe/i.test(p.value) ? parseValue(p.value) : 100, is: 1e-14 });
+          els.push({ kind: 'Q', id: p.id, pnp: t === 'pnp', nodes: [pin(p, 'c'), pin(p, 'b'), pin(p, 'e')], pins: ['c', 'b', 'e'], beta: gainOf(p.value), is: 1e-14 });
           break;
         case 'nmos': case 'pmos': {
           if (!assumptions.some(function (s) { return /^MOSFETs/.test(s); })) assumptions.push('MOSFETs: square law, V_t = 1 V, k′ = 200 µA/V² × W/L (W/L = 10 unless written)');
@@ -502,10 +531,21 @@
     var pinI = {}, parts = {};
     function into(id, p, i) { pinI[id + '.' + p] = (pinI[id + '.' + p] || 0) + i; }
     sol.branches.forEach(function (e, k) { e._i = sol.Ib[k]; });
+    // The GMIN leak: every net leaks GMIN x |V| to ground, so in an open loop a resistor or source "carries" picoamps
+    // that are only the leak. A current under ten times the whole leak (and under 1 nA) is read as 0, and so is the
+    // voltage it makes across a resistor. Diodes and transistors keep theirs: their leakage is real and worth showing.
+    var leak = 0;
+    for (var k = 1; k < V.length; k++) leak += Math.abs(V[k]);
+    leak = Math.min(1e-9, 10 * GMIN * leak);
     net.els.forEach(function (e) {
       var n = e.nodes, i = 0;
-      if (e.kind === 'R') { i = (V[n[0]] - V[n[1]]) / e.r; into(e.id, e.pins[0], i); into(e.id, e.pins[1], -i); }
-      else if (e.kind === 'V') { i = e._i; into(e.id, e.pins[0], i); if (e.pins[1]) into(e.id, e.pins[1], -i); }
+      e._leak = false;
+      if (e.kind === 'R') {
+        i = (V[n[0]] - V[n[1]]) / e.r;
+        if (Math.abs(i) < leak) { i = 0; e._leak = true; }
+        into(e.id, e.pins[0], i); into(e.id, e.pins[1], -i);
+      }
+      else if (e.kind === 'V') { i = Math.abs(e._i) < leak ? 0 : e._i; into(e.id, e.pins[0], i); if (e.pins[1]) into(e.id, e.pins[1], -i); }
       else if (e.kind === 'I') { i = e.i; into(e.id, '1', i); into(e.id, '2', -i); }
       else if (e.kind === 'E') { into(e.id, 'out', e._i); into(e.id, 'inp', 0); into(e.id, 'inn', 0); }
       else if (e.kind === 'D' || e.kind === 'Q' || e.kind === 'M') { var I = deviceCurrents(e, V); e.pins.forEach(function (p, k) { into(e.id, p, I[k]); }); }
@@ -538,7 +578,7 @@
         if (e.sat) warnings.push(e.id + ' is saturated at its ' + (e.sat > 0 ? '+' : '−') + ' rail (' + format(V[n[0]], 'V') + '): the circuit asks for more than the supply can give');
         else if (top == null && bot == null && Math.abs(V[n[0]]) > 15) warnings.push(e.id + ' output is ' + format(V[n[0]], 'V') + ': a real op-amp would saturate near its supply (draw its supply pins to simulate that)');
       } else {
-        var v = e.kind === 'V' && e.rail ? V[n[0]] : V[n[0]] - V[n[1]];
+        var v = e.kind === 'V' && e.rail ? V[n[0]] : e._leak ? 0 : V[n[0]] - V[n[1]];   // a resistor with only the leak through it
         var i = pinI[e.id + '.' + e.pins[0]] || 0;
         if (e.part === 'b') { r.v2 = v; r.i2 = i; r.p = (r.p || 0) + v * i; return; }
         r.v = v; r.i = i; r.p = (r.p || 0) + v * i;
@@ -550,12 +590,13 @@
     // power above the part's own rating when one is written ("… more than its 1 W rating"), else above ¼ W
     function overRating(e, r, plain) {
       var limit = e.rating || 0.25, p = Math.abs(r.p);
-      if (p <= limit) return;
+      if (p <= limit * (1 + 1e-9)) return;   // a part at exactly its rating (a 12 V 5 W lamp on 12 V) is fine
       warnings.push(e.id + ' dissipates ' + format(p, 'W') + ', ' + (e.rating ? 'more than its ' + Number(e.rating.toPrecision(3)) + ' W rating' : plain));
     }
     net.els.forEach(function (e) {
       var r = parts[e.id];
-      if (e.kind === 'R' && !e.part) overRating(e, r, 'more than a ¼ W resistor can take');
+      if (e.kind === 'R' && e.lamp) { if (e.rating) overRating(e, r); }   // a lamp with no wattage written: no limit to check
+      else if (e.kind === 'R' && !e.part) overRating(e, r, 'more than a ¼ W resistor can take');
       if (e.kind === 'D' && e.led) {
         if (r.i > 0.03) warnings.push(e.id + ' carries ' + format(r.i, 'A') + ': most LEDs are rated for 20–30 mA');
         if (r.v < -5) warnings.push(e.id + ' is reverse biased by ' + format(-r.v, 'V') + ': LEDs only stand about 5 V in reverse');

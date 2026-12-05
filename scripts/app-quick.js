@@ -26,7 +26,7 @@ const ROOT = path.resolve(process.env.SCHEMATA_ROOT || path.join(__dirname, '..'
 // copy made before appinstall.js existed falls back to the checkout's own
 let appinstall;
 try { appinstall = require('./appinstall'); } catch (e) { appinstall = require(path.join(ROOT, 'scripts', 'appinstall.js')); }
-const { runInstall, verifyCommand, defaultStaged, realFs } = appinstall;
+const { runInstall, keepOpen, verifyCommand, defaultStaged, realFs } = appinstall;
 const args = process.argv.slice(2);
 const t0 = Date.now();
 const log = (m) => console.log(`app: ${m}`);
@@ -70,13 +70,16 @@ function buildStamp() {
 
 const EXE = '^' + `${DEST}/Contents/MacOS/${NAME}`.replace(/[()[\]{}.+?*|^$\\]/g, (c) => '\\' + c) + '( |$)';
 const running = () => spawnSync('pgrep', ['-f', EXE]).status === 0;
+// throws (runInstall logs it as "app: FAILED quit: …" and cleans up) rather than exiting
 function quit() {
   if (!running()) return false;
   spawnSync('pkill', ['-f', EXE]);
   for (let i = 0; i < 50 && running(); i++) spawnSync('sleep', ['0.1']);
-  if (running()) { console.error(`app: ${NAME} is still running; quit it and run this again`); process.exit(1); }
+  if (running()) throw new Error(`${NAME} is still running; quit it and run this again`);
   return true;
 }
+// -g: in the background, so a build never takes the screen from whatever the user is doing
+const relaunch = () => { if (fs.existsSync(DEST)) spawnSync('open', ['-g', DEST]); };
 // Signs an app the way the build does (build/afterPack.js: the dedicated keychain's certificate).
 async function signApp(app) {
   const afterPack = require(path.join(ROOT, 'build', 'afterPack.js')).default;
@@ -85,17 +88,16 @@ async function signApp(app) {
 function verifyApp(app) { const v = verifyCommand(app); execFileSync(v.cmd, v.args, { stdio: 'inherit' }); }
 
 // stage, sign and verify the copy at STAGED, then quit the app (if open) and swap the copy in
-async function install(stage) {
-  let was = false;
+// quitApp (from keepOpen) quits the app just before the swap; .prev goes only once the installed app verifies
+async function install(stage, quitApp) {
   const r = await runInstall({ target: DEST, staged: STAGED }, {
     stage, sign: signApp, verify: async (app) => verifyApp(app),
-    beforeSwap: async () => { was = quit(); },
+    beforeSwap: quitApp, verifyInstalled: async (app) => verifyApp(app),
   }, realFs(), log);
-  if (!r.ok) throw new Error(`the update stopped at ${r.step}; ${fs.existsSync(DEST) ? `${DEST} was left as it was` : 'nothing was installed'}`);
-  return was;
+  if (!r.ok) throw new Error(`the update stopped at ${r.step}; ${fs.existsSync(DEST) ? `${DEST} is the previous app` : 'nothing was installed'}`);
 }
 
-async function full() {
+async function full(quitApp) {
   log(`full build of "${NAME}"`);
   const env = Object.assign({}, process.env); delete env.ELECTRON_RUN_AS_NODE;
   const helper = path.join(ROOT, 'build', 'deskview'), src = path.join(ROOT, 'native', 'deskview.swift');
@@ -110,13 +112,13 @@ async function full() {
     return await install(async (staged) => {
       execFileSync('ditto', [built, staged]);
       fs.writeFileSync(path.join(resOf(staged), '.build-stamp'), buildStamp());
-    });
+    }, quitApp);
   } finally {
     fs.rmSync(path.join(ROOT, out, 'mac-arm64'), { recursive: true, force: true });   // one copy on the Mac, so Spotlight lists it once
   }
 }
 
-async function quick() {
+async function quick(quitApp) {
   log(`quick update of "${NAME}"`);
   return install(async (staged) => {
     execFileSync('ditto', [DEST, staged]);                    // the installed app, copied; it stays as it is
@@ -132,7 +134,7 @@ async function quick() {
         }
       }
     }
-  });
+  }, quitApp);
 }
 
 (async () => {
@@ -141,8 +143,8 @@ async function quick() {
     while (running()) spawnSync('sleep', ['5']);
   }
   const canQuick = !args.includes('--full') && fs.existsSync(STAMP) && fs.readFileSync(STAMP, 'utf8') === buildStamp();
-  const was = canQuick ? await quick() : await full();
+  // an app that was open (or quit for the swap) is started again, whether the new app went in or the old one stayed
+  await keepOpen({ isRunning: running, quit, relaunch }, (quitApp) => (canQuick ? quick(quitApp) : full(quitApp)));
   log(`installed ${DEST} in ${((Date.now() - t0) / 1000).toFixed(1)} s${canQuick ? ' (quick)' : ''}`);
-  // -g: in the background, so a build never takes the screen from whatever the user is doing
-  if (was || !args.includes('--no-open')) spawnSync('open', ['-g', DEST]);
+  if (!args.includes('--no-open') && !running()) relaunch();
 })().catch((e) => { console.error('app: ' + (e && e.message || e)); process.exit(1); });

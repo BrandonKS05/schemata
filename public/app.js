@@ -86,8 +86,12 @@
   }
 
   // ---------- small helpers
-  var toastTimer = null;
-  function toast(msg) { els.toast.textContent = msg; els.toast.hidden = false; clearTimeout(toastTimer); toastTimer = setTimeout(function () { els.toast.hidden = true; }, 2400); }
+  // public/toast.js: a repeated message is cleared and set again, so screen readers say it again; hides 2.4 s after the last
+  var toaster = null;
+  function toast(msg) {
+    if (!toaster) toaster = Toast.createToast(els.toast, { setTimeout: setTimeout.bind(window), clearTimeout: clearTimeout.bind(window), ms: 2400 });
+    toaster.show(msg);
+  }
   function clamp(v, lo, hi) { return Math.max(lo, Math.min(hi, v)); }
   function copy(o) { return JSON.parse(JSON.stringify(o)); }
   function cameraMessage(msg, btn) {   // btn: 'open' (Desk View app) | 'restart' (this app) | 'privacy' (System Settings) | nothing

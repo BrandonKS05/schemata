@@ -69,3 +69,13 @@ test('app.js: no wire end is cut at the first dot; the six sites use the shared 
   assert.match(app, /function wireEnd\([^)]*\)[^\n]*(splitEnd|endSplitter|endOf)/);
   assert.ok((app.match(/Schematic\.(splitEnd|endSplitter)\(/g) || []).length >= 4, 'the live merge, ink, mini and touches use it');
 });
+
+test('renaming R1 leaves R1.5\'s wire ends alone; renaming a read-in R1.5 moves its own (PartId.renameId)', () => {
+  const PartId = require('../public/partid.js');
+  const c1 = { components: parts.map((p) => ({ ...p })), wires: wires.map((w) => ({ ...w })) };
+  PartId.renameId(c1, 'R1', 'R7');
+  assert.deepEqual(c1.wires, [{ from: 'R7.2', to: 'R1.5.1' }, { from: 'R1.5.2', to: 'C1.1' }, { from: 'R7.1', to: 'C1.2' }]);
+  const c2 = { components: parts.map((p) => ({ ...p })), wires: wires.map((w) => ({ ...w })) };
+  PartId.renameId(c2, 'R1.5', 'R8');
+  assert.deepEqual(c2.wires, [{ from: 'R1.2', to: 'R8.1' }, { from: 'R8.2', to: 'C1.1' }, { from: 'R1.1', to: 'C1.2' }]);
+});

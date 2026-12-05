@@ -93,3 +93,43 @@ test('wiring: app.js uses editKeyFor and index.html loads editkeys.js before app
   const a = html.indexOf('/editkeys.js'), b = html.indexOf('/app.js');
   assert.ok(a !== -1 && a < b, 'editkeys.js before app.js');
 });
+
+// ---- Enter and Escape in a part field (#139) ----
+// EditKeys.fieldKeyFor(e): 'commit' for Enter, 'cancel' for Escape, null otherwise; null while composing (an IME) or with Cmd/Ctrl/Alt held.
+const fieldKeyFor = (...a) => { const f = require('../public/editkeys').fieldKeyFor; assert.equal(typeof f, 'function', 'EditKeys.fieldKeyFor is exported'); return f(...a); };
+
+test('fieldKeyFor: Enter commits, Escape cancels, anything else is null', () => {
+  assert.equal(fieldKeyFor(key('Enter', { target: { tagName: 'INPUT' } })), 'commit');
+  assert.equal(fieldKeyFor(key('Escape', { target: { tagName: 'INPUT' } })), 'cancel');
+  for (const k of ['a', 'r', 'Delete', 'Backspace', 'Tab', ' ', 'ArrowLeft', 'Shift', 'Process', '4', 'Return']) assert.equal(fieldKeyFor(key(k)), null, k);
+});
+
+test('fieldKeyFor: nothing while an input method is composing (isComposing)', () => {
+  assert.equal(fieldKeyFor(key('Enter', { isComposing: true })), null);
+  assert.equal(fieldKeyFor(key('Escape', { isComposing: true })), null);
+});
+
+test('fieldKeyFor: nothing with Cmd, Ctrl or Alt held', () => {
+  for (const mod of ['metaKey', 'ctrlKey', 'altKey']) {
+    assert.equal(fieldKeyFor(key('Enter', { [mod]: true })), null, mod + ' Enter');
+    assert.equal(fieldKeyFor(key('Escape', { [mod]: true })), null, mod + ' Escape');
+  }
+});
+
+test('fieldKeyFor: it does not care where the key is pressed', () => {
+  assert.equal(fieldKeyFor(key('Enter', { target: { tagName: 'TEXTAREA' } })), 'commit');
+  assert.equal(fieldKeyFor(key('Enter', { target: undefined })), 'commit');
+  assert.equal(fieldKeyFor(key('Escape', { target: { tagName: 'SELECT' } })), 'cancel');
+});
+
+test('edit keys are unchanged (guard): Enter is still not an edit key, and typing in a field still blocks them', () => {
+  assert.equal(editKeyFor(key('Enter'), ctx()), null);
+  assert.equal(editKeyFor(key('r', { target: { tagName: 'INPUT' } }), ctx()), null);
+  assert.equal(editKeyFor(key('Delete', { target: { tagName: 'INPUT' } }), ctx()), null);
+  assert.equal(editKeyFor(key('Escape'), ctx()), 'escape');
+});
+
+test('app.js uses fieldKeyFor for the Value, Id and Text fields', () => {
+  const src = fs.readFileSync(path.join(__dirname, '..', 'public', 'app.js'), 'utf8');
+  assert.match(src, /fieldKeyFor/);
+});

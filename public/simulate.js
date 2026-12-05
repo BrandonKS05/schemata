@@ -58,6 +58,9 @@
       var frac = m[2] != null;
       var n = frac ? +m[2] / +m[3] : parseFloat(m[4]), p = m[5] || '';
       if (frac && +m[3] === 0) return null;
+      // a capital F that ends the number, when farads are asked for, is the unit ("1 F", "2.2F"), never femto: the
+      // prefix table is matched ignoring case, so without this "1 F" read as 1 fF. "1 fF" keeps its femto.
+      if (p === 'F' && !m[6] && unit && /(^|\|)F(\||$)/.test(unit) && /F\s*$/.test(m[0])) p = '';
       if (/^meg$/i.test(p)) n *= 1e6;
       else if (p) {
         if (m[6] && !frac) n = parseFloat(m[4] + '.' + m[6]);   // 4k7, 2R2

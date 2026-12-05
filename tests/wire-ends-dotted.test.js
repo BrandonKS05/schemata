@@ -1,8 +1,7 @@
 // A wire end names its part by the longest known id (#292, after #290): app.js no longer cuts "R1.5.1" at the first dot.
-// Assumed: Schematic.splitEnd(ref, parts) -> { id, pin, known } with the part's id as stored and its resolved pin, by the same rule
-// as render's endpoint() (the whole text first, then the text before each dot from the right, the first whose pin resolves);
-// an end naming no known part falls back to the text before the first dot with known: false. Schematic.endSplitter(parts)
-// returns the same function with the lookup built once. app.js uses it at every site that took split('.')[0].
+// Assumed: Schematic.endSplitter(parts) -> function (ref) -> { id, pin, also, known }: core's Schematic.splitEnd (#290: an explicit
+// id.pin split first, then the whole text as an id) with the lookup built once, and for an end naming no known part the text
+// before the first dot with known: false. app.js and PartId.renameId use it at every site that took split('.')[0].
 'use strict';
 const assert = require('node:assert/strict');
 const { test } = require('node:test');
@@ -23,27 +22,28 @@ const wires = [
   { from: 'R1.1', to: 'C1.2' },
 ];
 
-test('splitEnd: the longest known id wins, with its pin', () => {
-  assert.deepEqual(S.splitEnd('R1.5.1', parts), { id: 'R1.5', pin: '1', known: true });
-  assert.deepEqual(S.splitEnd('R1.2', parts), { id: 'R1', pin: '2', known: true });
-  assert.deepEqual(S.splitEnd('C1.1', parts), { id: 'C1', pin: '1', known: true });
+const end = (ref, ps = parts) => S.endSplitter(ps)(ref);
+test('endSplitter: the longest known id wins, with its pin', () => {
+  assert.deepEqual(end('R1.5.1'), { id: 'R1.5', pin: '1', also: null, known: true });
+  assert.deepEqual(end('R1.2'), { id: 'R1', pin: '2', also: null, known: true });
+  assert.deepEqual(end('C1.1'), { id: 'C1', pin: '1', also: null, known: true });
 });
 
-test('splitEnd: an id alone is pin 1, as render reads it; spaces and case as render matches them', () => {
-  assert.equal(S.splitEnd('R1.5', parts).id, 'R1.5');
-  assert.equal(S.splitEnd(' r1.5.2 ', parts).id, 'R1.5');
-  assert.equal(S.splitEnd('R 1.5.2', [{ id: 'R 1.5', type: 'resistor' }]).id, 'R 1.5');
+test('endSplitter: an id alone is pin 1, as render reads it; spaces and case as render matches them', () => {
+  assert.equal(end('R1.5').id, 'R1.5');
+  assert.equal(end(' r1.5.2 ').id, 'R1.5');
+  assert.equal(end('R 1.5.2', [{ id: 'R 1.5', type: 'resistor' }]).id, 'R 1.5');
 });
 
-test('splitEnd: an unknown part falls back to the first dot, marked unknown', () => {
-  assert.deepEqual(S.splitEnd('Q9.b', parts), { id: 'Q9', pin: 'b', known: false });
-  assert.equal(S.splitEnd('', parts), null);
-  assert.equal(S.splitEnd(null, parts), null);
+test('endSplitter: an unknown part falls back to the first dot, marked unknown', () => {
+  assert.deepEqual(end('Q9.b'), { id: 'Q9', pin: 'b', also: null, known: false });
+  assert.equal(end(''), null);
+  assert.equal(end(null), null);
 });
 
 test('endSplitter agrees with splitEnd and with what render draws', () => {
   const f = S.endSplitter(parts);
-  for (const w of wires) for (const e of [w.from, w.to]) assert.deepEqual(f(e), S.splitEnd(e, parts));
+  for (const w of wires) for (const e of [w.from, w.to]) { const g = S.splitEnd(e, parts); assert.deepEqual(f(e), { ...g, known: true }); }
   const out = S.render({ components: parts, wires });
   assert.equal(out.problems.filter((p) => /skipped/.test(p)).length, 0, out.problems.join('; '));
 });

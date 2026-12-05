@@ -1,0 +1,420 @@
+/* Schemata - DeskVision: the frame analysis behind the desk set-up (Room Scan, then Desk Alignment). Pure functions
+   and small state machines over grey frames, with no DOM and no camera, so node tests can drive them
+   (tests/deskvision-*.test.js); public/app.js feeds them frames it has already shrunk to about 320 px wide.
+   Frames stay in memory: nothing here keeps, saves or sends a picture.
+   A frame is { w, h, data: Uint8Array } of 8-bit grey, row-major. */
+(function (global) {
+  'use strict';
+
+  // ---- frames and metrics (#144) ----------------------------------------------------------------------------------
+  // A frame is { w, h, data: Uint8Array } of 8-bit grey, row-major. Everything here reads frames and returns numbers;
+  // nothing keeps or sends a picture.
+
+  // RGBA bytes -> a grey frame at most targetW wide (Rec. 601 luma), shrunk by averaging every source pixel into the
+  // output pixel it falls in, so each output pixel is the mean of its patch. Narrower pictures are only converted.
+  function toGray(rgba, w, h, targetW) {
+    targetW = targetW || 320;
+    var tw = w <= targetW ? w : targetW, th = w <= targetW ? h : Math.max(1, Math.round(h * tw / w));
+    var out = new Uint8Array(tw * th);
+    if (tw === w && th === h) {
+      for (var i = 0, j = 0; i < out.length; i++, j += 4) out[i] = Math.round(0.299 * rgba[j] + 0.587 * rgba[j + 1] + 0.114 * rgba[j + 2]);
+      return { w: tw, h: th, data: out };
+    }
+    var sum = new Float64Array(tw * th), cnt = new Uint32Array(tw * th), colOf = new Uint32Array(w);
+    for (var x = 0; x < w; x++) colOf[x] = Math.min(tw - 1, Math.floor(x * tw / w));
+    for (var y = 0; y < h; y++) {
+      var row = Math.min(th - 1, Math.floor(y * th / h)) * tw, p = y * w * 4;
+      for (x = 0; x < w; x++, p += 4) {
+        var k = row + colOf[x];
+        sum[k] += 0.299 * rgba[p] + 0.587 * rgba[p + 1] + 0.114 * rgba[p + 2]; cnt[k]++;
+      }
+    }
+    for (i = 0; i < out.length; i++) out[i] = cnt[i] ? Math.round(sum[i] / cnt[i]) : 0;
+    return { w: tw, h: th, data: out };
+  }
+
+  // { mean: 0-255, level: 'dim' under 50, 'bright' over 200, else 'good' }
+  function light(frame) {
+    var d = frame.data, s = 0;
+    for (var i = 0; i < d.length; i++) s += d[i];
+    var mean = d.length ? s / d.length : 0;
+    return { mean: mean, level: mean < 50 ? 'dim' : mean > 200 ? 'bright' : 'good' };
+  }
+
+  // The variance of the 4-neighbour Laplacian over the inner pixels: 0 for a flat picture, higher the crisper its edges.
+  function sharpness(frame) {
+    var w = frame.w, h = frame.h, d = frame.data, n = 0, s = 0, s2 = 0;
+    for (var y = 1; y < h - 1; y++) {
+      for (var x = 1, i = y * w + 1; x < w - 1; x++, i++) {
+        var l = 4 * d[i] - d[i - 1] - d[i + 1] - d[i - w] - d[i + w];
+        s += l; s2 += l * l; n++;
+      }
+    }
+    if (!n) return 0;
+    var m = s / n;
+    return Math.max(0, s2 / n - m * m);
+  }
+
+  // ---- feature points and optical flow (#145) ---------------------------------------------------------------------
+
+  // Sobel gradients of a frame as two Float32Arrays (0 on the one-pixel border).
+  function gradients(frame) {
+    var w = frame.w, h = frame.h, d = frame.data, gx = new Float32Array(w * h), gy = new Float32Array(w * h);
+    for (var y = 1; y < h - 1; y++) {
+      for (var x = 1, i = y * w + 1; x < w - 1; x++, i++) {
+        var a = d[i - w - 1], b = d[i - w], c = d[i - w + 1], e = d[i - 1], f = d[i + 1], g = d[i + w - 1], k = d[i + w], l = d[i + w + 1];
+        gx[i] = (c + 2 * f + l - a - 2 * e - g) / 8;
+        gy[i] = (g + 2 * k + l - a - 2 * b - c) / 8;
+      }
+    }
+    return { gx: gx, gy: gy };
+  }
+  // Box sum of radius r (separable), in place into a new array.
+  function boxSum(src, w, h, r) {
+    var tmp = new Float32Array(w * h), out = new Float32Array(w * h), x, y, s;
+    for (y = 0; y < h; y++) {
+      var row = y * w; s = 0;
+      for (x = -r; x <= r; x++) if (x >= 0 && x < w) s += src[row + x];
+      for (x = 0; x < w; x++) {
+        tmp[row + x] = s;
+        var add = x + r + 1, sub = x - r;
+        if (add < w) s += src[row + add];
+        if (sub >= 0) s -= src[row + sub];
+      }
+    }
+    for (x = 0; x < w; x++) {
+      s = 0;
+      for (y = -r; y <= r; y++) if (y >= 0 && y < h) s += tmp[y * w + x];
+      for (y = 0; y < h; y++) {
+        out[y * w + x] = s;
+        var a2 = y + r + 1, b2 = y - r;
+        if (a2 < h) s += tmp[a2 * w + x];
+        if (b2 >= 0) s -= tmp[b2 * w + x];
+      }
+    }
+    return out;
+  }
+
+  // Corner points: the Harris response (k 0.04, a 5x5 window over Sobel gradients), local maxima within 2 px, above
+  // `threshold` (default: 1% of the strongest response, and never a flat or straight-edge spot), strongest first,
+  // at most `max`. Points closer than 3 px to the border are left out. Ties keep raster order, so it is deterministic.
+  function features(frame, opts) {
+    opts = opts || {};
+    var max = opts.max != null ? opts.max : 300, w = frame.w, h = frame.h, g = gradients(frame), n = w * h, i;
+    var xx = new Float32Array(n), yy = new Float32Array(n), xy = new Float32Array(n);
+    for (i = 0; i < n; i++) { var a = g.gx[i], b = g.gy[i]; xx[i] = a * a; yy[i] = b * b; xy[i] = a * b; }
+    var sxx = boxSum(xx, w, h, 2), syy = boxSum(yy, w, h, 2), sxy = boxSum(xy, w, h, 2), R = new Float32Array(n), top = 0;
+    for (i = 0; i < n; i++) {
+      var det = sxx[i] * syy[i] - sxy[i] * sxy[i], tr = sxx[i] + syy[i];
+      R[i] = det - 0.04 * tr * tr;
+      if (R[i] > top) top = R[i];
+    }
+    var thr = opts.threshold != null ? opts.threshold : Math.max(top * 0.01, 1);
+    var pts = [], B = 3;
+    for (var y = B; y < h - B; y++) {
+      for (var x = B; x < w - B; x++) {
+        i = y * w + x;
+        var r = R[i];
+        if (r <= thr) continue;
+        var best = true;
+        for (var dy = -2; dy <= 2 && best; dy++) for (var dx = -2; dx <= 2; dx++) {
+          if (!dx && !dy) continue;
+          var q = R[i + dy * w + dx];
+          if (q > r || (q === r && (dy < 0 || (dy === 0 && dx < 0)))) { best = false; break; }   // plateaus: the first pixel wins
+        }
+        if (!best) continue;
+        // refine to the centre of the response around it (positive part, 5x5): a corner whose response is flat on top,
+        // as on a clean checkerboard, comes out at its middle instead of the plateau's first pixel
+        var sw = 0, sx = 0, sy = 0;
+        for (var ry = -2; ry <= 2; ry++) for (var rx = -2; rx <= 2; rx++) {
+          var v = R[i + ry * w + rx] - thr;
+          if (v > 0) { sw += v; sx += v * rx; sy += v * ry; }
+        }
+        pts.push({ x: sw ? x + sx / sw : x, y: sw ? y + sy / sw : y, score: r });
+      }
+    }
+    pts.sort(function (p, q) { return q.score - p.score || p.y - q.y || p.x - q.x; });
+    return pts.length > max ? pts.slice(0, max) : pts;
+  }
+
+  // An image pyramid: level 0 is the frame (as floats), each next level half the size by 2x2 averaging.
+  function pyramid(frame, levels) {
+    var out = [{ w: frame.w, h: frame.h, d: Float32Array.from(frame.data) }];
+    for (var l = 1; l < levels; l++) {
+      var p = out[l - 1], w = p.w >> 1, h = p.h >> 1;
+      if (w < 8 || h < 8) break;
+      var d = new Float32Array(w * h);
+      for (var y = 0; y < h; y++) for (var x = 0; x < w; x++) {
+        var i = 2 * y * p.w + 2 * x;
+        d[y * w + x] = (p.d[i] + p.d[i + 1] + p.d[i + p.w] + p.d[i + p.w + 1]) / 4;
+      }
+      out.push({ w: w, h: h, d: d });
+    }
+    out.forEach(function (p) {   // central-difference gradients per level
+      var w = p.w, h = p.h, gx = new Float32Array(w * h), gy = new Float32Array(w * h);
+      for (var y = 1; y < h - 1; y++) for (var x = 1, i = y * w + 1; x < w - 1; x++, i++) {
+        gx[i] = (p.d[i + 1] - p.d[i - 1]) / 2; gy[i] = (p.d[i + w] - p.d[i - w]) / 2;
+      }
+      p.gx = gx; p.gy = gy;
+    });
+    return out;
+  }
+  function sample(a, w, x, y) {   // bilinear; the caller keeps (x, y) inside [0, w-1] x [0, h-1]
+    var x0 = x | 0, y0 = y | 0, fx = x - x0, fy = y - y0, i = y0 * w + x0;
+    return (a[i] * (1 - fx) + a[i + 1] * fx) * (1 - fy) + (a[i + w] * (1 - fx) + a[i + w + 1] * fx) * fy;
+  }
+
+  // Pyramidal Lucas-Kanade: where each point of `prev` went in `next`. A window of (2 win + 1)^2 pixels around the
+  // point, coarse to fine over `levels` pyramid levels, up to 20 Gauss-Newton steps per level.
+  //   -> [{ x, y, dx, dy, ok, conf }] in the order of `points`; x, y is the point as given, dx, dy where it moved.
+  // ok is false for a point too close to the border (in either frame), in a flat or one-directional area (the
+  // window's gradient matrix has no strong smallest eigenvalue), or whose window no longer matches (mean error
+  // over 25 grey levels). conf, 0-1, falls with that error: 1 at a perfect match, 0.5 at 8 levels.
+  function track(prev, next, points, opts) {
+    opts = opts || {};
+    var win = opts.win || 7, levels = Math.max(1, opts.levels || 2);
+    var P = pyramid(prev, levels), N = pyramid(next, levels), L = Math.min(P.length, N.length);
+    return points.map(function (pt) {
+      var fail = { x: pt.x, y: pt.y, dx: 0, dy: 0, ok: false, conf: 0 };
+      if (pt.x < win + 1 || pt.y < win + 1 || pt.x > prev.w - win - 2 || pt.y > prev.h - win - 2) return fail;
+      var gx = 0, gy = 0;   // the displacement guess, at the current level's scale
+      for (var l = L - 1; l >= 0; l--) {
+        var p = P[l], q = N[l], s = 1 / (1 << l), px = pt.x * s, py = pt.y * s;
+        if (px < win + 1 || py < win + 1 || px > p.w - win - 2 || py > p.h - win - 2) { gx *= 2; gy *= 2; continue; }
+        var G11 = 0, G12 = 0, G22 = 0, cnt = 0, Ix = [], Iy = [], I0 = [];
+        for (var wy = -win; wy <= win; wy++) for (var wx = -win; wx <= win; wx++) {
+          var X = px + wx, Y = py + wy, a = sample(p.gx, p.w, X, Y), b = sample(p.gy, p.w, X, Y);
+          Ix.push(a); Iy.push(b); I0.push(sample(p.d, p.w, X, Y));
+          G11 += a * a; G12 += a * b; G22 += b * b; cnt++;
+        }
+        var tr = G11 + G22, det = G11 * G22 - G12 * G12, minEig = (tr - Math.sqrt(Math.max(0, tr * tr - 4 * det))) / 2;
+        if (minEig / cnt < 0.5 || det <= 0) { if (l === 0) return fail; gx *= 2; gy *= 2; continue; }
+        var vx = 0, vy = 0;
+        for (var it = 0; it < 20; it++) {
+          var b1 = 0, b2 = 0, cx = px + gx + vx, cy = py + gy + vy;
+          if (cx < win || cy < win || cx > q.w - win - 2 || cy > q.h - win - 2) break;
+          for (var k = 0, yy2 = -win; yy2 <= win; yy2++) for (var xx2 = -win; xx2 <= win; xx2++, k++) {
+            var dI = I0[k] - sample(q.d, q.w, cx + xx2, cy + yy2);
+            b1 += dI * Ix[k]; b2 += dI * Iy[k];
+          }
+          var ex = (G22 * b1 - G12 * b2) / det, ey = (G11 * b2 - G12 * b1) / det;
+          vx += ex; vy += ey;
+          if (ex * ex + ey * ey < 1e-4) break;
+        }
+        gx += vx; gy += vy;
+        if (l > 0) { gx *= 2; gy *= 2; }
+      }
+      var nx = pt.x + gx, ny = pt.y + gy;
+      if (nx < win || ny < win || nx > next.w - win - 2 || ny > next.h - win - 2) return fail;
+      var err = 0, c = 0, P0 = P[0], N0 = N[0];   // mean absolute difference of the matched windows
+      for (var yy3 = -win; yy3 <= win; yy3++) for (var xx3 = -win; xx3 <= win; xx3++, c++) err += Math.abs(sample(P0.d, P0.w, pt.x + xx3, pt.y + yy3) - sample(N0.d, N0.w, nx + xx3, ny + yy3));
+      err /= c;
+      if (!isFinite(err) || err > 25) return fail;
+      return { x: pt.x, y: pt.y, dx: gx, dy: gy, ok: true, conf: 1 / (1 + err / 8) };
+    });
+  }
+
+  function median(a) { if (!a.length) return 0; var s = a.slice().sort(function (p, q) { return p - q; }), m = s.length >> 1; return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2; }
+
+  // How the laptop (its camera) turned, from the median of the good tracks: { dx, dy, mag, dir }. The scene moves the
+  // other way from the camera. In the helper's set-up picture, which is mirrored (renderSetup in native/deskview.swift),
+  // the scene moving right (dx > 0) means the camera turned to the user's left, and the scene moving down (dy > 0) that
+  // it tilted up. mirrored: false flips left and right. dir is null under 0.75 px, else the larger axis.
+  function motion(tracks, opts) {
+    var mirrored = !opts || opts.mirrored !== false;
+    var good = (tracks || []).filter(function (t) { return t && t.ok; });
+    var dx = median(good.map(function (t) { return t.dx; })), dy = median(good.map(function (t) { return t.dy; }));
+    var mag = Math.hypot(dx, dy), dir = null;
+    if (good.length && mag >= 0.75) {
+      if (Math.abs(dx) >= Math.abs(dy)) dir = (dx > 0) === mirrored ? 'left' : 'right';
+      else dir = dy > 0 ? 'up' : 'down';
+    }
+    return { dx: dx, dy: dy, mag: mag, dir: dir };
+  }
+
+  // ---- the room mesh (#146) ---------------------------------------------------------------------------------------
+
+  // Delaunay triangulation (Bowyer-Watson) of [{x, y}] -> [[i, j, k], ...] as indices into `points`, counter-clockwise.
+  // Repeated points are used once (the first); fewer than 3 distinct points, or all on one line, give [].
+  function delaunay(points) {
+    var pts = [], idx = [], seen = {};
+    (points || []).forEach(function (p, i) {
+      if (!p || !isFinite(p.x) || !isFinite(p.y)) return;
+      var key = p.x + ',' + p.y;
+      if (seen[key]) return;
+      seen[key] = true; pts.push([p.x, p.y]); idx.push(i);
+    });
+    var n = pts.length;
+    if (n < 3) return [];
+    var minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+    pts.forEach(function (p) { minX = Math.min(minX, p[0]); maxX = Math.max(maxX, p[0]); minY = Math.min(minY, p[1]); maxY = Math.max(maxY, p[1]); });
+    var span = Math.max(maxX - minX, maxY - minY) || 1, mx = (minX + maxX) / 2, my = (minY + maxY) / 2, M = 64 * span;
+    // the super-triangle's corners, far outside every point
+    pts.push([mx - M, my - M], [mx + M, my - M], [mx, my + M]);
+    var tris = [];
+    function addTri(a, b, c) {
+      var A = pts[a], B = pts[b], C = pts[c];
+      var d = 2 * (A[0] * (B[1] - C[1]) + B[0] * (C[1] - A[1]) + C[0] * (A[1] - B[1]));
+      if (d === 0) return;
+      if (d < 0) { var t = b; b = c; c = t; B = pts[b]; C = pts[c]; d = -d; }   // counter-clockwise
+      var a2 = A[0] * A[0] + A[1] * A[1], b2 = B[0] * B[0] + B[1] * B[1], c2 = C[0] * C[0] + C[1] * C[1];
+      var ux = (a2 * (B[1] - C[1]) + b2 * (C[1] - A[1]) + c2 * (A[1] - B[1])) / d;
+      var uy = (a2 * (C[0] - B[0]) + b2 * (A[0] - C[0]) + c2 * (B[0] - A[0])) / d;
+      tris.push({ a: a, b: b, c: c, x: ux, y: uy, r2: (A[0] - ux) * (A[0] - ux) + (A[1] - uy) * (A[1] - uy) });
+    }
+    addTri(n, n + 1, n + 2);
+    for (var i = 0; i < n; i++) {
+      var px = pts[i][0], py = pts[i][1], edges = {}, keep = [];
+      for (var t = 0; t < tris.length; t++) {
+        var T = tris[t], ddx = px - T.x, ddy = py - T.y;
+        if (ddx * ddx + ddy * ddy < T.r2 * (1 - 1e-12)) {   // inside the circumcircle: this triangle goes
+          [[T.a, T.b], [T.b, T.c], [T.c, T.a]].forEach(function (e) {
+            var k = e[0] < e[1] ? e[0] + ':' + e[1] : e[1] + ':' + e[0];
+            if (edges[k]) edges[k].n++; else edges[k] = { n: 1, a: e[0], b: e[1] };
+          });
+        } else keep.push(T);
+      }
+      tris = keep;
+      for (var k in edges) if (edges[k].n === 1) addTri(edges[k].a, edges[k].b, i);
+    }
+    var out = [];
+    tris.forEach(function (T) { if (T.a < n && T.b < n && T.c < n) out.push([idx[T.a], idx[T.b], idx[T.c]]); });
+    return out;
+  }
+
+  // The mesh that grows as the room is scanned: at most one vertex per `cell` x `cell` square of the frame (a newer
+  // point replaces the cell's vertex), at most maxVertices (the oldest go first), and every cell a point ever fell
+  // in stays visited, so what was scanned stays faintly lit.
+  //   add(points, t): points [{x, y}] in frame pixels; t: when (ms)
+  //   snapshot() -> { vertices: [{x, y, t}], triangles: delaunay(vertices), coverage: 0-1 share of cells visited,
+  //                   visited: Uint8Array(cols x rows), cols, rows }
+  function createMesh(opts) {
+    opts = opts || {};
+    var w = opts.w || 320, h = opts.h || 240, cell = opts.cell || 16, maxV = opts.maxVertices || 600;
+    var cols = Math.ceil(w / cell), rows = Math.ceil(h / cell), visited = new Uint8Array(cols * rows), seen = 0;
+    var byCell = {}, order = 0;
+    function add(points, t) {
+      (points || []).forEach(function (p) {
+        if (!p || !(p.x >= 0 && p.x < w && p.y >= 0 && p.y < h)) return;
+        var c = Math.floor(p.y / cell) * cols + Math.floor(p.x / cell);
+        if (!visited[c]) { visited[c] = 1; seen++; }
+        byCell[c] = { x: p.x, y: p.y, t: t, n: order++ };
+      });
+      var keys = Object.keys(byCell);
+      if (keys.length > maxV) {
+        keys.sort(function (a, b) { return byCell[a].t - byCell[b].t || byCell[a].n - byCell[b].n; });
+        for (var i = 0; i < keys.length - maxV; i++) delete byCell[keys[i]];
+      }
+    }
+    function snapshot() {
+      var vertices = Object.keys(byCell).map(function (k) { return byCell[k]; })
+        .sort(function (a, b) { return a.n - b.n; }).map(function (v) { return { x: v.x, y: v.y, t: v.t }; });
+      return { vertices: vertices, triangles: delaunay(vertices), coverage: seen / visited.length, visited: visited.slice(), cols: cols, rows: rows };
+    }
+    return { add: add, snapshot: snapshot };
+  }
+
+  // ---- Desk Alignment: checks, paper coverage and the lock (#148) --------------------------------------------------
+
+  function area(poly) {   // signed (shoelace); positive counter-clockwise in y-up terms
+    var s = 0;
+    for (var i = 0; i < poly.length; i++) { var a = poly[i], b = poly[(i + 1) % poly.length]; s += a.x * b.y - b.x * a.y; }
+    return s / 2;
+  }
+  // Sutherland-Hodgman: the part of `subject` inside the convex polygon `clip` (either winding).
+  function clipPolygon(subject, clip) {
+    var out = subject.slice(), sign = area(clip) >= 0 ? 1 : -1;
+    for (var i = 0; i < clip.length && out.length; i++) {
+      var A = clip[i], B = clip[(i + 1) % clip.length], input = out;
+      out = [];
+      var inside = function (p) { return sign * ((B.x - A.x) * (p.y - A.y) - (B.y - A.y) * (p.x - A.x)) >= 0; };
+      var cross = function (p, q) {   // where segment p-q meets the line A-B
+        var a1 = B.y - A.y, b1 = A.x - B.x, c1 = a1 * A.x + b1 * A.y, a2 = q.y - p.y, b2 = p.x - q.x, c2 = a2 * p.x + b2 * p.y;
+        var det = a1 * b2 - a2 * b1;
+        return det === 0 ? q : { x: (b2 * c1 - b1 * c2) / det, y: (a1 * c2 - a2 * c1) / det };
+      };
+      for (var j = 0; j < input.length; j++) {
+        var P = input[j], Q = input[(j + 1) % input.length], pin = inside(P), qin = inside(Q);
+        if (pin) { out.push(P); if (!qin) out.push(cross(P, Q)); }
+        else if (qin) out.push(cross(P, Q));
+      }
+    }
+    return out;
+  }
+  // The corners in order around their centre, so corners given in any order (even crossed, a "bow tie") make the
+  // convex quad they outline.
+  function ordered(poly) {
+    var cx = 0, cy = 0;
+    poly.forEach(function (p) { cx += p.x; cy += p.y; });
+    cx /= poly.length; cy /= poly.length;
+    return poly.slice().sort(function (p, q) { return Math.atan2(p.y - cy, p.x - cx) - Math.atan2(q.y - cy, q.x - cx); });
+  }
+  // area(page ∩ zone) / area(zone), 0-1. Quads are 4 points [{x, y}] in 0-1 desk-picture coordinates.
+  function coverage(page, zone) {
+    if (!page || !zone || page.length < 3 || zone.length < 3) return 0;
+    var z = Math.abs(area(zone));
+    if (!z) return 0;
+    var inter = clipPolygon(ordered(page), ordered(zone));
+    return inter.length < 3 ? 0 : Math.max(0, Math.min(1, Math.abs(area(inter)) / z));
+  }
+
+  var HINGE_TO_CAMERA_CM = 19.5;
+  // The camera's height above the desk: the lid is a straight line from the hinge (on the desk) to the camera, at
+  // `angle` degrees from the keyboard, so height = 19.5 cm * sin(angle). 90° gives 19.5 cm, 100° and 80° 19.2 cm.
+  function cameraHeightCm(angle) { return angle == null ? null : HINGE_TO_CAMERA_CM * Math.sin(angle * Math.PI / 180); }
+
+  // createAlign({ ideal: [lo, hi] = [85, 95], stableMs = 1000 }) -> { update(input), state() }
+  //   input: { t (ms), camera: bool, angle: lid degrees | null, page: quad | null, zone: quad, light: { mean, level } }
+  // The page is smoothed like the start screen's pageLook: taken after 3 hits in a row, dropped after 6 misses in a
+  // row; paper.conf is the share of hits over the last 10 updates. It locks once every check has held for stableMs
+  // without a break, and then stays locked.
+  function createAlign(opts) {
+    opts = opts || {};
+    var ideal = opts.ideal || [85, 95], stableMs = opts.stableMs != null ? opts.stableMs : 1000;
+    var hits = 0, misses = 0, accepted = false, quad = null, history = [];
+    var st = null, since = null, locked = false, lockedAt = null;
+    function update(input) {
+      input = input || {};
+      var t = input.t || 0, seen = !!(input.page && input.page.length >= 3);
+      if (seen) { hits++; misses = 0; quad = input.page; if (hits >= 3) accepted = true; }
+      else { misses++; hits = 0; if (misses >= 6) { accepted = false; quad = null; } }
+      history.push(seen ? 1 : 0); if (history.length > 10) history.shift();
+      var conf = history.reduce(function (a, b) { return a + b; }, 0) / history.length;
+      var angle = input.angle == null || !isFinite(input.angle) ? null : input.angle;
+      var cov = accepted && quad ? coverage(quad, input.zone) : 0;
+      var angleOk = angle == null || (angle >= ideal[0] && angle <= ideal[1]);
+      var checks = { camera: !!input.camera, angle: angleOk, paper: accepted && cov >= 0.8 };
+      var off = angle == null ? 0 : angle < ideal[0] ? ideal[0] - angle : angle > ideal[1] ? angle - ideal[1] : 0;
+      var hint = !checks.camera ? 'Turn on the camera'
+        : angle == null ? 'Screen angle unavailable'
+        : angle > ideal[1] ? 'Tilt toward you a little'
+        : angle < ideal[0] ? 'Tilt back a little'
+        : !accepted ? 'Place the paper in the outline'
+        : !checks.paper ? 'Move the paper to fill the outline'
+        : 'Good angle';
+      var all = checks.camera && checks.angle && checks.paper;
+      if (!locked) {
+        if (!all) since = null;
+        else { if (since == null) since = t; if (t - since >= stableMs) { locked = true; lockedAt = t; } }
+      }
+      st = {
+        checks: checks, angle: angle, angleText: angle == null ? '—' : Math.round(angle) + '°', hint: hint,
+        angleProgress: angle == null ? 1 : Math.max(0, 1 - off / 30), coverage: cov,
+        distanceCm: cameraHeightCm(angle), paper: { accepted: accepted, conf: conf, quad: accepted ? quad : null },
+        light: input.light || null, locked: locked, lockedAt: lockedAt,
+        heldMs: locked ? stableMs : since == null ? 0 : Math.min(stableMs, t - since),   // how far toward the lock
+      };
+      return st;
+    }
+    function state() {   // before the first update: nothing checked yet
+      return st || { checks: { camera: false, angle: true, paper: false }, angle: null, angleText: '—', hint: 'Turn on the camera',
+        angleProgress: 1, coverage: 0, distanceCm: null, paper: { accepted: false, conf: 0, quad: null }, light: null,
+        locked: false, lockedAt: null, heldMs: 0 };
+    }
+    return { update: update, state: state };
+  }
+
+  var DeskVision = { toGray: toGray, light: light, sharpness: sharpness, features: features, track: track, motion: motion, delaunay: delaunay, createMesh: createMesh, createAlign: createAlign, coverage: coverage, cameraHeightCm: cameraHeightCm };
+  global.DeskVision = DeskVision;
+  if (typeof module !== 'undefined' && module.exports) module.exports = DeskVision;
+})(typeof window !== 'undefined' ? window : globalThis);

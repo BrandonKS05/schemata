@@ -261,11 +261,14 @@
         }
         case 'lamp': {
           a = pin(p, '1'); b = pin(p, '2');
-          var lv = parseValue(p.value, 'V'), lw = parseValue(p.value, 'W'), lr = parseValue(p.value, 'Ω|ohm');
-          var r = lr != null ? lr : lv != null && lw ? lv * lv / lw : null;
+          var lv = parseValue(p.value, 'V'), lw = parseValue(p.value, 'W'), lr = parseValue(p.value, 'Ω|ohm'), la = parseValue(p.value, 'A');
+          // its resistance: written ohms; else V and W (W wins over A when all three are written); else V and A ("6V 0.3A")
+          var r = lr != null ? lr : lv != null && lw ? lv * lv / lw : lv && la ? lv / la : null;
+          // its rating: written watts, or V × A
+          var lampRating = lw > 0 ? lw : lr == null && lv && la ? Math.abs(lv * la) : null;
           if (r == null) { r = 100; assumptions.push(p.id + ': lamp taken as 100 Ω'); }
-          // a lamp is limited by its own written wattage, never by a resistor's ¼ W
-          els.push({ kind: 'R', id: p.id, nodes: [a, b], r: Math.max(1e-3, Math.abs(r)), pins: ['1', '2'], lamp: true, rating: lw > 0 ? lw : null });
+          // a lamp is limited by its own rating, never by a resistor's ¼ W
+          els.push({ kind: 'R', id: p.id, nodes: [a, b], r: Math.max(1e-3, Math.abs(r)), pins: ['1', '2'], lamp: true, rating: lampRating });
           break;
         }
         case 'voltmeter':

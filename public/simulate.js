@@ -74,8 +74,12 @@
   // it is in the label, so the part number ("BC547 hFE=300") is never read as the gain. 100 when there is none, or
   // when it is not a positive number.
   function gainOf(text) {
-    var m = /(?:β|beta|hfe)\s*[=:]?\s*([+-]?\d*\.?\d+(?:e[+-]?\d+)?)/i.exec(String(text == null ? '' : text));
-    var b = m ? parseFloat(m[1]) : NaN;
+    // an SI k after the number is thousands ("hFE=1k" is 1000) when it ends the word ("1kHz" is not a gain suffix).
+    // Digits after the k make it the decimal point, as in a resistor's 4k7: "1k5" is 1500. A number that already has
+    // a point ("1.5k3") is not a gain, so the default stands.
+    var m = /(?:β|beta|hfe)\s*[=:]?\s*([+-]?\d*\.?\d+(?:e[+-]?\d+)?)(?:(k)(\d*)(?![a-z]))?/i.exec(String(text == null ? '' : text));
+    var b = !m ? NaN : !m[2] ? parseFloat(m[1]) : !m[3] ? parseFloat(m[1]) * 1000
+      : /^[+-]?\d+$/.test(m[1]) ? parseFloat(m[1] + '.' + m[3]) * 1000 : NaN;
     return isFinite(b) && b > 0 ? b : 100;
   }
 

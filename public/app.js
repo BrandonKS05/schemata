@@ -3302,13 +3302,15 @@
       var p = r.parts[g.getAttribute('data-id')], t = $('title', g);
       if (p && t) t.textContent += '\n' + simLine(p);
     });
-    // the table: one row per part the solver knows
-    var rows = (shown.components || []).filter(function (c) { return r.parts[c.id]; }).map(function (c) {
-      var p = r.parts[c.id], hot = r.warnings.some(function (w) { return w.indexOf(c.id + ' ') === 0; });
-      var cells = p.lines ? [p.lines.join(' · '), p.region || '', fmt(p.p, 'W')] : [fmt(p.v, 'V'), fmt(Math.abs(p.i), 'A'), fmt(p.p, 'W')];
-      if (p.kind === 'E') cells[2] = '';
-      if (p.open) cells = ['open', '0 A', ''];
-      return '<tr' + (hot ? ' class="hot"' : '') + '><td>' + escapeHtml(c.id) + '</td><td>' + escapeHtml(cells[0]) + '</td><td>' + escapeHtml(cells[1]) + '</td><td>' + escapeHtml(cells[2]) + '</td></tr>';
+    // the table: one row per part the solver knows (public/simrows.js). A part with several values (a transistor, an
+    // op-amp) gets them in a row of its own under it, across the table. A part with a warning starts with "⚠" (and
+    // "warning" for screen readers), not only a colour. A long name is cut with an ellipsis; its title has all of it.
+    var rows = SimRows.rows(shown.components || [], r).map(function (row) {
+      var cls = (row.hot ? ' hot' : '') + (row.note ? ' has-note' : '');
+      var name = '<td>' + (row.hot ? '<span aria-hidden="true">⚠ </span><span class="vh">warning: </span>' : '') +
+        '<span class="sim-name" title="' + escapeHtml(row.id) + '">' + escapeHtml(row.id) + '</span></td>';
+      var main = '<tr' + (cls ? ' class="' + cls.slice(1) + '"' : '') + '>' + name + '<td>' + escapeHtml(row.v) + '</td><td>' + escapeHtml(row.i) + '</td><td>' + escapeHtml(row.p) + '</td></tr>';
+      return main + (row.note ? '<tr class="sim-note' + (row.hot ? ' hot' : '') + '"><td colspan="4">' + escapeHtml(row.note) + '</td></tr>' : '');
     });
     els.simTable.innerHTML = rows.length ? '<tr><th>Part</th><th>Voltage</th><th>Current</th><th>Power</th></tr>' + rows.join('') : '';
   }

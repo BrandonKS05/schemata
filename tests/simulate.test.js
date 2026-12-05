@@ -5,7 +5,7 @@ const { test } = require('node:test');
 require('../public/schematic');
 require('../public/simulate');
 const { render } = globalThis.Schematic;
-const { solve, toSpice, parseValue } = globalThis.Simulate;
+const { solve, toSpice, parseValue, format } = globalThis.Simulate;
 const sample = require('../public/sample.json').circuit;
 
 const c = (id, type, x, y, value = '', rotation = 0) => ({ id, type, x, y, rotation, value, notes: '' });
@@ -229,4 +229,198 @@ test('a resistor valued only "5%" gets the not-a-number assumption, not 5 ohms',
   assert.equal(parseValue('5%'), null);
   assert.ok(r.assumptions.some(x => /R1/.test(x)), 'R1 has an assumption: ' + JSON.stringify(r.assumptions));
   assert.ok(Math.abs(r.parts.R1.i) < 0.5, 'R1 is not simulated as 5 ohms (1.8 A): ' + r.parts.R1.i);
+});
+
+// ---- unreadable capacitor, inductor and AC values are noted (#110) ----
+const partCircuit = (type, value) => ({
+  components: [c('V1', 'battery', 10, 30, '5 V', 90), c('R1', 'resistor', 30, 10, '1k'), c('X1', type, 50, 30, value, 90), c('G', 'ground', 30, 50)],
+  wires: [w('V1.1', 'R1.1'), w('R1.2', 'X1.1'), w('X1.2', 'G.1'), w('V1.2', 'G.1')],
+});
+const noteFor = (r) => r.assumptions.filter(a => /^X1:/.test(a));
+
+for (const [type, shown] of [['capacitor', '1.00 µF'], ['inductor', '1.00 mH'], ['ac_source', '1.00 V']]) {
+  for (const value of ['', 'big']) {
+    test(`${type} valued ${JSON.stringify(value)} adds an assumption naming the part and the value assumed`, () => {
+      const r = run(partCircuit(type, value));
+      const notes = noteFor(r).filter(a => !/AC source is 0 V at DC/.test(a));
+      assert.equal(notes.length, 1, 'assumptions: ' + JSON.stringify(r.assumptions));
+      // e.g. "C1: no value, assumed 1.00 µF"; the value assumed is 1 µF / 1 mH / 1 V
+      assert.match(notes[0], /assumed/);
+      assert.ok(notes[0].includes(shown) || notes[0].includes(shown.replace(' ', '')), `names ${shown}: ${notes[0]}`);
+    });
+  }
+}
+
+test('every such assumption is also listed under "* Assumed:" in the SPICE deck', () => {
+  for (const [type, value] of [['capacitor', ''], ['inductor', 'big'], ['ac_source', '']]) {
+    const circuit = partCircuit(type, value);
+    const r = run(circuit);
+    const note = noteFor(r).find(a => /assumed/.test(a) && !/AC source is 0 V/.test(a));
+    assert.ok(note, `${type} has an assumption`);
+    const deck = toSpice(render(circuit));
+    assert.match(deck, /^\* Assumed:$/m);
+    assert.ok(deck.includes('*   ' + note), `deck lists "${note}"`);
+  }
+});
+
+test('a readable capacitor, inductor or AC value adds no assumed-value note', () => {
+  for (const [type, value] of [['capacitor', '100n'], ['inductor', '10 mH'], ['ac_source', '5 V']]) {
+    const r = run(partCircuit(type, value));
+    assert.deepEqual(noteFor(r).filter(a => !/AC source is 0 V at DC/.test(a)), [], type);
+  }
+});
+
+// ---- space-grouped thousands (#109) ----
+test('digits grouped in threes by a space, NBSP or thin space read as one number', () => {
+  assert.equal(parseValue('1 000 Ω'), 1000);
+  assert.equal(parseValue('2 200 000'), 2.2e6);
+  assert.equal(parseValue('1 000'), 1000);
+  assert.equal(parseValue('10 000'), 10000);
+  assert.equal(parseValue('1 000 Ω'), 1000);
+  assert.equal(parseValue('1 000 Ω'), 1000);
+  assert.equal(parseValue('2 200 000'), 2.2e6);
+  near(parseValue('10 000 µF', 'F'), 0.01, 1e-9, '10 000 µF');
+});
+
+test('space grouping leaves other space-separated values unchanged', () => {
+  assert.equal(parseValue('4 7k'), 4);          // not groups of three: the first number, as before
+  // today this is null (the 5 is read as RKM digits of the 100, then skipped as a tolerance); 100 would be fine too, 1005 or 5 would not
+  const t = parseValue('100 5%');
+  assert.ok(t === null || t === 100, 'got ' + t);
+  assert.equal(parseValue('R1 220'), 1);
+  assert.equal(parseValue('10k 1/4W'), 10000);
+});
+
+// ---- uppercase unit prefixes (#108) ----
+test('an uppercase P, N or U prefix before a unit reads as pico, nano or micro', () => {
+  // 22 PF = 22e-12, 10 UF = 10e-6, 4.7 NF = 4.7e-9, 10 UH = 10e-6
+  near(parseValue('22 PF', 'F|farad'), 2.2e-11, 1e-15, '22 PF');
+  near(parseValue('10 UF', 'F|farad'), 1e-5, 1e-9, '10 UF');
+  near(parseValue('4.7 NF', 'F|farad'), 4.7e-9, 1e-12, '4.7 NF');
+  near(parseValue('10 UH', 'H'), 1e-5, 1e-9, '10 UH');
+});
+
+test('M stays case-sensitive: mH is milli, MΩ is mega, and lowercase prefixes are unchanged', () => {
+  near(parseValue('10 mH', 'H'), 1e-2, 1e-9, '10 mH');
+  near(parseValue('22 pF', 'F'), 2.2e-11, 1e-15, '22 pF');
+  near(parseValue('10 uF', 'F'), 1e-5, 1e-9, '10 uF');
+  assert.equal(parseValue('1 MΩ'), 1e6);
+});
+
+test('parseValue never returns NaN: a finite number or null', () => {
+  const texts = ['22 PF', '10 UF', '4.7 NF', '10 UH', '', 'big', '?', '1 MΩ', '10 kΩ', '5%', '1.000.000', 'x PF'];
+  for (const t of texts) for (const u of [undefined, 'F|farad', 'H', 'V']) {
+    const v = parseValue(t, u);
+    assert.ok(v === null || Number.isFinite(v), `${JSON.stringify(t)} unit ${u} gave ${v}`);
+  }
+});
+
+test('toSpice writes a "22 PF" capacitor as 22p, not 1u', () => {
+  const deck = toSpice(render({
+    components: [c('V1', 'battery', 10, 30, '5 V', 90), c('R1', 'resistor', 30, 10, '1k'), c('C1', 'capacitor', 50, 30, '22 PF', 90), c('G', 'ground', 30, 50)],
+    wires: [w('V1.1', 'R1.1'), w('R1.2', 'C1.1'), w('C1.2', 'G.1'), w('V1.2', 'G.1')],
+  }));
+  assert.match(deck, /^C\S* \S+ \S+ 22p$/m);
+  assert.doesNotMatch(deck, /^C\S* \S+ \S+ 1u$/m);
+});
+
+// ---- a power rating written in the value replaces the 1/4 W default (#126) ----
+const powerWarns = (type, value, volts = '5 V') => run({
+  components: [c('V1', 'battery', 10, 30, volts, 90), c('R1', type === 'resistor' ? 'resistor' : 'potentiometer', 30, 10, value), c('G', 'ground', 30, 50)],
+  wires: [w('V1.1', 'R1.1'), w('R1.2', 'G.1'), w('V1.2', 'G.1')],
+}).warnings.filter(x => /^R1 dissipates/.test(x));
+
+test('a resistor with no rating keeps the 1/4 W wording (guard)', () => {
+  // 5 V across 10 ohm is 2.5 W
+  const ws = powerWarns('resistor', '10');
+  assert.equal(ws.length, 1);
+  assert.match(ws[0], /¼ W/);
+  assert.match(ws[0], /2\.50 W/);
+});
+
+test('a rating written before or after the resistance names that rating', () => {
+  // 2.5 W in a 1 W, 1/2 W or 2 W part: still too much, but the warning names the part rating
+  for (const [value, rating] of [['1W 10', /\b1 W rating/], ['10 1W', /\b1 W rating/], ['1/2W 10', /(0\.5|1\/2|½) W rating/], ['0.5 W 10', /(0\.5|1\/2|½) W rating/], ['2W 10', /\b2 W rating/]]) {
+    const ws = powerWarns('resistor', value);
+    assert.equal(ws.length, 1, value + ': ' + JSON.stringify(ws));
+    assert.match(ws[0], rating, value);
+    assert.doesNotMatch(ws[0], /¼ W/, value);
+  }
+});
+
+test('a resistor within its own rating gets no warning, even above 1/4 W', () => {
+  assert.deepEqual(powerWarns('resistor', '5W 10'), []);    // 2.5 W in a 5 W part
+  assert.deepEqual(powerWarns('resistor', '10 3W'), []);
+  assert.deepEqual(powerWarns('resistor', '0.5W 100'), []); // 5 V across 100 ohm is 0.25 W, within 0.5 W
+});
+
+test('a 1/8 W part at about 0.2 W is warned', () => {
+  // 6.6 V across 220 ohm: 6.6^2/220 = 0.198 W, above 1/8 W (and below the old 1/4 W)
+  const ws = powerWarns('resistor', '1/8W 220', '6.6 V');
+  assert.equal(ws.length, 1, JSON.stringify(ws));
+  assert.match(ws[0], /rating/);
+});
+
+test('a rating of zero or an unreadable one falls back to the 1/4 W default', () => {
+  for (const value of ['1/0W 10', '0W 10', 'W 10']) {
+    const ws = powerWarns('resistor', value);
+    assert.equal(ws.length, 1, value + ': ' + JSON.stringify(ws));
+    assert.match(ws[0], /¼ W/, value);
+  }
+});
+
+test('a potentiometer uses its written rating the same way', () => {
+  // 5 V across a 10 ohm pot at mid-travel: each half 5 ohm with 0.5 A, 1.25 W
+  assert.deepEqual(powerWarns('pot', '5W 10'), []);
+  const rated = powerWarns('pot', '1W 10');
+  assert.ok(rated.length >= 1, 'warned');
+  rated.forEach(x => assert.match(x, /\b1 W rating/));
+  const plain = powerWarns('pot', '10');
+  assert.ok(plain.length >= 1 && plain.every(x => /small potentiometer/.test(x)), JSON.stringify(plain));
+});
+
+// ---- format: three significant digits, rounding carries to the next prefix (#125) ----
+test('format rounds first, then picks the digits and the prefix', () => {
+  const table = [
+    [99.96, 'V', '100 V'], [9.996, 'V', '10.0 V'], [0.0099996, 'V', '10.0 mV'],
+    [999.96, 'V', '1.00 kV'], [0.99996, 'A', '1.00 A'], [999.96e-6, 'A', '1.00 mA'], [999.96e3, 'Ω', '1.00 MΩ'],
+    [-99.96, 'V', '-100 V'], [-9.996, 'V', '-10.0 V'], [-0.0099996, 'V', '-10.0 mV'], [-999.96, 'V', '-1.00 kV'],
+  ];
+  for (const [v, u, want] of table) assert.equal(format(v, u), want, `format(${v}, ${u})`);
+});
+
+test('format keeps ordinary values as they were (guards)', () => {
+  const table = [
+    [0.0047, 'A', '4.70 mA'], [5, 'V', '5.00 V'], [12.34, 'V', '12.3 V'], [123.4, 'V', '123 V'], [1234, 'Ω', '1.23 kΩ'],
+    [330, 'Ω', '330 Ω'], [1, 'V', '1.00 V'], [4.7e-6, 'A', '4.70 µA'], [0.001, 'A', '1.00 mA'], [0, 'V', '0 V'],
+    [-0.0047, 'A', '-4.70 mA'], [-12.34, 'V', '-12.3 V'], [-330, 'Ω', '-330 Ω'], [9.994, 'V', '9.99 V'], [99.94, 'V', '99.9 V'],
+  ];
+  for (const [v, u, want] of table) assert.equal(format(v, u), want, `format(${v}, ${u})`);
+});
+
+test('format always shows three significant digits', () => {
+  // 1-9.99 two decimals, 10-99.9 one decimal, 100 and up none; checked across many magnitudes, including just below each carry
+  const vals = [];
+  for (let e = -11; e <= 8; e++) for (const m of [1, 1.5, 2.2, 4.7, 9.5, 9.99, 9.996, 9.9996, 99.96, 99.5, 999.5, 999.96]) vals.push(m * 10 ** e);
+  for (const v of vals) for (const x of [v, -v]) {
+    const s = format(x, 'V');
+    assert.match(s, /^-?(\d\.\d\d|\d\d\.\d|\d\d\d) [GMkmµnp]?V$/, `format(${x}) = "${s}"`);
+  }
+});
+
+test('format never shows a negative zero', () => {
+  for (const v of [-0, -1e-13, -4e-13, -9e-13, -0.0000000000001]) {
+    const s = format(v, 'V');
+    assert.doesNotMatch(s, /^-/, `format(${v}) = "${s}"`);
+  }
+  assert.doesNotMatch(format(-1e-9 * 0.00001, 'A'), /^-0/);
+});
+
+test('format keeps huge values to three integer digits in G, or uses an exponent', () => {
+  for (const v of [1e12, 1e15, 5.5e14, -1e15]) {
+    const s = format(v, 'V');
+    assert.ok(/^-?\d{1,3}(\.\d+)? GV$/.test(s) || /e\+?\d+/i.test(s), `format(${v}) = "${s}"`);
+  }
+  assert.equal(format(999e9, 'V'), '999 GV');
+  assert.equal(format(1e9, 'V'), '1.00 GV');
 });

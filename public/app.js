@@ -86,8 +86,12 @@
   }
 
   // ---------- small helpers
-  var toastTimer = null;
-  function toast(msg) { els.toast.textContent = msg; els.toast.hidden = false; clearTimeout(toastTimer); toastTimer = setTimeout(function () { els.toast.hidden = true; }, 2400); }
+  // public/toast.js: a repeated message is cleared and set again, so screen readers say it again; hides 2.4 s after the last
+  var toaster = null;
+  function toast(msg) {
+    if (!toaster) toaster = Toast.createToast(els.toast, { setTimeout: setTimeout.bind(window), clearTimeout: clearTimeout.bind(window), ms: 2400 });
+    toaster.show(msg);
+  }
   function clamp(v, lo, hi) { return Math.max(lo, Math.min(hi, v)); }
   function copy(o) { return JSON.parse(JSON.stringify(o)); }
   function cameraMessage(msg, btn) {   // btn: 'open' (Desk View app) | 'restart' (this app) | 'privacy' (System Settings) | nothing
@@ -2506,8 +2510,10 @@
     var n = comps().filter(function (c) { return !isNet(c); }).length;
     var unsure = comps().filter(function (c) { return c.unclear; }).length;   // parts the model could not read for sure: a click goes to the next
     var readAgo = TimeAgo.ago(Date.now(), state.readAt);   // "" when there is no reading time: then no "read …" at all
-    var html = escapeHtml(n + ' part' + (n === 1 ? '' : 's') + ' · ' + wires().length + ' wires' + (readAgo ? ' · read ' + readAgo : '')) +
-      (unsure ? ' · <button class="to-check" type="button" title="Show the next part to check">' + unsure + ' to check</button>' : '') + (state.frozen ? ' · editing' : '');
+    // public/states.js: "1 part · 1 wire · read 2 min ago"; the "to check" button goes before " · editing", as it always has
+    var html = escapeHtml(States.metaLine({ parts: n, wires: wires().length, readAgo: readAgo })) +
+      (unsure ? ' · <button class="to-check" type="button" title="Show the next part to check">' + unsure + ' to check</button>' : '') +
+      (state.frozen ? ' · editing' : '');
     if (els.meta.innerHTML !== html) els.meta.innerHTML = html;   // unchanged, the button stays put under the pointer
     checksFollow();
   }
@@ -2888,9 +2894,8 @@
   function findComp(id) { return comps().find(function (c) { return c.id === id; }) || null; }
   function typeLabel(t) { var e = TYPES.find(function (x) { return x.type === t; }); return e ? e.label : (EXTRA_TYPES[t] || t); }
   function nextId(type) {
-    var e = TYPES.find(function (x) { return x.type === type; }), prefix = e ? e.id : 'X', n = 1;
-    while (comps().some(function (c) { return c.id === prefix + n; })) n++;
-    return prefix + n;
+    var e = TYPES.find(function (x) { return x.type === type; });
+    return PartId.nextId(state.circuit, e ? e.id : 'X');   // public/partid.js: not an id another part has in any case
   }
   function freeSpot() {   // an empty place near the drawing for a new part
     var list = comps(); if (!list.length) return { x: 20, y: 20 };
@@ -2980,6 +2985,7 @@
     els.paper.classList.toggle('wiring', !!state.wiring);
     applySelection();
     if (state.frozen) renderInspector();
+    paperLabel();
   }
   function applySelection() {
     $$('.sel', els.paper).forEach(function (el) { el.classList.remove('sel'); });
@@ -2988,7 +2994,34 @@
     else if (s.kind === 'label') $$('g.free', els.paper).forEach(function (g) { if (Number(g.getAttribute('data-l')) === s.i) g.classList.add('sel'); });
     else $$('polyline.wire', els.paper).forEach(function (p) { if (Number(p.getAttribute('data-w')) === s.i) p.classList.add('sel'); });
   }
-  function select(sel) { state.sel = sel; applySelection(); renderInspector(); }
+  function select(sel) { state.sel = sel; applySelection(); renderInspector(); paperLabel(); }
+  // ---------- choosing parts from the keyboard (public/partnav.js)
+  // On a frozen drawing, [ and ] select the part before or after the selected one in reading order, and Enter selects
+  // the part that has focus (parts.js lets Tab and the arrows reach them). The selected part also takes focus, so its
+  // ring and card show, and the drawing's label names it for screen readers.
+  function navParts() { return comps().filter(function (c) { return c && !isNet(c); }); }
+  function paperLabel() {
+    var n = navParts().length, s = state.sel, c = s && s.kind === 'comp' ? findComp(s.id) : null;
+    var l = 'Schematic' + (n ? ', ' + n + ' part' + (n === 1 ? '' : 's') : '');
+    if (state.frozen && n) l += c ? '. Selected: ' + PartNav.partLabel(c) : '. Press ] or [ to select a part';
+    if (els.paper.getAttribute('aria-label') !== l) els.paper.setAttribute('aria-label', l);
+  }
+  function focusPart(id) {
+    var g = [].slice.call(els.paper.querySelectorAll('g.comp')).filter(function (x) { return x.getAttribute('data-id') === id; })[0];
+    if (g && g.getAttribute('tabindex') != null) g.focus();
+  }
+  function partNavKey(e) {
+    if (!state.frozen || e.metaKey || e.ctrlKey || e.altKey || els.latexDialog.open || els.recentDialog.open) return;
+    if (e.key === '[' || e.key === ']') {
+      var s = state.sel, cur = s && s.kind === 'comp' ? s.id : null;
+      var id = PartNav.nextPart(navParts(), cur, e.key === ']' ? 1 : -1);
+      if (id == null) return;
+      e.preventDefault(); select({ kind: 'comp', id: id }); focusPart(id);
+    } else if (e.key === 'Enter') {
+      var g = e.target.closest && e.target.closest('g.comp'); if (!g) return;
+      e.preventDefault(); select({ kind: 'comp', id: g.getAttribute('data-id') });
+    }
+  }
   function renderInspector() {
     var s = state.sel, comp = s && s.kind === 'comp' ? findComp(s.id) : null, wire = s && s.kind === 'wire' ? wires()[s.i] : null, label = s && s.kind === 'label' ? labels()[s.i] : null;
     els.inspLabel.hidden = !label;
@@ -3022,25 +3055,22 @@
     var html = types.map(function (t) { return '<option value="' + t + '">' + typeLabel(t) + '</option>'; }).join('');
     if (sel.innerHTML !== html) sel.innerHTML = html;
   }
-  function changed() { recheckNotes(); renderPaper(); renderMeta(); histPush(); saveRecentSoon(); }
+  // key: the kind of edit, for undo ("value:R1" typing a value, "label:2" typing a label, "move:R1" an arrow-key nudge):
+  // a run of the same kind of edit, each at most a second after the last, undoes in one step. Other edits pass none.
+  function changed(key) { recheckNotes(); renderPaper(); renderMeta(); histPush(key); saveRecentSoon(); }
 
   // ---------- edit history: every hand edit (and every change the conversation makes) can be stepped back and forward
-  var HIST = { stack: [], i: -1 };
-  function histReset() { HIST.stack = state.circuit ? [JSON.stringify(state.circuit)] : []; HIST.i = HIST.stack.length - 1; }
-  function histPush() {
+  // (public/history.js: at most 200 entries; same-key edits a second apart merge)
+  var HIST = History.create(200);
+  function histReset() { History.reset(HIST, state.circuit ? JSON.stringify(state.circuit) : null); }
+  function histPush(key) {
     if (!state.circuit) return;
-    var s = JSON.stringify(state.circuit);
-    if (HIST.stack[HIST.i] === s) return;
-    HIST.stack = HIST.stack.slice(0, HIST.i + 1);
-    HIST.stack.push(s);
-    if (HIST.stack.length > 200) HIST.stack.shift();
-    HIST.i = HIST.stack.length - 1;
+    History.push(HIST, JSON.stringify(state.circuit), key, Date.now());
   }
   function histStep(d) {
-    var j = HIST.i + d;
-    if (j < 0 || j >= HIST.stack.length) { toast(d < 0 ? 'Nothing to undo' : 'Nothing to redo'); return; }
-    HIST.i = j;
-    state.circuit = JSON.parse(HIST.stack[j]);
+    var snap = History.step(HIST, d);
+    if (snap === null) { toast(d < 0 ? 'Nothing to undo' : 'Nothing to redo'); return; }
+    state.circuit = JSON.parse(snap);
     if (state.sel && state.sel.kind === 'comp' && !findComp(state.sel.id)) state.sel = null;
     if (state.sel && state.sel.kind !== 'comp') state.sel = null;
     state.wiring = null;
@@ -3080,8 +3110,8 @@
   function rotateSelected() { var c = state.sel && state.sel.kind === 'comp' && findComp(state.sel.id); if (c) { c.rotation = (normRot(c.rotation) + 90) % 360; changed(); } }
   function moveSelected(dx, dy) {
     var s = state.sel, l = s && s.kind === 'label' ? labels()[s.i] : null;
-    if (l) { l.x = clamp(l.x + dx, 2, GRID_MAX); l.y = clamp(l.y + dy, 2, GRID_MAX); changed(); return; }
-    var c = s && s.kind === 'comp' && findComp(s.id); if (c) { c.x = clamp(c.x + dx, 4, GRID_MAX); c.y = clamp(c.y + dy, 4, GRID_MAX); changed(); }
+    if (l) { l.x = clamp(l.x + dx, 2, GRID_MAX); l.y = clamp(l.y + dy, 2, GRID_MAX); changed('move:label:' + s.i); return; }
+    var c = s && s.kind === 'comp' && findComp(s.id); if (c) { c.x = clamp(c.x + dx, 4, GRID_MAX); c.y = clamp(c.y + dy, 4, GRID_MAX); changed('move:' + c.id); }
   }
   function unitsPerPx() {
     var svg = $('svg', els.paper); if (!svg) return 0.1;
@@ -3109,14 +3139,14 @@
 
     // inspector
     els.popType.addEventListener('change', function () { var c = state.sel && findComp(state.sel.id); if (c) { c.type = els.popType.value; changed(); } });
-    els.popValue.addEventListener('input', function () { var c = state.sel && findComp(state.sel.id); if (c) { var had = c.unclear; c.value = els.popValue.value; if (c.unclear && !ScanMath.isOurNote(c)) c.unclear = ''; changed(); if (had || c.unclear) renderInspector(); } });   // a value typed in is checked
+    els.popValue.addEventListener('input', function () { var c = state.sel && findComp(state.sel.id); if (c) { var had = c.unclear; c.value = els.popValue.value; if (c.unclear && !ScanMath.isOurNote(c)) c.unclear = ''; changed('value:' + c.id); if (had || c.unclear) renderInspector(); } });   // a value typed in is checked
     els.popSure.addEventListener('click', function () { var c = state.sel && findComp(state.sel.id); if (c) { c.unclear = ''; delete c.unclearBy; c.sureValue = c.value || ''; renderInspector(); changed(); toast(c.id + ' checked'); } });
     els.popId.addEventListener('change', function () { var c = state.sel && findComp(state.sel.id); if (c) renameComp(c, els.popId.value); });
     els.popId.addEventListener('keydown', function (e) { if (e.key === 'Enter') { e.preventDefault(); els.popId.blur(); } });
     els.popRotate.addEventListener('click', rotateSelected);
     els.popDelete.addEventListener('click', deleteSelection);
     els.wireDelete.addEventListener('click', deleteSelection);
-    els.popText.addEventListener('input', function () { var l = state.sel && state.sel.kind === 'label' && labels()[state.sel.i]; if (l) { l.text = els.popText.value; changed(); } });
+    els.popText.addEventListener('input', function () { var l = state.sel && state.sel.kind === 'label' && labels()[state.sel.i]; if (l) { l.text = els.popText.value; changed('label:' + state.sel.i); } });
     els.popText.addEventListener('keydown', function (e) { if (e.key === 'Enter') { e.preventDefault(); els.popText.blur(); } });
     els.popSize.addEventListener('change', function () { var l = state.sel && state.sel.kind === 'label' && labels()[state.sel.i]; if (l) { l.size = Number(els.popSize.value) || 1; changed(); } });
     els.labelDelete.addEventListener('click', deleteSelection);
@@ -3165,6 +3195,8 @@
       var ny = clamp(Math.round((drag.y0 + (e.clientY - drag.py) * drag.upp) / 2) * 2, lo, GRID_MAX);
       if (nx !== c.x || ny !== c.y) { c.x = nx; c.y = ny; renderPaper(); }
     });
+    els.paper.setAttribute('tabindex', '0'); els.paper.setAttribute('role', 'group');   // focusable: [ and ] select parts
+    els.paper.addEventListener('keydown', partNavKey);
     var endDrag = function () { if (drag) { drag = null; renderMeta(); histPush(); } };
     els.paper.addEventListener('pointerup', endDrag); els.paper.addEventListener('pointercancel', endDrag);
 
@@ -3271,13 +3303,15 @@
       var p = r.parts[g.getAttribute('data-id')], t = $('title', g);
       if (p && t) t.textContent += '\n' + simLine(p);
     });
-    // the table: one row per part the solver knows
-    var rows = (shown.components || []).filter(function (c) { return r.parts[c.id]; }).map(function (c) {
-      var p = r.parts[c.id], hot = r.warnings.some(function (w) { return w.indexOf(c.id + ' ') === 0; });
-      var cells = p.lines ? [p.lines.join(' · '), p.region || '', fmt(p.p, 'W')] : [fmt(p.v, 'V'), fmt(Math.abs(p.i), 'A'), fmt(p.p, 'W')];
-      if (p.kind === 'E') cells[2] = '';
-      if (p.open) cells = ['open', '0 A', ''];
-      return '<tr' + (hot ? ' class="hot"' : '') + '><td>' + escapeHtml(c.id) + '</td><td>' + escapeHtml(cells[0]) + '</td><td>' + escapeHtml(cells[1]) + '</td><td>' + escapeHtml(cells[2]) + '</td></tr>';
+    // the table: one row per part the solver knows (public/simrows.js). A part with several values (a transistor, an
+    // op-amp) gets them in a row of its own under it, across the table. A part with a warning starts with "⚠" (and
+    // "warning" for screen readers), not only a colour. A long name is cut with an ellipsis; its title has all of it.
+    var rows = SimRows.rows(shown.components || [], r).map(function (row) {
+      var cls = (row.hot ? ' hot' : '') + (row.note ? ' has-note' : '');
+      var name = '<td>' + (row.hot ? '<span aria-hidden="true">⚠ </span><span class="vh">warning: </span>' : '') +
+        '<span class="sim-name" title="' + escapeHtml(row.id) + '">' + escapeHtml(row.id) + '</span></td>';
+      var main = '<tr' + (cls ? ' class="' + cls.slice(1) + '"' : '') + '>' + name + '<td>' + escapeHtml(row.v) + '</td><td>' + escapeHtml(row.i) + '</td><td>' + escapeHtml(row.p) + '</td></tr>';
+      return main + (row.note ? '<tr class="sim-note' + (row.hot ? ' hot' : '') + '"><td colspan="4">' + escapeHtml(row.note) + '</td></tr>' : '');
     });
     els.simTable.innerHTML = rows.length ? '<tr><th>Part</th><th>Voltage</th><th>Current</th><th>Power</th></tr>' + rows.join('') : '';
   }

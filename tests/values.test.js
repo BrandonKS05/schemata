@@ -124,3 +124,53 @@ test('European dot grouping is thousands, not two decimal points', () => {
 test('the server and the page share one copy of the value check', () => {
   assert.strictEqual(valueNote, require('../public/scanmath').valueNote);
 });
+
+test('a space-grouped value is never flagged (#109)', () => {
+  assert.strictEqual(valueNote('resistor', '1 000 Ω'), '');
+  assert.strictEqual(valueNote('resistor', '2 200 000'), '');
+  assert.strictEqual(valueNote('resistor', '10 000'), '');
+  assert.strictEqual(valueNote('capacitor', '10 000 µF'), '');
+});
+
+// ---- unit mix-ups on sources, and V/A on a resistor, are flagged (#128) ----
+test('a battery, voltage source or AC source given ohms, amps or farads gets a note', () => {
+  for (const type of ['battery', 'voltage_source', 'ac_source']) {
+    for (const v of ['9 Ω', '10 kΩ', '5 mA', '1 A', '2 µF', '100 nF']) {
+      const note = valueNote(type, v);
+      assert.ok(typeof note === 'string' && note.length > 0, `${type} ${v} gave ${JSON.stringify(note)}`);
+    }
+  }
+});
+
+test('a current source given volts, ohms or farads gets a note', () => {
+  for (const v of ['5 V', '1 kΩ', '2 µF', '9V', '10 mV']) {
+    const note = valueNote('current_source', v);
+    assert.ok(note.length > 0, `current_source ${v} gave ${JSON.stringify(note)}`);
+  }
+});
+
+test('a resistor given volts, amps or farads gets a note', () => {
+  for (const v of ['10 kV', '5 mA', '1 A', '9 V', '1 µF']) {
+    const note = valueNote('resistor', v);
+    assert.ok(note.length > 0, `resistor ${v} gave ${JSON.stringify(note)}`);
+  }
+});
+
+test('right units, bare numbers and power ratings stay quiet on sources and resistors', () => {
+  for (const v of ['9V', '9 V', '9', '12 V', '5 mV', '1.5V']) {
+    assert.strictEqual(valueNote('battery', v), '', 'battery ' + v);
+    assert.strictEqual(valueNote('voltage_source', v), '', 'voltage_source ' + v);
+    assert.strictEqual(valueNote('ac_source', v), '', 'ac_source ' + v);
+  }
+  for (const v of ['100 mA', '100', '1 A', '5 µA', '20mA']) assert.strictEqual(valueNote('current_source', v), '', 'current_source ' + v);
+  for (const v of ['1/4W 10k', '10k 1W', '0.25W 10', '10 kΩ', '4k7', '220']) assert.strictEqual(valueNote('resistor', v), '', 'resistor ' + v);
+});
+
+test('existing resistor, capacitor and inductor notes keep their wording', () => {
+  assert.strictEqual(valueNote('resistor', '10uF'), 'farads on a resistor?');
+  assert.strictEqual(valueNote('resistor', '1mH'), 'henrys on a resistor?');
+  assert.strictEqual(valueNote('capacitor', '10 Ω'), 'ohms on a capacitor?');
+  assert.strictEqual(valueNote('inductor', '2 F'), 'farads on an inductor?');
+  assert.strictEqual(valueNote('resistor', '47kk'), '47kk? doubled prefix');
+  assert.strictEqual(valueNote('resistor', '4.7u'), '4.7u on a resistor?');
+});

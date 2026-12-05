@@ -20,11 +20,14 @@
   function parseValue(text, unit) {
     if (text == null) return null;
     var s = String(text).replace(/[−–]/g, '-')
+      // thousands grouped by a space, no-break space or thin space ("1 000 Ω", "2 200 000"); not after a letter, so a
+      // name such as "R1 220" stays apart
+      .replace(/(^|[^\dA-Za-z.,])(\d{1,3})((?:[    ]\d{3})+)(?![\d.,])/g, function (all, pre, head, groups) { return pre + head + groups.replace(/[    ]/g, ''); })
       // thousands written with dots or commas in two or more groups ("1.000.000", "1,000,000"); one group stays a decimal
       .replace(/(^|[^\d.,])(\d{1,3})((?:([.,])\d{3})(?:\4\d{3})+)(?![\d.,])/g, function (all, pre, head, groups) { return pre + head + groups.replace(/[.,]/g, ''); })
       .replace(/,/g, '.');
     // sign; a fraction (numerator, denominator) or a number with an optional exponent; prefix; RKM digits; unit
-    var re = new RegExp('([+-]?)\\s*(?:(\\d+)\\s*/\\s*(\\d+)|(\\d*\\.?\\d+(?:[eE][+-]?\\d+)?))\\s*(meg|Meg|MEG|[fpnuµμmkKMGRr])?(\\d+)?\\s*' +
+    var re = new RegExp('([+-]?)\\s*(?:(\\d+)\\s*/\\s*(\\d+)|(\\d*\\.?\\d+(?:[eE][+-]?\\d+)?))\\s*(?:(meg|Meg|MEG|[fpnuµμmkKMGRr])(\\d+)?)?\\s*' +
       (unit ? '(?:' + unit + ')' : ''), unit ? 'gi' : 'g');
     var m, rating = null;
     while ((m = re.exec(s))) {
@@ -48,8 +51,11 @@
       if (/^meg$/i.test(p)) n *= 1e6;
       else if (p) {
         if (m[6] && !frac) n = parseFloat(m[4] + '.' + m[6]);   // 4k7, 2R2
-        n *= PREFIX[p];
+        // a unit is matched ignoring case, so "22 PF" or "10 UH" can bring an uppercase prefix: read it as its lowercase
+        // (M and m differ and are both in the table, so mega and milli keep their case)
+        n *= PREFIX[p] != null ? PREFIX[p] : PREFIX[p.toLowerCase()] != null ? PREFIX[p.toLowerCase()] : PREFIX[p.toUpperCase()];
       }
+      if (!isFinite(n)) return null;   // never NaN or Infinity: a number or null
       return m[1] === '-' ? -n : n;
     }
   }
@@ -58,16 +64,18 @@
   function format(v, unit) {
     if (v == null || !isFinite(v)) return '—';
     var a = Math.abs(v);
-    if (a < 1e-12) return '0 ' + unit;
+    if (a < 1e-12) return '0 ' + unit;   // also every tiny negative: never "-0.00"
+    // round to three significant digits first, then choose the prefix, so 999.96 V is "1.00 kV", not "1000 V"
+    var r = Number(a.toPrecision(3)), sign = v < 0 ? '-' : '';
     for (var i = 0; i < SI.length; i++) {
-      if (a >= SI[i][0] * 0.9995 || i === SI.length - 1) {
-        var x = v / SI[i][0], ax = Math.abs(x);
-        return (ax >= 100 ? x.toFixed(0) : ax >= 10 ? x.toFixed(1) : x.toFixed(2)) + ' ' + SI[i][1] + unit;
+      if (r >= SI[i][0] * (1 - 1e-9) || i === SI.length - 1) {
+        var x = r / SI[i][0];
+        if (x >= 1000) return sign + r.toPrecision(3) + ' ' + unit;   // past 999 G: an exponent, not "1000000 GV"
+        return sign + (x >= 99.95 ? x.toFixed(0) : x >= 9.995 ? x.toFixed(1) : x.toFixed(2)) + ' ' + SI[i][1] + unit;
       }
     }
   }
 
-  // An exponential that turns into a straight line past e^40, so a wild Newton step cannot overflow.
   // exp that turns linear past `lim` (default 40) so Newton steps cannot overflow. A device with a tiny saturation
   // current (a 3 V LED: Is ~ 1e-53 A) needs its own limit, or it would go linear long before it conducts.
   function sexp(x, lim) { lim = lim || 40; return x > lim ? Math.exp(lim) * (1 + x - lim) : Math.exp(x); }
@@ -117,12 +125,22 @@
       if (v == null || !isFinite(v)) { assumptions.push(p.id + ': ' + (p.value ? '“' + p.value + '” is not a number, ' : 'no value, ') + 'assumed ' + format(fallback, what)); return fallback; }
       return v;
     }
+    // a value the simulation cannot do without (a capacitance, an inductance, an AC amplitude): read like val(), and 0
+    // (or a negative capacitance or inductance) is no usable value either; each fallback is noted as an assumption
+    function usable(p, unit, fallback, what) {
+      var v = val(p, unit, fallback, what);
+      if (v === fallback) return v;
+      if (v === 0 || (what !== 'V' && v < 0)) { assumptions.push(p.id + ': “' + String(p.value).trim() + '” is not a usable value, assumed ' + format(fallback, what)); return fallback; }
+      return v;
+    }
+    // a power rating written with the value ("1W 10", "10 1/2W", "250mW 1k"): watts, or null when none is readable
+    function rating(p) { var w = parseValue(p.value, 'W'); return w > 0 ? w : null; }
     parts.forEach(function (p) {
       var t = p.type, a, b, first = els.length;
       switch (t) {
         case 'resistor':
           a = pin(p, '1'); b = pin(p, '2');
-          els.push({ kind: 'R', id: p.id, nodes: [a, b], r: Math.max(1e-3, Math.abs(val(p, null, 1000, 'Ω'))), pins: ['1', '2'] });
+          els.push({ kind: 'R', id: p.id, nodes: [a, b], r: Math.max(1e-3, Math.abs(val(p, null, 1000, 'Ω'))), pins: ['1', '2'], rating: rating(p) });
           break;
         case 'potentiometer': {
           a = pin(p, '1'); b = pin(p, '2'); var w = pin(p, 'w');
@@ -130,7 +148,7 @@
           var pos = opts.wipers && opts.wipers[p.id] != null ? opts.wipers[p.id] : 0.5;
           pos = Math.min(0.999, Math.max(0.001, pos));
           els.push({ kind: 'R', id: p.id, part: 'a', nodes: [a, w], r: total * pos, pins: ['1', 'w'] });
-          els.push({ kind: 'R', id: p.id, part: 'b', nodes: [w, b], r: total * (1 - pos), pins: ['w', '2'] });
+          els.push({ kind: 'R', id: p.id, part: 'b', nodes: [w, b], r: total * (1 - pos), pins: ['w', '2'], rating: rating(p) });
           break;
         }
         case 'lamp': {
@@ -147,7 +165,7 @@
           break;
         case 'capacitor': case 'capacitor_polarized':
           a = pin(p, '1'); b = pin(p, '2');
-          els.push({ kind: 'C', id: p.id, nodes: [a, b], c: parseValue(p.value, 'F|$') || 1e-6, pins: ['1', '2'] });   // open at DC
+          els.push({ kind: 'C', id: p.id, nodes: [a, b], c: usable(p, 'F|$', 1e-6, 'F'), pins: ['1', '2'] });   // open at DC
           break;
         case 'switch': {
           a = pin(p, '1'); b = pin(p, '2');
@@ -157,7 +175,7 @@
         }
         case 'inductor': case 'fuse': case 'ammeter':
           a = pin(p, '1'); b = pin(p, '2');
-          els.push({ kind: 'V', id: p.id, nodes: [a, b], v: 0, pins: ['1', '2'], short: true, l: t === 'inductor' ? parseValue(p.value, 'H|$') || 1e-3 : 0 });
+          els.push({ kind: 'V', id: p.id, nodes: [a, b], v: 0, pins: ['1', '2'], short: true, l: t === 'inductor' ? usable(p, 'H|$', 1e-3, 'H') : 0 });
           break;
         case 'battery': case 'voltage_source':
           a = pin(p, '1'); b = pin(p, '2');
@@ -165,7 +183,7 @@
           break;
         case 'ac_source':
           a = pin(p, '1'); b = pin(p, '2');
-          els.push({ kind: 'V', id: p.id, nodes: [a, b], v: 0, ac: parseValue(p.value, 'V') || 1, pins: ['1', '2'], source: true });
+          els.push({ kind: 'V', id: p.id, nodes: [a, b], v: 0, ac: usable(p, 'V', 1, 'V'), pins: ['1', '2'], source: true });
           assumptions.push(p.id + ': an AC source is 0 V at DC');
           break;
         case 'current_source':
@@ -504,9 +522,15 @@
         if (e.open) r.open = true;
       }
     });
+    // power above the part's own rating when one is written ("… more than its 1 W rating"), else above ¼ W
+    function overRating(e, r, plain) {
+      var limit = e.rating || 0.25, p = Math.abs(r.p);
+      if (p <= limit) return;
+      warnings.push(e.id + ' dissipates ' + format(p, 'W') + ', ' + (e.rating ? 'more than its ' + Number(e.rating.toPrecision(3)) + ' W rating' : plain));
+    }
     net.els.forEach(function (e) {
       var r = parts[e.id];
-      if (e.kind === 'R' && !e.part && Math.abs(r.p) > 0.25) warnings.push(e.id + ' dissipates ' + format(Math.abs(r.p), 'W') + ', more than a ¼ W resistor can take');
+      if (e.kind === 'R' && !e.part) overRating(e, r, 'more than a ¼ W resistor can take');
       if (e.kind === 'D' && e.led) {
         if (r.i > 0.03) warnings.push(e.id + ' carries ' + format(r.i, 'A') + ': most LEDs are rated for 20–30 mA');
         if (r.v < -5) warnings.push(e.id + ' is reverse biased by ' + format(-r.v, 'V') + ': LEDs only stand about 5 V in reverse');
@@ -515,7 +539,7 @@
       // an answer through the tiny leak to ground, at an absurd voltage
       if (e.kind === 'I' && e.i && !dcPath(net, e.nodes[0], e.nodes[1], e)) warnings.push(e.id + ' has nowhere to send its current: its loop is open (an unconnected pin or an open switch), so its voltage is meaningless');
       if (e.kind === 'V' && e.source && Math.abs(e._i) > 2) warnings.push(e.id + ' delivers ' + format(Math.abs(e._i), 'A') + ': is it shorted?');
-      if (e.kind === 'R' && e.part === 'b' && Math.abs(r.p) > 0.25) warnings.push(e.id + ' dissipates ' + format(Math.abs(r.p), 'W') + ', more than a small potentiometer can take');
+      if (e.kind === 'R' && e.part === 'b') overRating(e, r, 'more than a small potentiometer can take');
     });
     warnings = warnings.filter(Boolean);
 

@@ -25,7 +25,14 @@
     if (s.live) return { msg: 'Waiting for the first read. Hold a drawn circuit in view.' };
     return { msg: 'Live reading is paused until the API key works.', act: 'settings' };   // only a refused key pauses it
   }
-  var api = { errorView: errorView, emptyFor: emptyFor };
+  // The line under the schematic: "1 part · 1 wire" or "2 parts · 0 wires", then " · read <readAgo>" when there is a
+  // reading time, then " · editing" when the drawing is frozen. Plain text; the "to check" button is the page's own.
+  function metaLine(m) {
+    var n = m.parts || 0, w = m.wires || 0;
+    return n + ' part' + (n === 1 ? '' : 's') + ' · ' + w + ' wire' + (w === 1 ? '' : 's') +
+      (m.readAgo ? ' · read ' + m.readAgo : '') + (m.frozen ? ' · editing' : '');
+  }
+  var api = { errorView: errorView, emptyFor: emptyFor, metaLine: metaLine };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else global.States = api;
 })(typeof window !== 'undefined' ? window : globalThis);

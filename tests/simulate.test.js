@@ -230,3 +230,36 @@ test('a resistor valued only "5%" gets the not-a-number assumption, not 5 ohms',
   assert.ok(r.assumptions.some(x => /R1/.test(x)), 'R1 has an assumption: ' + JSON.stringify(r.assumptions));
   assert.ok(Math.abs(r.parts.R1.i) < 0.5, 'R1 is not simulated as 5 ohms (1.8 A): ' + r.parts.R1.i);
 });
+
+// ---- uppercase unit prefixes (#108) ----
+test('an uppercase P, N or U prefix before a unit reads as pico, nano or micro', () => {
+  // 22 PF = 22e-12, 10 UF = 10e-6, 4.7 NF = 4.7e-9, 10 UH = 10e-6
+  near(parseValue('22 PF', 'F|farad'), 2.2e-11, 1e-15, '22 PF');
+  near(parseValue('10 UF', 'F|farad'), 1e-5, 1e-9, '10 UF');
+  near(parseValue('4.7 NF', 'F|farad'), 4.7e-9, 1e-12, '4.7 NF');
+  near(parseValue('10 UH', 'H'), 1e-5, 1e-9, '10 UH');
+});
+
+test('M stays case-sensitive: mH is milli, MΩ is mega, and lowercase prefixes are unchanged', () => {
+  near(parseValue('10 mH', 'H'), 1e-2, 1e-9, '10 mH');
+  near(parseValue('22 pF', 'F'), 2.2e-11, 1e-15, '22 pF');
+  near(parseValue('10 uF', 'F'), 1e-5, 1e-9, '10 uF');
+  assert.equal(parseValue('1 MΩ'), 1e6);
+});
+
+test('parseValue never returns NaN: a finite number or null', () => {
+  const texts = ['22 PF', '10 UF', '4.7 NF', '10 UH', '', 'big', '?', '1 MΩ', '10 kΩ', '5%', '1.000.000', 'x PF'];
+  for (const t of texts) for (const u of [undefined, 'F|farad', 'H', 'V']) {
+    const v = parseValue(t, u);
+    assert.ok(v === null || Number.isFinite(v), `${JSON.stringify(t)} unit ${u} gave ${v}`);
+  }
+});
+
+test('toSpice writes a "22 PF" capacitor as 22p, not 1u', () => {
+  const deck = toSpice(render({
+    components: [c('V1', 'battery', 10, 30, '5 V', 90), c('R1', 'resistor', 30, 10, '1k'), c('C1', 'capacitor', 50, 30, '22 PF', 90), c('G', 'ground', 30, 50)],
+    wires: [w('V1.1', 'R1.1'), w('R1.2', 'C1.1'), w('C1.2', 'G.1'), w('V1.2', 'G.1')],
+  }));
+  assert.match(deck, /^C\S* \S+ \S+ 22p$/m);
+  assert.doesNotMatch(deck, /^C\S* \S+ \S+ 1u$/m);
+});

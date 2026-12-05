@@ -48,8 +48,11 @@
       if (/^meg$/i.test(p)) n *= 1e6;
       else if (p) {
         if (m[6] && !frac) n = parseFloat(m[4] + '.' + m[6]);   // 4k7, 2R2
-        n *= PREFIX[p];
+        // a unit is matched ignoring case, so "22 PF" or "10 UH" can bring an uppercase prefix: read it as its lowercase
+        // (M and m differ and are both in the table, so mega and milli keep their case)
+        n *= PREFIX[p] != null ? PREFIX[p] : PREFIX[p.toLowerCase()] != null ? PREFIX[p.toLowerCase()] : PREFIX[p.toUpperCase()];
       }
+      if (!isFinite(n)) return null;   // never NaN or Infinity: a number or null
       return m[1] === '-' ? -n : n;
     }
   }

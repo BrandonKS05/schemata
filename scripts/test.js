@@ -25,7 +25,8 @@ function run(cmd, args, opts) {
 
 // 1. JavaScript tests
 const tests = fs.readdirSync(path.join(ROOT, 'tests')).filter((f) => f.endsWith('.test.js')).map((f) => path.join('tests', f));
-const js = run(process.execPath, ['--test'].concat(tests), { stdio: 'inherit' });
+// --test-timeout: a test that hangs fails by name after 60 s, and the others still report (the whole run stops at 300 s)
+const js = run(process.execPath, ['--test', '--test-timeout=60000'].concat(tests), { stdio: 'inherit' });
 step('node --test ' + tests.join(' '), js.status === 0);
 
 // 2. Desk View helper: scripts/deskview-check.js (build when stale, selftest, seentest; skipped off macOS)

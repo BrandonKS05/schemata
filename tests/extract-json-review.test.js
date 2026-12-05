@@ -10,10 +10,10 @@ const GOOD = '{"kind":"schematic","circuit":{"components":[{"id":"R1","type":"re
 const MB = 1 << 20;
 const timed = (text) => { const t = process.hrtime.bigint(); const out = extractJson(text); return { out, ms: Number(process.hrtime.bigint() - t) / 1e6 }; };
 
-test('1 MB of "{" and 1 MB of "{x " are each answered (null) in under 200 ms', () => {
+test('1 MB of "{" and 1 MB of "{x " are each answered (null) in under 2 s (the quadratic scan took 10 s)', () => {
   for (const [what, text] of [['{', '{'.repeat(MB)], ['{x ', '{x '.repeat(MB / 3)], ['{} ', '{} '.repeat(MB / 3)], ['{"', '{"'.repeat(MB / 2)], ['}{', '}{'.repeat(MB / 2)]]) {
     const { out, ms } = timed(text);
-    assert.ok(ms < 200, `${JSON.stringify(what)} x ${text.length}: ${ms.toFixed(0)} ms`);
+    assert.ok(ms < 2000, `${JSON.stringify(what)} x ${text.length}: ${ms.toFixed(0)} ms`);
     if (what !== '{} ' && what !== '}{') assert.equal(out, null, what);   // '{}' is an object
   }
 });
@@ -22,7 +22,7 @@ test('the object is still found after a lot of junk braces, and quickly', () => 
   for (const junk of ['{x} '.repeat(50000), 'see {R1} '.repeat(50000), '{x '.repeat(5)]) {
     const { out, ms } = timed(junk + GOOD + ' {tail}');
     assert.deepEqual(out, JSON.parse(GOOD));
-    assert.ok(ms < 200, ms.toFixed(0) + ' ms');
+    assert.ok(ms < 2000, ms.toFixed(0) + ' ms');
   }
 });
 

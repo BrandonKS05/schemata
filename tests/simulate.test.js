@@ -133,6 +133,24 @@ test('other failures keep the generic message', () => {
   assert.match(r.error, /could not find a DC operating point/);
 });
 
+// ---- LEDs whose forward drop is above about 2 V still conduct (#94) ----
+const ledLoop = (value) => run({
+  components: [c('V1', 'battery', 10, 30, '9 V', 90), c('R1', 'resistor', 30, 10, '330'), c('D1', 'led', 50, 30, value, 90), c('G', 'ground', 30, 50)],
+  wires: [w('V1.1', 'R1.1'), w('R1.2', 'D1.1'), w('D1.2', 'G.1'), w('V1.2', 'G.1')],
+});
+
+for (const [value, vf] of [['blue', 3.0], ['white', 3.0], ['3.3V', 3.3], ['red', 1.8]]) {
+  test(`${value} LED on 9 V and 330 ohm conducts about (9 - Vf)/330`, () => {
+    const r = ledLoop(value);
+    assert.ok(r.ok);
+    // expected: (9 - 3.0) / 330 = 18 mA for blue and white (3.3V: (9 - 3.3) / 330 = 17 mA); red (9 - 1.8) / 330 = 22 mA is the guard
+    const i = r.parts.R1.i;
+    if (vf === 1.8) assert.ok(i > 0.020 && i < 0.023, 'red LED current ' + i);
+    else assert.ok(i > 0.015 && i < 0.025, `${value} LED current ${i}`);
+    near(r.parts.D1.v, vf, 0.2, `${value} LED drop`);
+  });
+}
+
 // ---- a current source with no return path is reported (#96) ----
 const isrc = (extra, wires) => run({
   components: [c('I1', 'current_source', 10, 30, '1mA', 90), c('G', 'ground', 10, 50), ...extra],

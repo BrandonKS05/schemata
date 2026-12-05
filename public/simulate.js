@@ -68,7 +68,11 @@
   }
 
   // An exponential that turns into a straight line past e^40, so a wild Newton step cannot overflow.
-  function sexp(x) { return x > 40 ? Math.exp(40) * (1 + x - 40) : Math.exp(x); }
+  // exp that turns linear past `lim` (default 40) so Newton steps cannot overflow. A device with a tiny saturation
+  // current (a 3 V LED: Is ~ 1e-53 A) needs its own limit, or it would go linear long before it conducts.
+  function sexp(x, lim) { lim = lim || 40; return x > lim ? Math.exp(lim) * (1 + x - lim) : Math.exp(x); }
+  // the exponent at which a junction with saturation current `is` carries about 1 A, and at least 40
+  function expLimit(is) { return Math.max(40, Math.log(1 / is)); }
 
   var LED_VF = [[/\b(blue|white|uv|violet|purple)\b/i, 3.0], [/\bgreen\b/i, 2.1], [/\b(yellow|amber|orange)\b/i, 2.0], [/\b(red|ir|infra)/i, 1.8]];
 
@@ -260,7 +264,7 @@
 
   // ---- nonlinear device currents. Each returns the current INTO each terminal (same order as nodes).
   function diodeI(d, v) {   // v = V(anode) - V(cathode)
-    var nvt = d.n * VT, i = d.is * (sexp(v / nvt) - 1);
+    var nvt = d.n * VT, i = d.is * (sexp(v / nvt, expLimit(d.is)) - 1);
     if (d.bv) i -= d.is * sexp((-v - d.bv) / VT);
     return i + GMIN * v;
   }

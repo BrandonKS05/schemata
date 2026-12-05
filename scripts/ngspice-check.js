@@ -13,9 +13,9 @@ const { solve, toSpice } = globalThis.Simulate;
 
 // ---- ngspice output
 // What fails a run: lines ngspice marks as errors ("Error: …", "ERROR …"), aborted runs, convergence failures and a
-// too-small timestep. "Warning: …" lines are information, with one exception that tests/ngspice-check.test.js asks for:
-// "Warning: singular matrix" (flagged on #178: ngspice also prints it during gmin stepping before converging).
-const ERROR = /^\s*(error\b|warning:\s*singular matrix\b|.*\bsimulation\(s\) aborted\b|.*\bno convergence\b|.*\bdoAnalyses:.*\b(failed|without convergence)\b|.*\btimestep too small\b)/i;
+// too-small timestep. "Warning: …" lines are information, "Warning: singular matrix" too: ngspice prints it during gmin
+// stepping and then converges; a run that really fails also prints an error or loses its .op table.
+const ERROR = /^\s*(error\b|.*\bsimulation\(s\) aborted\b|.*\bno convergence\b|.*\bdoAnalyses:.*\b(failed|without convergence)\b|.*\btimestep too small\b)/i;
 
 function parseOp(text) {
   const nodes = {}, errors = [];

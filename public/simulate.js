@@ -8,6 +8,7 @@
   'use strict';
 
   var VT = 0.025852;           // thermal voltage at 300 K
+  var ZENER_IBV = 1e-3;        // a zener's reverse current at exactly its rated voltage
   var GMIN = 1e-12;            // tiny conductance from every node to ground, so nothing is left floating in the matrix
   var OPAMP_GAIN = 1e6;
 
@@ -25,7 +26,16 @@
       .replace(/(^|[^\dA-Za-z.,])(\d{1,3})((?:[    ]\d{3})+)(?![\d.,])/g, function (all, pre, head, groups) { return pre + head + groups.replace(/[    ]/g, ''); })
       // thousands written with dots or commas in two or more groups ("1.000.000", "1,000,000"); one group stays a decimal
       .replace(/(^|[^\d.,])(\d{1,3})((?:([.,])\d{3})(?:\4\d{3})+)(?![\d.,])/g, function (all, pre, head, groups) { return pre + head + groups.replace(/[.,]/g, ''); })
-      .replace(/,/g, '.');
+      .replace(/,/g, '.')
+      // RKM with a unit letter as the decimal point: "3V3" is 3.3 V, "2A5" 2.5 A, "1W5" 1.5 W. Not inside a word or
+      // after a decimal ("1.2V3" stays as it is), and only between digits, so "16V 100µF" and "1/4W" are untouched.
+      // The digits after the letter must end the number: not followed by any letter in any script (µ, μ, Ω, Ω, k…) or
+      // a degree sign, so a rating run into the value ("16V100µF", "10V47Ω") keeps its value.
+      .replace(/(^|[^\d\p{L}.])(\d+)([VvAW])(\d+)(?![\d.\p{L}°])/gu, '$1$2.$4$3');
+    // RKM with a leading R: "R47" is 0.47, "R022" 0.022 (an optional ohm after it). Only when that is the whole value,
+    // so a part name beside the value ("R1 220") is not read as a fraction.
+    var lead = /^\s*([+-]?)\s*[Rr](\d+)\s*(?:Ω|Ω|ohms?)?\s*$/i.exec(s);
+    if (lead) s = lead[1] + '0.' + lead[2];
     // sign; a fraction (numerator, denominator) or a number with an optional exponent; prefix; RKM digits; unit
     var re = new RegExp('([+-]?)\\s*(?:(\\d+)\\s*/\\s*(\\d+)|(\\d*\\.?\\d+(?:[eE][+-]?\\d+)?))\\s*(?:(meg|Meg|MEG|[fpnuµμmkKMGRr])(\\d+)?)?\\s*' +
       (unit ? '(?:' + unit + ')' : ''), unit ? 'gi' : 'g');
@@ -296,7 +306,9 @@
   // ---- nonlinear device currents. Each returns the current INTO each terminal (same order as nodes).
   function diodeI(d, v) {   // v = V(anode) - V(cathode)
     var nvt = d.n * VT, i = d.is * (sexp(v / nvt, expLimit(d.is)) - 1);
-    if (d.bv) i -= d.is * sexp((-v - d.bv) / VT);
+    // reverse breakdown: 1 mA at exactly -bv (IBV = 1 mA, as in the SPICE export), so a zener clamps near its rating
+    // at a few mA; with Is in front it took about 0.7 V more than bv to pass any useful current
+    if (d.bv) i -= ZENER_IBV * sexp((-v - d.bv) / VT);
     return i + GMIN * v;
   }
   function bjtI(q, vc, vb, ve) {   // into c, b, e

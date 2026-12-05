@@ -27,7 +27,21 @@
       return { id: c.id, v: fmt(p.v, 'V'), i: fmt(Math.abs(p.i), 'A'), p: power, hot: hot, note: '' };
     });
   }
-  var api = { rows: rows };
+  // emptyNote(components, result) -> a short line for the Simulate panel when there is nothing worth a table (#228), else
+  // null: no parts -> "Nothing to simulate"; parts but no source (battery, voltage, AC or current source, supply) -> "No
+  // source: …", rather than a table of zeros. result is not needed for either; it is taken so a later rule can use it.
+  var SOURCES = { battery: 1, voltage_source: 1, ac_source: 1, current_source: 1, supply: 1, supply_bar: 1, supply_circle: 1, supply_arrow: 1 };
+  function canon(t) {
+    var S = global.Schematic;
+    try { return S && S.canonType ? S.canonType(t) : t; } catch (e) { return t; }
+  }
+  function emptyNote(components, result) {
+    var list = (Array.isArray(components) ? components : []).filter(function (c) { return c && typeof c === 'object'; });
+    if (!list.length) return 'Nothing to simulate: the drawing is empty';
+    if (!list.some(function (c) { return SOURCES[canon(c.type)]; })) return 'No source: add a battery or supply to simulate';
+    return null;
+  }
+  var api = { rows: rows, emptyNote: emptyNote };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else global.SimRows = api;
 })(typeof window !== 'undefined' ? window : globalThis);

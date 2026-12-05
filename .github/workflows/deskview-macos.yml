@@ -28,6 +28,7 @@ on:
       - 'scripts/test.js'
       - 'package.json'
       - 'tests/deskview-check.test.js'
+  workflow_dispatch:   # Automerge runs it on main after a merge that touches these paths, and on a branch it updated (#267)
 
 permissions:
   contents: read

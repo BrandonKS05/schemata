@@ -548,7 +548,8 @@
       var step = steps[cur], elapsed = t - start;
       if (input.motion && input.motion.dir === step) { if (match == null) match = t; } else match = null;
       var held = match != null ? t - match : 0;
-      stepProgress = Math.min(1, Math.max(elapsed / timeout, match != null ? Math.min(elapsed / minStep, held / holdMs) : 0));
+      // a running max over the step: a match that breaks must not pull the bar back
+      stepProgress = Math.max(stepProgress, Math.min(1, Math.max(elapsed / timeout, match != null ? Math.min(elapsed / minStep, held / holdMs) : 0)));
       var done = match != null && held >= holdMs && elapsed >= minStep, timedOut = !done && elapsed >= timeout;
       if (done || timedOut) {
         completed.push({ step: step, timedOut: timedOut });

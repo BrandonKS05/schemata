@@ -58,30 +58,47 @@ let schemaSupported = true; // flipped off for this process once the API rejects
 // Pulls completed objects out of one JSON array (`"<key>": [ {...}, {...} ]`) while the text is still
 // arriving, so the page can show each part the moment the model has written it.
 class JsonArrayTap {
-  constructor(key) { this.key = '"' + key + '"'; this.buf = ''; this.pos = 0; this.phase = 'find'; this.depth = 0; this.inStr = false; this.esc = false; this.start = -1; }
+  // Incremental: each feed() looks at each new character once and keeps only what it still needs (before the array,
+  // the last few characters in case the key is split across chunks; inside it, the element being read), so the cost
+  // is O(chunk) per feed and consumed input is released.
+  constructor(key) {
+    this.key = '"' + key + '"'; this.head = ''; this.phase = 'find';
+    this.inEl = false; this.parts = []; this.depth = 0; this.inStr = false; this.esc = false;
+  }
   feed(delta) {
-    this.buf += delta;
     const out = [];
-    while (this.phase === 'find') {
-      const k = this.buf.indexOf(this.key, this.pos);
-      if (k < 0) { this.pos = Math.max(0, this.buf.length - this.key.length); return out; }
-      const rest = this.buf.slice(k + this.key.length);
-      const m = /^\s*:\s*\[/.exec(rest);
-      if (m) { this.phase = 'array'; this.pos = k + this.key.length + m[0].length; break; }
-      if (/^\s*(:\s*)?$/.test(rest)) return out;   // the "[" has not arrived yet
-      this.pos = k + this.key.length;                 // the word inside some string: keep looking
+    let s = delta;
+    if (this.phase === 'find') {
+      this.head += delta;
+      let pos = 0;
+      for (;;) {
+        const k = this.head.indexOf(this.key, pos);
+        if (k < 0) { this.head = this.head.slice(Math.max(pos, this.head.length - this.key.length + 1)); return out; }
+        const rest = this.head.slice(k + this.key.length);
+        const m = /^\s*:\s*\[/.exec(rest);
+        if (m) { this.phase = 'array'; s = rest.slice(m[0].length); this.head = ''; break; }
+        if (/^\s*(:\s*)?$/.test(rest)) { this.head = this.head.slice(k); return out; }   // the "[" has not arrived yet
+        pos = k + this.key.length;                                                         // the word inside some string: keep looking
+      }
     }
-    if (this.phase !== 'array') return out;
-    // Every element is read whole, whatever it is (object, array, string, number, null), so a stray `[]` or `"]"`
-    // cannot end the array early; the caller's entry checks decide which elements to send.
-    const b = this.buf;
-    const take = (end) => { try { out.push(JSON.parse(b.slice(this.start, end))); } catch {} this.start = -1; };
-    for (let i = this.pos; i < b.length; i++) {
-      const ch = b[i];
-      if (this.start < 0) {
-        if (ch === ']') { this.phase = 'done'; this.pos = i + 1; return out; }
-        if (ch === ',' || /\s/.test(ch)) continue;
-        this.start = i; this.depth = 0; this.inStr = false; this.esc = false;
+    if (this.phase === 'array') this.scan(s, out);
+    return out;
+  }
+  // Every element is read whole, whatever it is (object, array, string, number, null), so a stray `[]` or `"]"`
+  // cannot end the array early; the caller's entry checks decide which elements to send.
+  scan(s, out) {
+    let start = this.inEl ? 0 : -1;
+    const take = (end) => {
+      const text = this.parts.length ? this.parts.join('') + s.slice(start, end) : s.slice(start, end);
+      this.parts = []; this.inEl = false;
+      try { out.push(JSON.parse(text)); } catch {}
+    };
+    for (let i = 0; i < s.length; i++) {
+      const ch = s[i];
+      if (!this.inEl) {
+        if (ch === ']') { this.phase = 'done'; return; }
+        if (ch === ',' || ch === ' ' || ch === '\n' || ch === '\r' || ch === '\t') continue;
+        this.inEl = true; start = i; this.depth = 0; this.inStr = false; this.esc = false;
       }
       if (this.inStr) {
         if (this.esc) this.esc = false;
@@ -92,12 +109,11 @@ class JsonArrayTap {
       if (ch === '"') this.inStr = true;
       else if (ch === '{' || ch === '[') this.depth++;
       else if (ch === '}' || ch === ']') {
-        if (this.depth === 0) { take(i); this.phase = 'done'; this.pos = i + 1; return out; }   // "…, 7]": the last element was a bare value
+        if (this.depth === 0) { take(i); this.phase = 'done'; return; }   // "…, 7]": the last element was a bare value
         if (--this.depth === 0) take(i + 1);
       } else if (ch === ',' && this.depth === 0) take(i);   // a bare value (number, true, null) ends at the comma
     }
-    this.pos = b.length;
-    return out;
+    if (this.inEl) this.parts.push(s.slice(start));   // the element goes on in the next chunk
   }
 }
 

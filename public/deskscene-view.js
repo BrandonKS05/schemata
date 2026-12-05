@@ -2,14 +2,18 @@
    AlignView.model(alignState) -> { angleText, hint, meter: {now, text}, checklist: [{key, label, ok, text}],
      outline: 'dashed' | 'solid', badge: '' | 'Locked', hud: [{key, label, text}], ariaLabel }
    alignState is DeskVision.createAlign's state() (#148) with paper: {accepted, conf} and light: {mean, level}.
-   AlignView.createScene(canvas, { reducedMotion }) -> { set({ angle, locked }), destroy() }: the desk, the laptop on it
+   AlignView.createScene(canvas, { reducedMotion, angle }) -> { set({ angle, locked }), destroy() }: the desk, the laptop on it
    with its screen at the real angle (eased, unless reduced motion), the camera on top of the screen, its view cone onto
    the desk, and the dashed place for the paper (solid once locked), as an amber wireframe with a soft glow. To scale in
-   cm: a 30 x 21 cm base, 19.5 cm from the hinge to the camera (as distanceCm in #148). Nothing here reads the camera. */
+   cm: a 30 x 21 cm base, 19.5 cm from the hinge to the camera (as distanceCm in #148). Nothing here reads the camera.
+   The scene's wire() gives points along its lines in canvas pixels, for the morph from the scan to land on.
+   AlignView.morph(fromPts, toPts, k): each point on the straight line to its target, k clamped to 0..1; points past the
+   end of toPts go to the nearest target. AlignView.mixColor(k): the scan's cyan at 0 to the app's amber at 1. */
 (function (global) {
   'use strict';
   function clamp(v, a, b) { return Math.max(a, Math.min(b, v)); }
   function pct(v) { return Math.round(clamp(+v || 0, 0, 1) * 100) + '%'; }
+  var PAPER_COVER = 0.8;   // createAlign's paper check: the page covers 80% of the outline
 
   function model(s) {
     s = s || {};
@@ -30,7 +34,8 @@
     var hud = [
       { key: 'angle', label: 'ANGLE', text: has ? angleText : 'n/a' },
       { key: 'distance', label: 'DIST', text: s.distanceCm != null && isFinite(s.distanceCm) ? Math.round(s.distanceCm) + ' cm' : 'n/a' },
-      { key: 'paper', label: 'PAPER', text: paper.accepted ? 'yes ' + pct(paper.conf) : 'no' },
+      { key: 'paper', label: 'PAPER', text: paper.accepted && (checks.paper || cov >= PAPER_COVER) ? 'yes ' + pct(paper.conf)   // yes only where the check would pass
+        : paper.accepted ? pct(cov) + ' — move it into the outline' : 'no' },
       { key: 'coverage', label: 'COVER', text: pct(cov) },
       { key: 'light', label: 'LUX', text: light.mean != null ? Math.round(light.mean) + ' ' + (light.level || '') : 'n/a' },
     ];
@@ -69,7 +74,8 @@
   }
   function createScene(canvas, opts) {
     opts = opts || {};
-    var ctx = canvas.getContext('2d'), want = { angle: 90, locked: false }, shown = 90, raf = 0, dead = false, t0 = 0;
+    var a0 = opts.angle != null && isFinite(opts.angle) ? clamp(opts.angle, 40, 160) : 90;   // start at the real angle: the morph lands on it
+    var ctx = canvas.getContext('2d'), want = { angle: a0, locked: false }, shown = a0, raf = 0, dead = false, t0 = 0;
     var reduced = !!opts.reducedMotion, eye = [62, 96, 138], at = [0, 0, 34];
     function project(p, W, H) {   // a look-at camera from the person's side, above and to the right
       var f = [at[0] - eye[0], at[1] - eye[1], at[2] - eye[2]], fl = Math.hypot(f[0], f[1], f[2]); f = f.map(function (v) { return v / fl; });
@@ -136,11 +142,42 @@
         if (o.locked != null) want.locked = !!o.locked;
         kick();
       },
+      wire: function () {   // points along the scene's lines, in canvas pixels (CSS), at the angle drawn now
+        var W = canvas.clientWidth || canvas.width, H = canvas.clientHeight || canvas.height, g = geometry(shown), out = [];
+        var top = [g.u[0] * LID_H, g.u[1] * LID_H, g.u[2] * LID_H];
+        var base = [[-BASE_W / 2, 0, 0], [BASE_W / 2, 0, 0], [BASE_W / 2, 0, BASE_D], [-BASE_W / 2, 0, BASE_D]];
+        var lid = [[-BASE_W / 2, 0, 0], [BASE_W / 2, 0, 0], [BASE_W / 2, top[1], top[2]], [-BASE_W / 2, top[1], top[2]]];
+        function loop(q, n) { q.forEach(function (a, i) { var b = q[(i + 1) % q.length]; for (var j = 0; j < n; j++) out.push(lerp(a, b, j / n)); }); }
+        function lerp(a, b, t) { return [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t]; }
+        loop(base, 8); loop(lid, 8); loop(g.zone, 6); loop(g.patch, 6);
+        g.patch.forEach(function (p) { for (var j = 1; j < 6; j++) out.push(lerp(g.cam, p, j / 6)); });
+        out.push(g.cam);
+        return out.map(function (p) { var q = project(p, W, H); return { x: q[0], y: q[1] }; });
+      },
       destroy: function () { dead = true; if (raf) global.cancelAnimationFrame(raf); raf = 0; },
     };
   }
 
-  var AlignView = { model: model, createScene: createScene, geometry: geometry };
+  // ---- the scan-to-desk morph
+  function morph(from, to, k) {
+    k = clamp(+k || 0, 0, 1);
+    return (from || []).map(function (p, i) {
+      var q = to && to.length ? to[i] : null;
+      if (!q && to && to.length) {   // past the end of the targets: the nearest one
+        var best = Infinity;
+        to.forEach(function (t) { var dd = (t.x - p.x) * (t.x - p.x) + (t.y - p.y) * (t.y - p.y); if (dd < best) { best = dd; q = t; } });
+      }
+      if (!q) return { x: p.x, y: p.y };
+      return { x: p.x + (q.x - p.x) * k, y: p.y + (q.y - p.y) * k };
+    });
+  }
+  var CYAN = [95, 212, 232], AMBER = [227, 174, 85];
+  function mixColor(k) {
+    k = clamp(+k || 0, 0, 1);
+    return 'rgb(' + CYAN.map(function (c, i) { return Math.round(c + (AMBER[i] - c) * k); }).join(', ') + ')';
+  }
+
+  var AlignView = { model: model, createScene: createScene, geometry: geometry, morph: morph, mixColor: mixColor };
   if (typeof module !== 'undefined' && module.exports) module.exports = AlignView;
   else global.AlignView = AlignView;
 })(typeof window !== 'undefined' ? window : globalThis);

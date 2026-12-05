@@ -443,7 +443,7 @@
     if (c) c.send({ cmd: 'view', v: 'setup' });
     state.zx = 0.5; state.zy = 0.5; setZoom(1); setFit(false);
     FLOW.f = SetupFlow.create({ checksOk: function () { return FLOW.all; }, reducedMotion: flowReduced() });
-    FLOW.align = window.DeskVision && DeskVision.createAlign ? DeskVision.createAlign({}) : null;
+    FLOW.align = null;
     FLOW.scanAt = 0; FLOW.okSince = 0; FLOW.all = false; clearTimeout(FLOW.lockTimer); clearInterval(FLOW.tick); FLOW.tick = setInterval(flowTick, 100);
     els.viewfinder.classList.add('sflow-open'); els.setupFlow.hidden = false; els.shutterBtn.disabled = true; homeInert(true);
     renderFlow(CAM.status);
@@ -585,6 +585,10 @@
     FLOW.f.dispatch(ev);
     var st = FLOW.f.state();
     if (st.phase === was) return;
+    if (st.phase === 'align') {   // Desk Alignment shows: its checks and the second they must hold start now, not during the scan
+      FLOW.align = window.DeskVision && DeskVision.createAlign ? DeskVision.createAlign({}) : null;
+      FLOW.okSince = 0;
+    }
     if (st.phase === 'locked') { clearTimeout(FLOW.lockTimer); FLOW.lockTimer = setTimeout(function () { flowDispatch('lock-shown'); }, FLOW.LOCK_MS); }
     if (st.phase !== 'done') { flowPaint(); return; }
     if (st.reason === 'nocamera') flowHide();
@@ -632,7 +636,7 @@
     li.querySelector('.sf-state').textContent = ok ? 'done: ' : 'not yet: ';
     var t = li.querySelector('.sf-text'); if (t.textContent !== text) t.textContent = text;
   }
-  var FLOW_ZONE = [{ x: 0.15, y: 0.1 }, { x: 0.85, y: 0.1 }, { x: 0.85, y: 0.9 }, { x: 0.15, y: 0.9 }];   // the paper's place, in the desk picture
+  var FLOW_ZONE = [{ x: 0.25, y: 0.15 }, { x: 0.75, y: 0.15 }, { x: 0.75, y: 0.85 }, { x: 0.25, y: 0.85 }];   // the paper's place in the desk picture; createAlign wants 80% of it covered   // the paper's place, in the desk picture
   function flowAlignState(camOk, lid, m) {   // DeskVision.createAlign's state (#148), or the same shape from the start screen's checks
     var light = m ? { mean: m.mean, level: m.mean < 50 ? 'dim' : m.mean > 200 ? 'bright' : 'good' } : { mean: null, level: '' };
     if (FLOW.align) {
@@ -642,11 +646,11 @@
       var a = FLOW.align.state();
       return Object.assign({ light: light, paper: { accepted: a.checks && a.checks.paper, conf: a.checks && a.checks.paper ? 1 : 0 } }, a);
     }
-    var has = lid != null, angleOk = !has || lid <= 100, accepted = camOk && HPAGE.state !== 'none', paperOk = camOk && HPAGE.state === 'found';
+    var has = lid != null, off = has ? Math.max(0, Math.abs(lid - 90) - 5) : 0, angleOk = !has || off === 0, accepted = camOk && HPAGE.state !== 'none', paperOk = camOk && HPAGE.state === 'found';
     var cov = paperOk ? 1 : HPAGE.state === 'outside' ? 0.4 : 0;
     return { checks: { camera: camOk, angle: angleOk, paper: paperOk }, angle: lid, angleText: has ? Math.round(lid) + '°' : '',
-             hint: !has ? 'Screen angle unavailable' : Math.abs(lid - 90) <= 5 ? 'Good angle' : lid > 90 ? 'Tilt toward you a little' : 'Tilt back a little',
-             angleProgress: has ? lidQuality(lid) : 1, coverage: cov,   // distanceCm: the camera's height over the desk, 19.5 cm up the screen
+             hint: !has ? 'Screen angle unavailable' : off === 0 ? 'Good angle' : lid > 90 ? 'Tilt toward you a little' : 'Tilt back a little',
+             angleProgress: has ? clamp(1 - off / 30, 0, 1) : 1, coverage: cov,   // distanceCm: the camera's height over the desk, 19.5 cm up the screen
              distanceCm: has ? 19.5 * Math.abs(Math.sin(lid * Math.PI / 180)) : null,
              locked: FLOW.f && FLOW.f.state().phase === 'locked', paper: { accepted: accepted, conf: accepted ? Math.min(1, HPAGE.hits / 3) || 1 : 0 }, light: light };
   }
@@ -657,6 +661,7 @@
     var m = homeMeasure(), camOk = !!m && m.mean >= 12;
     if (camOk) { if (!FLOW.scanAt) FLOW.scanAt = Date.now(); flowDispatch('camera-ok'); }
     if (!HOME.open) return;
+    if (FLOW.f.state().phase === 'scan') { flowPaint(); return; }   // nothing of Desk Alignment is checked before it shows
     var st = flowAlignState(camOk, lid, m), ck = st.checks || {};
     FLOW.all = !!(ck.camera && ck.angle && ck.paper);
     var v = AlignView.model(st);
@@ -672,7 +677,7 @@
     var paperOk = !!ck.paper && HPAGE.state === 'found';
     HOMEK.target = paperOk ? clamp(HPAGE.uv.reduce(function (r, p) { return Math.max(r, 2 * Math.abs(p[0] - 0.5), 2 * Math.abs(p[1] - 0.5)); }, 0) + 0.12, 0.3, 1) : 1;
     if (!HOMEK.raf) HOMEK.raf = requestAnimationFrame(homeTick);
-    if (st.locked && FLOW.align) flowDispatch('align-locked');
+    if (st.locked && FLOW.align && FLOW.f.state().phase === 'align') flowDispatch('align-locked');
     if (HOME.open) flowPaint();
   }
   var SETUP = { open: false, done: false, warp: true, steadySince: 0, last: null, manual: null, drag: null, quality: 0, liveHint: '', liveCount: 0, sample: null, sctx: null, sampledAt: 0, light: null };

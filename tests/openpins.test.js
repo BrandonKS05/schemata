@@ -111,7 +111,9 @@ test('recheckNotes agrees after a hand edit that makes the pot a rheostat: its o
   const changes = recheckNotes(parts, open(potWith(['1', 'w'])));
   assert.deepEqual(changes, [{ id: 'P1', note: '', by: '' }]);
   const still = recheckNotes(parts, open(potWith(['1'])));
-  assert.deepEqual(still, [], 'a pot with one end only keeps its note');
+  // the note stays (openPinNote may reword it, e.g. add "(input or output lead?)" for a part at the edge of the drawing)
+  const kept = still.find(x => x.id === 'P1');
+  assert.ok(!kept || (/one end not connected/.test(kept.note) && kept.by === 'pins'), 'a pot with one end only keeps its note: ' + JSON.stringify(still));
 });
 
 test('other parts with one open pin are still flagged (guard)', () => {

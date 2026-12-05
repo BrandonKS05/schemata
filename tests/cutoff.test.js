@@ -77,3 +77,31 @@ test('the cut-off line is amber (--warn-text) and announced', () => {
   assert.match(m[1], /color:\s*var\(--warn-text\)/);
   assert.ok(/cut-note[^\n]*role="status"|role="status"[^\n]*cut-note|toast\([^\n]*cut/i.test(app), 'announced: role=status or a toast');
 });
+
+// #256 round 2: a chat cut off before any text sends the note as the reply; a read that carried the user's own drawing keeps it
+// and says so in its own words. CutOff.split(text, cut) -> { text, note }: the text to show and the note under it, never the
+// same sentence twice.
+test('split: a reply that is not cut off is shown as it is', () => {
+  assert.deepEqual(CutOff.split('All of it.', { truncated: false, note: '' }), { text: 'All of it.', note: '' });
+});
+
+test('split: a partial reply keeps its text, with the note under it', () => {
+  assert.deepEqual(CutOff.split('The gain is about', { truncated: true, note: CUT }), { text: 'The gain is about', note: CUT });
+});
+
+test('split: a reply that is the note itself, or nothing, is shown once, as the note', () => {
+  assert.deepEqual(CutOff.split(CUT, { truncated: true, note: CUT }), { text: '', note: CUT });
+  assert.deepEqual(CutOff.split('  ' + CUT + '\n', { truncated: true, note: CUT }), { text: '', note: CUT });
+  assert.deepEqual(CutOff.split('', { truncated: true, note: CUT }), { text: '', note: CUT });
+  assert.deepEqual(CutOff.split(undefined, { truncated: true, note: CUT }), { text: '', note: CUT });
+});
+
+test('circuitNote: a note without a part count (the user\'s own drawing kept) is shown in its own words', () => {
+  const kept = 'The read was cut off, so your drawing is kept as it was.';
+  assert.equal(CutOff.circuitNote(kept, 7), kept);
+  assert.equal(CutOff.circuitNote('  ' + kept + ' ', 7), kept);
+});
+
+test('app.js splits the chat reply and the notes with CutOff.split', () => {
+  assert.ok((read('app.js').match(/CutOff\.split\(/g) || []).length >= 2);
+});

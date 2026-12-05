@@ -67,3 +67,13 @@ test('Schematic.splitEnd gives the app the same reading', () => {
   assert.equal(splitEnd('R1.', parts), null);
   assert.equal(splitEnd('', parts), null);
 });
+
+test('two parts whose ids differ only in case: a wire meets the later one, as render always did (the LaTeX export counts on it)', () => {
+  const d = render({
+    components: [c('V1', 'battery', 10, 30, '5V'), c('X1', 'resistor', 30, 30, '1k'), c('x1', 'resistor', 50, 30, '2k'), c('G1', 'ground', 10, 50)],
+    wires: [w('V1.1', 'X1.1'), w('X1.2', 'G1.1'), w('V1.2', 'G1.1')],
+  });
+  assert.equal(d.wireCount, 3);
+  near(Math.abs(solve(d).parts.V1.i), 2.5e-3, 'through the later x1 (2 k)');
+  assert.deepEqual(splitEnd('X1.2', [{ id: 'X1', type: 'resistor' }, { id: 'x1', type: 'resistor' }]), { id: 'x1', pin: '2', also: null });
+});

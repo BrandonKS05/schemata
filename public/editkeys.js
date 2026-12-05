@@ -29,7 +29,7 @@
     return null;
   }
   function fieldKeyFor(e) {
-    if (!e || e.isComposing || e.metaKey || e.ctrlKey || e.altKey) return null;
+    if (!e || e.isComposing || e.keyCode === 229 || e.metaKey || e.ctrlKey || e.altKey) return null;   // 229: Safari ends a composition with isComposing false (#219)
     if (e.key === 'Enter') return 'commit';
     if (e.key === 'Escape') return 'cancel';
     return null;

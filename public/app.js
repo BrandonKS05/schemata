@@ -2661,7 +2661,7 @@
     var before = {}; comps().forEach(function (c) { before[c.id] = c; });
     var list = r.circuit.components.map(function (c) { var o = copy(c); delete o.px; delete o.py; return o; });
     var fresh = list.filter(function (c) { return !before[c.id]; }).map(function (c) { return c.id; });
-    var wiresIn = copy(r.circuit.wires || []), labelsIn = state.words ? copy(r.circuit.labels || []).filter(function (l) { return l && l.text; }) : [];
+    var wiresIn = copy(r.circuit.wires || []), labelsIn = state.words ? copy(r.circuit.labels || []).filter(function (l) { return l && String(l.text == null ? '' : l.text).trim(); }) : [];
     r.circuit.components.forEach(function (c) { recordSrc(c, shot); });
     labelsIn.forEach(function (l) { recordSrc(l, shot, labelKey(l.text)); delete l.px; delete l.py; });
     if (opts.chat) {
@@ -2793,7 +2793,7 @@
     saveRecent();   // the drawing on screen goes into the list before it is replaced
     if (state.frozen) retake();   // the frozen photo belongs to the drawing being replaced
     if (CAM.stillWait) { clearTimeout(CAM.stillWait.timer); CAM.stillWait = null; }   // a freeze still waiting for its picture is called off
-    state.circuit = copy(item.circuit); state.original = copy(item.circuit); state.title = item.title; state.drawId = item.id; state.reopened = true;
+    state.circuit = ScanMath.dropEmptyLabels(copy(item.circuit)); state.original = ScanMath.dropEmptyLabels(copy(item.circuit)); state.title = item.title; state.drawId = item.id; state.reopened = true;
     state.sel = null; state.wiring = null; state.readAt = item.at; state.scans = 1; state.layout = null; state.src = {};
     state.chat = []; renderChat(); els.tags.innerHTML = ''; LV.scanned = null; clearDesc();
     if (item.notes) { state.description = item.notes.description || ''; state.question = item.notes.question || ''; state.answer = item.notes.answer || ''; }
@@ -3234,6 +3234,9 @@
       e.preventDefault(); select({ kind: 'comp', id: g.getAttribute('data-id') });
     }
   }
+  // What each field shows. A field being typed in is not rewritten, unless the selection has moved to another part or
+  // label meanwhile (a click on the drawing can leave the focus in the field): then it shows that one's text (#200).
+  var FIELD_FOR = { id: null, value: null, text: null };
   function renderInspector() {
     var s = state.sel, comp = s && s.kind === 'comp' ? findComp(s.id) : null, wire = s && s.kind === 'wire' ? wires()[s.i] : null, label = s && s.kind === 'label' ? labels()[s.i] : null;
     els.inspLabel.hidden = !label;
@@ -3247,15 +3250,17 @@
     if (comp) {
       fillTypeOptions(els.popType, comp.type);
       els.popType.value = comp.type;
-      if (document.activeElement !== els.popId) els.popId.value = comp.id;
-      if (document.activeElement !== els.popValue) els.popValue.value = comp.value || '';
+      if (document.activeElement !== els.popId || FIELD_FOR.id !== comp) els.popId.value = comp.id;
+      if (document.activeElement !== els.popValue || FIELD_FOR.value !== comp) els.popValue.value = comp.value || '';
+      FIELD_FOR.id = FIELD_FOR.value = comp;
       els.popRole.textContent = comp.role || ''; els.popRole.hidden = !comp.role;
       els.popUnsure.hidden = !comp.unclear; if (comp.unclear) els.popUnsureText.textContent = comp.unclear;
       els.popUnsure.classList.toggle('ours', ScanMath.isOurNote(comp));   // our checks' notes say "Check:", the model's "Check on the paper:"
     } else if (wire) {
       els.wireLabel.textContent = wire.from + ' → ' + wire.to;
     } else if (label) {
-      if (document.activeElement !== els.popText) els.popText.value = label.text || '';
+      if (document.activeElement !== els.popText || FIELD_FOR.text !== label) els.popText.value = label.text || '';
+      FIELD_FOR.text = label;
       els.popSize.value = Number(label.size) >= 1.5 ? '2' : Number(label.size) > 0 && Number(label.size) < 0.85 ? '0.7' : '1';
     } else {
       els.inspHint.textContent = comps().length ? 'Nothing selected.' : 'Add a part to start.';

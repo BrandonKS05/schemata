@@ -56,7 +56,7 @@ name: Automerge
 
 on:
   workflow_run:
-    workflows: ['Tests', 'LaTeX exporter', 'Desk helper (macOS)', 'SPICE export']
+    workflows: ['Tests', 'LaTeX exporter', 'Desk helper (macOS)', 'SPICE export', 'Workflow lint']
     types: [completed]
   workflow_dispatch:
   schedule:

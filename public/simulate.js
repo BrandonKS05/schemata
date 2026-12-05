@@ -93,8 +93,6 @@
     return r != null && isFinite(r) && r > 0 ? r : null;
   }
 
-  // Is a switch drawn open? Its value or notes say "open", "off" or "drawn open" (any case), and not also "closed" or
-
   var NUM_AC = '(\\d*\\.?\\d+(?:e[+-]?\\d+)?)';
   // Is a switch drawn open? Its value or notes say "open", "off" or "drawn open" (any case), and not also "closed" or
   // "on" ("on/off" is a description, not a state). With no state written it is closed, as before. The simulation

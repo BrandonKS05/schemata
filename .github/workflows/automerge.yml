@@ -13,6 +13,9 @@ name: Automerge
 #   - the commit's combined status (statuses from outside Actions, such as a deployment) is success, or it has none.
 # Just before merging it checks the label, draft state and head commit again, and the merge names the commit it
 # checked (--match-head-commit), so a push that lands meanwhile makes GitHub refuse it. A refused merge fails the job.
+# After a merge it closes the issues the pull request names ("Fixes #N", its closingIssuesReferences) that are still
+# open, with the comment "Fixed by #PR": GitHub doesn't act on those keywords in a merge made with GITHUB_TOKEN.
+# A failure there fails the job; the merge stands.
 #
 # Which copy of this file runs: never the pull request's own. workflow_run, pull_request_target and workflow_dispatch
 # all run the copy on the default branch, so a pull request that edits this file cannot change the gate it is judged by.
@@ -34,6 +37,7 @@ on:
 permissions:
   contents: write
   pull-requests: write
+  issues: write        # to close the issues a merged pull request names with "Fixes #N"
   actions: read
   statuses: read
 
@@ -96,7 +100,22 @@ jobs:
             if [ "$now" != "$sha false true open" ]; then echo "#$n: changed while being checked ($now), skipped"; continue; fi
             echo "#$n: every check is green, merging"
             if ! gh pr merge "$n" --squash --delete-branch --match-head-commit "$sha"; then
-              echo "::error::#$n: the merge was refused (see above); it stays open"; failed=1
+              echo "::error::#$n: the merge was refused (see above); it stays open"; failed=1; continue
             fi
+            # GitHub doesn't act on "Fixes #N" in a merge made with GITHUB_TOKEN: close the linked issues here.
+            # Only numbers and states come back from the API; issues in other repositories are left alone.
+            if ! linked=$(gh api graphql -F owner="${GH_REPO%/*}" -F name="${GH_REPO#*/}" -F n="$n" -f query='
+                query($owner: String!, $name: String!, $n: Int!) { repository(owner: $owner, name: $name) {
+                  pullRequest(number: $n) { closingIssuesReferences(first: 50) { nodes { number state repository { nameWithOwner } } } } } }' \
+                --jq ".data.repository.pullRequest.closingIssuesReferences.nodes[] | select(.repository.nameWithOwner == \"$GH_REPO\") | \"\(.number) \(.state)\""); then
+              echo "::error::#$n: merged, but its linked issues could not be read; close them by hand"; failed=1; continue
+            fi
+            [ -z "$linked" ] && echo "#$n: no linked issues"
+            while read -r num state; do
+              [ -z "$num" ] && continue
+              if [ "$state" != OPEN ]; then echo "#$n: issue #$num is already $state"; continue; fi
+              if gh issue close "$num" --comment "Fixed by #$n"; then echo "#$n: closed issue #$num"
+              else echo "::error::#$n: merged, but issue #$num could not be closed"; failed=1; fi
+            done <<<"$linked"
           done
           exit "$failed"

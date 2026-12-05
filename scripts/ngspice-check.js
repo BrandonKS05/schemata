@@ -12,7 +12,10 @@ const { render } = globalThis.Schematic;
 const { solve, toSpice } = globalThis.Simulate;
 
 // ---- ngspice output
-const ERROR = /^\s*(error\b|.*\bsingular matrix\b|.*\bconvergence\b.*(fail|without)|.*\btimestep too small\b|run simulation\(s\) aborted)/i;
+// What fails a run: lines ngspice marks as errors ("Error: …", "ERROR …"), aborted runs, convergence failures and a
+// too-small timestep. "Warning: …" lines are information, with one exception that tests/ngspice-check.test.js asks for:
+// "Warning: singular matrix" (flagged on #178: ngspice also prints it during gmin stepping before converging).
+const ERROR = /^\s*(error\b|warning:\s*singular matrix\b|.*\bsimulation\(s\) aborted\b|.*\bno convergence\b|.*\bdoAnalyses:.*\b(failed|without convergence)\b|.*\btimestep too small\b)/i;
 
 function parseOp(text) {
   const nodes = {}, errors = [];
@@ -129,7 +132,11 @@ if (require.main === module) {
       const text = (r.stdout || '') + '\n' + (r.stderr || '') + (r.error ? '\nError: ' + r.error.message : '');
       const res = compareOp(expectedVoltages(namedCircuits()[name]), text);
       if (res.ok) console.log(`ok   ngspice ${name}`);
-      else { failed++; console.log(`FAIL ngspice ${name}`); res.problems.forEach((p) => console.log('     ' + p)); }
+      else {
+        failed++; console.log(`FAIL ngspice ${name}`); res.problems.forEach((p) => console.log('     ' + p));
+        // the whole deck and ngspice's own output, so the CI log is enough to debug it
+        console.log(`---- ${name}.cir\n${fs.readFileSync(file, 'utf8').trim()}\n---- ngspice -b ${name}.cir (exit ${r.status})\n${text.trim()}\n----`);
+      }
     }
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
   process.exit(failed ? 1 : 0);

@@ -28,7 +28,7 @@ name: Automerge
 
 on:
   workflow_run:
-    workflows: ['Tests', 'LaTeX exporter', 'Desk helper (macOS)']
+    workflows: ['Tests', 'LaTeX exporter', 'Desk helper (macOS)', 'SPICE export']
     types: [completed]
   pull_request_target:
     types: [labeled, synchronize, ready_for_review]

@@ -1,4 +1,4 @@
-name: SPICE export (ngspice)
+name: SPICE export
 
 # Runs the SPICE decks the app exports through a real simulator: scripts/ngspice-check.js exports a divider, an LED, a
 # zener and a rail-limited op-amp with toSpice, runs each through `ngspice -b` (.op) and compares every node with the

@@ -1,56 +1,66 @@
 name: Automerge
 
 # Squash-merges an open pull request labelled `automerge` once every workflow run and commit status on its head commit is green. The
-# repository is private on the free plan, so branch protection is not available and `gh pr merge --auto` would merge
-# before CI finishes: this workflow stands in for it.
+# repository has no branch protection, and `gh pr merge --auto` would merge before CI finishes: this workflow stands in for it.
 #
 # A pull request is merged only if ALL of these hold, checked each time:
 #   - it is open, not a draft, carries the `automerge` label, and GitHub reports it MERGEABLE;
-#   - its branch is in this repository (not a fork), and it changes nothing under .github/workflows/ (those are
-#     merged by hand: a change to the gate must not pass its own gate, and GITHUB_TOKEN cannot merge them anyway);
-#   - its head commit has a run of every check that applies to its files (Tests and SPICE export always, the macOS
-#     helper and the LaTeX exporter when it touches their paths: scripts/automerge-plan.js required), all runs fetched
-#     (every page), and the newest run of each workflow on it (this workflow's own aside) is completed with success
-#     or skipped. Only the newest counts: when this workflow updates a branch, that push also starts pull_request runs
-#     that GitHub holds as action_required, and the checks it then dispatches are newer runs of the same workflows (#289);
-#   - the commit's combined status (statuses from outside Actions, such as a deployment) is success, or it has none;
+#   - its branch is in this repository (not a fork: this workflow holds a write token), and it changes nothing under
+#     .github/workflows/ (those are merged by hand: a change to the gate must not pass its own gate, and GITHUB_TOKEN
+#     cannot merge them anyway);
+#   - its head commit has a run of every check that applies to its files (Tests always; SPICE export, the macOS helper
+#     and the LaTeX exporter when it touches their paths: scripts/automerge-plan.js reads their path filters), all runs
+#     fetched (every page), and the newest run of each workflow on it (this workflow's own aside) is completed with
+#     success or skipped (#289); and the commit's combined status (statuses from outside Actions) is success, or it has
+#     none. scripts/automerge-plan.js judge decides: green, pending, red, or unrun (a check with no run that ran);
 #   - it is up to date with main: its head contains main's tip (compare API, behind_by 0), so its checks ran against the
-#     main it merges into. A pull request that is behind is not merged: this workflow updates the branch (update-branch
-#     API) and dispatches its checks on it, since a push made with GITHUB_TOKEN starts no workflow; the merge waits for
-#     the next run, once those checks are green (#267).
+#     main it merges into (#267).
 # Just before merging it checks the label, draft state, head commit and freshness again, and the merge names the commit it
 # checked (--match-head-commit), so a push that lands meanwhile makes GitHub refuse it. A refused merge fails the job.
 # After a merge it closes the issues the pull request names ("Fixes #N", its closingIssuesReferences) that are still
 # open, with the comment "Fixed by #PR": GitHub doesn't act on those keywords in a merge made with GITHUB_TOKEN.
-# A failure there fails the job; the merge stands.
 #
-# Which copy of this file runs: never the pull request's own. workflow_run, pull_request_target and workflow_dispatch
-# all run the copy on the default branch, so a pull request that edits this file cannot change the gate it is judged by.
-# (No step checks out or runs the pull request's code: both jobs check out main.)
+# A merge queue of length 1 (#307; scripts/automerge-plan.js pick, oldest pull request first). Each run merges at most
+# one pull request and updates at most one branch:
+#   - it merges the oldest up-to-date one whose checks are green;
+#   - after a merge every other pull request is behind main: it updates the oldest whose checks are green or never ran
+#     (update-branch API) and dispatches that one's checks, since a push made with GITHUB_TOKEN starts no workflow
+#     (the pull_request runs that push starts are held as action_required). When those checks finish, their
+#     workflow_run event starts the next run, which merges it and updates the next: one merge per check cycle;
+#   - with no merge, an up-to-date pull request whose checks are still going holds the queue (no other branch is
+#     updated meanwhile); one whose checks never ran gets them dispatched; otherwise the oldest behind one whose checks
+#     are green or never ran is updated.
+# A run that never ran counts as "never ran", not red: a check with no run, one held for approval, one whose jobs never
+# got a runner (Actions refused to start them), or a startup failure. A pull request whose checks really failed is
+# left alone until its owner pushes.
 #
-# After each merge it dispatches the checks on main (Tests and SPICE export always, the macOS helper and the LaTeX
-# exporter when the pull request touched their paths), because a merge made with GITHUB_TOKEN starts no push workflow.
-# A red run on main is made visible: each time this workflow runs, the main-red job looks at the newest run on main of
-# each check, and when that run is completed and red opens an issue labelled infra, "main is red: <workflow> at <sha>":
-# one per workflow and commit, ever (an issue closed while main is still red is not opened again). A run that a newer
-# one on main supersedes (queued, running or done) is not reported. Two merges close together can cancel the first
-# one's run (those workflows cancel an older run on the same ref): the newer run covers both commits.
-# It also runs every 15 minutes (schedule): GitHub does not promise a workflow_run event when a run dispatched with
-# GITHUB_TOKEN completes, so an updated pull request or a red main is picked up then at the latest.
+# Which copy of this file runs: never the pull request's own. workflow_run, schedule and workflow_dispatch all run the copy on the default branch, so a pull request that edits this file cannot change the
+# gate it is judged by. (No step checks out or runs the pull request's code: the job checks out main.)
+#
+# After each merge it dispatches the checks on main that apply to the merged files (a merge made with GITHUB_TOKEN
+# starts no push workflow), and Team stats on main. A red run on main is made visible: the main-red step looks at the
+# newest run on main of each check, and when that run is completed and red opens an issue labelled infra, "main is
+# red: <workflow> at <sha>": one per workflow and commit, ever (an issue closed while main is still red is not opened
+# again). A run that a newer one on main supersedes (queued, running or done) is not reported.
+#
+# What starts it, and what each start does (#307: every job is billed by the whole minute):
+#   - a check run finishing (workflow_run): on a branch only a green one can make a pull request mergeable, and on main
+#     only a red one matters (main-red); any other finished run starts no job (a skipped job costs nothing);
+#   - every hour (schedule), and by hand (workflow_dispatch): main-red, and the queue in case an event was missed.
+#     Labelling a pull request starts nothing: its next check run, or the hourly schedule, picks it up (a dispatch by
+#     hand, `gh workflow run Automerge`, needs a token with actions: write). No pull_request_target: GitHub refuses it on public repositories by default, and
+#     a write-token workflow started by pull request events is best avoided there (#307). A push is not an event
+#     either: it leaves checks running, and their finishing is.
 # Each job is given only what it needs (permissions: {} for the workflow). The decisions are in
-# scripts/automerge-plan.js, run from a checkout of main (tests/automerge-gate.test.js, automerge-gate-r1.test.js).
-# A pull request whose mergeability GitHub has not worked out within a minute is skipped; its next event, or
-# `gh workflow run Automerge`, checks it again.
+# scripts/automerge-plan.js, run from a checkout of main (tests/automerge-gate*.test.js, automerge-minutes.test.js).
 
 on:
   workflow_run:
     workflows: ['Tests', 'LaTeX exporter', 'Desk helper (macOS)', 'SPICE export']
     types: [completed]
-  pull_request_target:
-    types: [labeled, synchronize, ready_for_review]
   workflow_dispatch:
   schedule:
-    - cron: '*/15 * * * *'
+    - cron: '0 * * * *'
 
 permissions: {}       # nothing for every job: each job lists what it needs
 
@@ -60,29 +70,55 @@ concurrency:
 
 jobs:
   merge:
+    if: github.event_name != 'workflow_run' || (github.event.workflow_run.head_branch != 'main' && github.event.workflow_run.conclusion == 'success') || (github.event.workflow_run.head_branch == 'main' && (github.event.workflow_run.conclusion == 'failure' || github.event.workflow_run.conclusion == 'timed_out'))
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
       contents: write      # to merge
       pull-requests: write
-      issues: write        # to close the issues a merged pull request names with "Fixes #N"
-      actions: write       # to dispatch the checks on main after a merge, and on a branch it updated
+      issues: write        # to close the issues a merged pull request names with "Fixes #N", and to report a red main
+      actions: write       # to dispatch checks on main after a merge and on a branch it updated, and to read runs
       statuses: read
     steps:
       - uses: actions/checkout@v4
         with:
           ref: main
           persist-credentials: false
-      - name: Merge labelled pull requests whose checks are all green
+      - name: Merge the oldest ready pull request, update the next
+        if: github.event_name != 'workflow_run' || github.event.workflow_run.head_branch != 'main'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GH_REPO: ${{ github.repository }}
           SELF: ${{ github.workflow }}
         run: |
           set -euo pipefail
-          prs=$(gh pr list --state open --label automerge --limit 100 --json number --jq '.[].number')
+          prs=$(gh pr list --state open --label automerge --limit 100 --json number --jq '.[].number' | sort -n)
           [ -z "$prs" ] && { echo "No open pull request is labelled automerge."; exit 0; }
           failed=0
+          recs='[]'
+          # helpers on the list of pull requests looked at ($recs, a JSON array)
+          setf() { recs=$(jq --argjson n "$1" --arg k "$2" --arg v "$3" 'map(if .n == $n then .[$k] = $v else . end)' <<<"$recs"); }
+          getf() { jq -r --argjson n "$1" --arg k "$2" '.[] | select(.n == $n) | .[$k] | if type == "array" then .[] else . end' <<<"$recs"; }
+          # GitHub works mergeability out lazily: UNKNOWN at first. Asked again, with waiting, only of the one picked; one
+          # that is still not MERGEABLE is marked "was-<state>", which pick leaves out, so no loop asks it twice.
+          mergeable() {
+            local m=UNKNOWN i
+            for i in 1 2 3 4 5 6; do
+              m=$(gh pr view "$1" --json mergeable --jq .mergeable)
+              [ "$m" != UNKNOWN ] && break
+              sleep 10
+            done
+            echo "$m"
+          }
+          start() {       # start workflows on a ref: start <pr> <ref> <workflow file>...
+            local n=$1 ref=$2 w; shift 2
+            for w in "$@"; do
+              if gh workflow run "$w" --ref "$ref"; then echo "#$n: started $w on $ref"
+              else echo "::error::#$n: could not start $w on $ref"; failed=1; fi
+            done
+          }
+
+          # 1. look at every labelled pull request: eligible, fresh, and how its checks stand
           for n in $prs; do
             pr=$(gh api "repos/$GH_REPO/pulls/$n")
             sha=$(jq -r .head.sha <<<"$pr")
@@ -98,108 +134,120 @@ jobs:
             if grep -q '^\.github/workflows/' <<<"$files"; then
               echo "#$n: workflow changes: merge by hand (GITHUB_TOKEN cannot, and the gate must not judge itself), skipped"; continue
             fi
-            m=UNKNOWN
-            for i in 1 2 3 4 5 6; do   # GitHub works mergeability out lazily: UNKNOWN at first
-              m=$(gh pr view "$n" --json mergeable --jq .mergeable)
-              [ "$m" != UNKNOWN ] && break
-              sleep 10
-            done
-            if [ "$m" != MERGEABLE ]; then echo "#$n: mergeable is $m, skipped"; continue; fi
-            # up to date with main: its checks must have run against the main it merges into (#267)
+            m=$(gh pr view "$n" --json mergeable --jq .mergeable)   # no waiting here: the one picked is asked again
+            if [ "$m" = CONFLICTING ]; then echo "#$n: conflicts with main, skipped"; continue; fi
             behind=$(gh api "repos/$GH_REPO/compare/main...$sha" --jq .behind_by || true)
             fresh=$(node scripts/automerge-plan.js fresh "$behind")
-            if [ "$fresh" = update ]; then
-              ref=$(jq -r .head.ref <<<"$pr")
-              if ! gh api -X PUT "repos/$GH_REPO/pulls/$n/update-branch" -f expected_head_sha="$sha" >/dev/null; then
-                echo "#$n: $behind commit(s) behind main, and GitHub would not update the branch; skipped"; continue
-              fi
-              # the update is asynchronous: wait for the new head before starting its checks
-              new=$sha
-              for i in 1 2 3 4 5 6 7 8 9 10 11 12; do
-                new=$(gh api "repos/$GH_REPO/pulls/$n" --jq .head.sha)
-                [ "$new" != "$sha" ] && break
-                sleep 5
-              done
-              if [ "$new" = "$sha" ]; then echo "::error::#$n: asked GitHub to update the branch, but its head did not move"; failed=1; continue; fi
-              echo "#$n: $behind commit(s) behind main: branch updated to ${new:0:7}; it merges once its checks pass again"
-              # a push made with GITHUB_TOKEN starts no workflow: run the checks on the updated branch
-              for w in $(node scripts/automerge-plan.js checks <<<"$files"); do
-                gh workflow run "$w" --ref "$ref" || { echo "::error::#$n: could not start $w on $ref"; failed=1; }
-              done
-              continue
-            fi
-            if [ "$fresh" != merge ]; then echo "#$n: could not tell whether it is up to date with main ($behind), skipped"; continue; fi
             runs=$(gh api --paginate "repos/$GH_REPO/actions/runs?head_sha=$sha&per_page=100" \
               --jq '.workflow_runs[] | {id, name, status, conclusion}' | jq -s 'unique_by(.id)')
             listed=$(gh api "repos/$GH_REPO/actions/runs?head_sha=$sha&per_page=1" --jq .total_count)
-            # the newest run of each workflow is the one that counts (#289): a branch this workflow updated also has
-            # pull_request runs from that push, held by GitHub as action_required, older than the checks it dispatched
-            mine=$(jq --arg self "$SELF" '[.[] | select(.name != $self)]' <<<"$runs" | node scripts/automerge-plan.js newest)
-            total=$(jq length <<<"$mine")
-            # every check that applies to its files must have run on this head (#271)
-            missing=""
-            while read -r need; do
-              [ -z "$need" ] && continue
-              jq -e --arg n "$need" 'any(.[]; .name == $n)' <<<"$mine" >/dev/null || missing="$missing${missing:+, }$need"
-            done <<<"$(node scripts/automerge-plan.js required <<<"$files")"
-            tests=$(jq '[.[] | select(.name == "Tests")] | length' <<<"$mine")
-            notgreen=$(jq '[.[] | select(.status != "completed" or (.conclusion != "success" and .conclusion != "skipped"))] | length' <<<"$mine")
-            status=$(gh api "repos/$GH_REPO/commits/$sha/status" --jq '"\(.state) \(.total_count)"')
-            echo "#$n @ ${sha:0:7}: $total run(s) ($(jq length <<<"$runs") fetched of $listed listed), Tests runs $tests, not green $notgreen; commit status: $status"
-            jq -r '.[] | "  \(.name): \(.status) \(.conclusion // "")"' <<<"$mine"
-            if [ "$(jq length <<<"$runs")" -lt "$listed" ]; then echo "#$n: not every run could be read, skipped"; continue; fi
-            if [ -n "$missing" ]; then echo "#$n: no run on this head yet of: $missing; skipped"; continue; fi
-            if [ "$total" -lt 1 ] || [ "$tests" -lt 1 ] || [ "$notgreen" -ne 0 ]; then echo "#$n: not ready, skipped"; continue; fi
-            if [ "${status#* }" != 0 ] && [ "${status% *}" != success ]; then echo "#$n: commit status is ${status% *}, skipped"; continue; fi
-            # the last look before merging: still labelled, still not a draft, still the same commit
+            listed=$(( listed - $(jq --arg self "$SELF" '[.[] | select(.name == $self)] | length' <<<"$runs") ))
+            mine=$(jq --arg self "$SELF" '[.[] | select(.name != $self) | if .conclusion == "startup_failure" then .never_started = true else . end]' <<<"$runs")
+            # a newest run that failed without any job getting a runner never ran (e.g. Actions refused to start it)
+            for id in $(node scripts/automerge-plan.js newest <<<"$mine" | jq -r '.[] | select(.status == "completed" and .conclusion == "failure") | .id'); do
+              if [ "$(gh api "repos/$GH_REPO/actions/runs/$id/jobs" --jq '(.jobs | length) > 0 and all(.jobs[]; (.runner_id // 0) == 0 and ((.steps // []) | length) == 0)')" = true ]; then
+                mine=$(jq --argjson id "$id" 'map(if .id == $id then .never_started = true else . end)' <<<"$mine")
+              fi
+            done
+            status=$(gh api "repos/$GH_REPO/commits/$sha/status" --jq '{state, total: .total_count}')
+            flist=$(jq -R . <<<"$files" | jq -s 'map(select(. != ""))')
+            judged=$(jq -n --argjson files "$flist" --argjson runs "$mine" --argjson listed "$listed" --argjson status "$status" \
+              '{files: $files, runs: $runs, listed: $listed, status: $status}' | node scripts/automerge-plan.js judge)
+            echo "#$n @ ${sha:0:7}: ${behind:-?} behind main ($fresh), checks $(jq -r .checks <<<"$judged"), mergeable $m; commit status $(jq -r '"\(.state) \(.total)"' <<<"$status")"
+            node scripts/automerge-plan.js newest <<<"$mine" | jq -r '.[] | "  \(.name): \(.status) \(.conclusion // "")\(if .never_started then " (never ran)" else "" end)"'
+            recs=$(jq --argjson n "$n" --arg sha "$sha" --arg ref "$(jq -r .head.ref <<<"$pr")" --arg fresh "$fresh" --arg m "$m" \
+              --argjson files "$flist" --argjson j "$judged" '. + [{n: $n, sha: $sha, ref: $ref, fresh: $fresh, mergeable: $m, files: $files} + $j]' <<<"$recs")
+          done
+
+          # 2. merge the oldest up-to-date one whose checks are green
+          merged=""
+          while :; do
+            n=$(node scripts/automerge-plan.js pick merge <<<"$recs" | jq -r '.n // empty')
+            [ -z "$n" ] && break
+            sha=$(getf "$n" sha)
+            m=$(mergeable "$n")
+            if [ "$m" != MERGEABLE ]; then echo "#$n: mergeable is $m, skipped"; setf "$n" mergeable "was-$m"; continue; fi
+            # the last look before merging: still labelled, still not a draft, still the same commit, still fresh
             now=$(gh api "repos/$GH_REPO/pulls/$n" --jq '"\(.head.sha) \(.draft) \([.labels[].name] | index("automerge") != null) \(.state)"')
-            if [ "$now" != "$sha false true open" ]; then echo "#$n: changed while being checked ($now), skipped"; continue; fi
+            if [ "$now" != "$sha false true open" ]; then echo "#$n: changed while being checked ($now), skipped"; setf "$n" fresh wait; continue; fi
             behind=$(gh api "repos/$GH_REPO/compare/main...$sha" --jq .behind_by || true)
-            if [ "$(node scripts/automerge-plan.js fresh "$behind")" != merge ]; then echo "#$n: main moved while it was being checked, skipped (the next run updates it)"; continue; fi
+            if [ "$(node scripts/automerge-plan.js fresh "$behind")" != merge ]; then echo "#$n: main moved while it was being checked"; setf "$n" fresh update; continue; fi
             echo "#$n: every check is green, merging"
             if ! gh pr merge "$n" --squash --delete-branch --match-head-commit "$sha"; then
-              echo "::error::#$n: the merge was refused (see above); it stays open"; failed=1; continue
+              echo "::error::#$n: the merge was refused (see above); it stays open"; failed=1; setf "$n" fresh wait; continue
             fi
-            # A merge made with GITHUB_TOKEN starts no push workflow: run the checks on main here (#267). A red one
-            # comes back to this workflow as a workflow_run on main, and the main-red job reports it.
-            for w in $(node scripts/automerge-plan.js checks <<<"$files"); do
-              if gh workflow run "$w" --ref main; then echo "#$n: started $w on main"
-              else echo "::error::#$n: merged, but $w could not be started on main"; failed=1; fi
-            done
+            merged=$n
+            # A merge made with GITHUB_TOKEN starts no push workflow: run the checks that apply on main (#267, #307),
+            # and Team stats. A red check comes back here as a workflow_run on main, and the main-red step reports it.
+            # shellcheck disable=SC2046  # one workflow file a word
+            start "$n" main $(getf "$n" files | node scripts/automerge-plan.js checks) "Team stats"   # by name: tests/team.test.js finds its workflow by the file name
             # GitHub doesn't act on "Fixes #N" in a merge made with GITHUB_TOKEN: close the linked issues here.
             # Only numbers and states come back from the API; issues in other repositories are left alone.
-            if ! linked=$(gh api graphql -F owner="${GH_REPO%/*}" -F name="${GH_REPO#*/}" -F n="$n" -f query='
+            if linked=$(gh api graphql -F owner="${GH_REPO%/*}" -F name="${GH_REPO#*/}" -F n="$n" -f query='
                 query($owner: String!, $name: String!, $n: Int!) { repository(owner: $owner, name: $name) {
                   pullRequest(number: $n) { closingIssuesReferences(first: 50) { nodes { number state repository { nameWithOwner } } } } } }' \
                 --jq ".data.repository.pullRequest.closingIssuesReferences.nodes[] | select(.repository.nameWithOwner == \"$GH_REPO\") | \"\(.number) \(.state)\""); then
-              echo "::error::#$n: merged, but its linked issues could not be read; close them by hand"; failed=1; continue
+              [ -z "$linked" ] && echo "#$n: no linked issues"
+              while read -r num state; do
+                [ -z "$num" ] && continue
+                if [ "$state" != OPEN ]; then echo "#$n: issue #$num is already $state"; continue; fi
+                if gh issue close "$num" --comment "Fixed by #$n"; then echo "#$n: closed issue #$num"
+                else echo "::error::#$n: merged, but issue #$num could not be closed"; failed=1; fi
+              done <<<"$linked"
+            else
+              echo "::error::#$n: merged, but its linked issues could not be read; close them by hand"; failed=1
             fi
-            [ -z "$linked" ] && echo "#$n: no linked issues"
-            while read -r num state; do
-              [ -z "$num" ] && continue
-              if [ "$state" != OPEN ]; then echo "#$n: issue #$num is already $state"; continue; fi
-              if gh issue close "$num" --comment "Fixed by #$n"; then echo "#$n: closed issue #$num"
-              else echo "::error::#$n: merged, but issue #$num could not be closed"; failed=1; fi
-            done <<<"$linked"
+            break
+          done
+
+          # 3. at most one branch update a run (#307): a merge queue of length 1
+          while :; do
+            act=$(MERGED="$merged" node scripts/automerge-plan.js pick update <<<"$recs")
+            a=$(jq -r .action <<<"$act"); n=$(jq -r '.n // empty' <<<"$act")
+            case "$a" in
+              none) echo "No other pull request to update."; break ;;
+              wait) echo "#$n: its checks are still going; the others wait for it"; break ;;
+              kick)
+                echo "#$n: up to date, but some of its checks never ran"
+                # shellcheck disable=SC2046  # one workflow file a word
+                start "$n" "$(getf "$n" ref)" $(getf "$n" kick)
+                break ;;
+              update)
+                sha=$(getf "$n" sha); ref=$(getf "$n" ref)
+                m=$(mergeable "$n")
+                if [ "$m" != MERGEABLE ]; then echo "#$n: mergeable is $m, not updated"; setf "$n" mergeable "was-$m"; continue; fi
+                if ! gh api -X PUT "repos/$GH_REPO/pulls/$n/update-branch" -f expected_head_sha="$sha" >/dev/null; then
+                  echo "#$n: behind main, and GitHub would not update the branch; skipped"; setf "$n" fresh wait; continue
+                fi
+                # the update is asynchronous: wait for the new head before starting its checks
+                new=$sha
+                for i in 1 2 3 4 5 6 7 8 9 10 11 12; do
+                  new=$(gh api "repos/$GH_REPO/pulls/$n" --jq .head.sha)
+                  [ "$new" != "$sha" ] && break
+                  sleep 5
+                done
+                if [ "$new" = "$sha" ]; then echo "::error::#$n: asked GitHub to update the branch, but its head did not move"; failed=1; break; fi
+                echo "#$n: branch updated to ${new:0:7}; it merges once its checks pass"
+                ws=()
+                while read -r w; do [ -n "$w" ] && ws+=("$w"); done < <(getf "$n" files | node scripts/automerge-plan.js checks)
+                start "$n" "$ref" "${ws[@]}"
+                # wait until the dispatched runs exist, so the next run sees them going rather than "never ran"
+                for i in 1 2 3 4 5 6 7 8 9 10 11 12; do
+                  c=$(gh api "repos/$GH_REPO/actions/runs?head_sha=$new&event=workflow_dispatch&per_page=1" --jq .total_count)
+                  [ "$c" -ge "${#ws[@]}" ] && break
+                  sleep 5
+                done
+                break ;;
+              *) echo "::error::unexpected plan: $act"; failed=1; break ;;
+            esac
           done
           exit "$failed"
 
-  main-red:
-    # A check whose newest run on main is completed and red opens an issue labelled infra (#267, #271), once per
-    # workflow and commit. It looks every time this workflow runs (and on the schedule) rather than only on the failed
-    # run's own workflow_run event, which GitHub does not promise for a run dispatched with GITHUB_TOKEN.
-    runs-on: ubuntu-24.04
-    timeout-minutes: 5
-    permissions:
-      contents: read       # the checkout of main, for scripts/automerge-plan.js
-      issues: write        # to open the issue
-      actions: read        # to read the runs on main
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          ref: main
-          persist-credentials: false
       - name: Open an issue for each check whose newest run on main is red
+        if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || (github.event_name == 'workflow_run' && github.event.workflow_run.head_branch == 'main')
+        # Runs when main can have gone red: a check run on main finished red, the hourly schedule, or by hand (#307).
+        # It reads every check's newest run on main rather than only the event's run: GitHub does not promise a
+        # workflow_run event for every run.
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GH_REPO: ${{ github.repository }}
@@ -208,7 +256,11 @@ jobs:
           failed=0
           for w in $(node scripts/automerge-plan.js all-checks); do
             # the newest run of any status: one queued or running supersedes an older red one
-            last=$(gh run list --workflow "$w" --branch main --limit 1 --json name,headSha,url,event,status,conclusion --jq '.[0] // empty')
+            # only this repository's main: a push or a dispatch whose head repository is this one. `gh run list --branch
+            # main` would also list a fork's pull request runs from a branch it calls main (#319).
+            last=$(gh api "repos/$GH_REPO/actions/workflows/$w/runs?branch=main&per_page=50" | jq -c --arg repo "$GH_REPO" \
+              '[.workflow_runs[] | select(.head_repository.full_name == $repo and (.event == "push" or .event == "workflow_dispatch"))][0]
+               // empty | {name, headSha: .head_sha, url: .html_url, event, status, conclusion}')
             [ -z "$last" ] && { echo "$w: no run on main"; continue; }
             status=$(jq -r .status <<<"$last"); conclusion=$(jq -r '.conclusion // ""' <<<"$last")
             echo "$w: newest run on main $(jq -r '.headSha[0:7]' <<<"$last") is $status $conclusion"

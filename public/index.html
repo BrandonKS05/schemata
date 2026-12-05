@@ -171,9 +171,9 @@
         <table class="sim-table" id="simTable"></table>
         <details class="sim-assume" id="simAssumeBox" hidden><summary>Assumed</summary><ul id="simAssume"></ul></details>
       </div>
-      <div class="error" id="errorBox" role="alert" hidden><span class="err-ic" aria-hidden="true"></span><span class="err-body"><b class="err-h"></b><span class="err-text"></span></span><span class="err-acts"><button class="btn small" id="errSettings" type="button" hidden>Open settings</button><button class="btn small" id="errRetry">Try again</button></span></div>
+      <div class="error" id="errorBox" role="alert" hidden><span class="err-ic" aria-hidden="true"></span><span class="err-body"><b class="err-h"></b><span class="err-text"></span><span class="err-help" hidden></span></span><span class="err-acts"><button class="btn small" id="errSettings" type="button" hidden>Open settings</button><button class="btn small" id="errRetry">Try again</button></span></div>
       <div class="inspector" id="inspector" hidden>
-        <span class="insp-hint" id="inspHint"></span>
+        <span class="insp-hint" id="inspHint" role="status"></span>
         <div class="insp-tools" id="inspComp" hidden>
           <label>Type <select id="popType"></select></label>
           <label>ID <input id="popId" autocomplete="off" spellcheck="false"></label>
@@ -289,6 +289,8 @@
             <dt>⌫ / Delete</dt><dd>Delete the selection</dd>
             <dt>← ↑ → ↓</dt><dd>Nudge the selected part</dd>
             <dt>[ / ]</dt><dd>Select the previous / next part, in reading order</dd>
+            <dt>{ / }</dt><dd>Select the previous / next wire (then ⌫ deletes it)</dd>
+            <dt>← → / Tab, then Enter</dt><dd>While adding a wire: move between pins, and pick the first, then the second</dd>
             <dt>Tab</dt><dd>Move into the drawing; then the arrows go to the nearest part that way (Esc leaves it)</dd>
             <dt>Home / End</dt><dd>In the drawing, go to the first / last part</dd>
             <dt>Enter</dt><dd>Select the part that has focus</dd>
@@ -344,6 +346,7 @@
   <script src="/scanmath.js"></script>
   <script src="/usage.js"></script>
   <script src="/recent.js"></script>
+  <script src="/wirekeys.js"></script>
   <script src="/freespot.js"></script>
   <script src="/cutoff.js"></script>
   <script src="/settingsactions.js"></script>
@@ -366,6 +369,7 @@
   <script src="/deskvision.js"></script>
   <script src="/roomscan-view.js"></script>
   <script src="/deskscene-view.js"></script>
+  <script src="/motion.js"></script>
   <script src="/app.js"></script>
   <script src="/parts.js"></script>
 </body>

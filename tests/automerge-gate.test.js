@@ -40,9 +40,9 @@ test('glob: GitHub path filters (** across folders, * within one, ! to exclude) 
   assert.equal(matchPaths(['a.b'], 'aXb'), false, 'a dot is a dot');
 });
 
-test('checks to run: Tests and SPICE always; the macOS helper and LaTeX only when their own path filters match (#267)', () => {
+test('checks to run: Tests always; SPICE, the macOS helper and LaTeX only when their own path filters match (#267, #307)', () => {
   const { checksFor } = plan();
-  assert.deepEqual(checksFor(['README.md']).sort(), ['ngspice.yml', 'tests.yml']);
+  assert.deepEqual(checksFor(['README.md']).sort(), ['tests.yml']);   // SPICE has a path filter since #307
   assert.ok(checksFor(['native/DeskView/main.swift']).includes('deskview-macos.yml'));
   assert.ok(checksFor(['scripts/test.js']).includes('deskview-macos.yml'));
   assert.ok(checksFor(['public/app.js']).includes('latex-export.yml'));
@@ -56,7 +56,7 @@ test('checks to run: Tests and SPICE always; the macOS helper and LaTeX only whe
     assert.ok(am.includes(`'${name}'`), `automerge waits for ${name}`);
     assert.match(src, /^  workflow_dispatch:/m, `${w} can be dispatched`);
   }
-  assert.deepEqual(cli(['checks'], 'README.md\nnative/x.swift\n').stdout.trim().split('\n').sort(), ['deskview-macos.yml', 'ngspice.yml', 'tests.yml']);
+  assert.deepEqual(cli(['checks'], 'README.md\nnative/x.swift\n').stdout.trim().split('\n').sort(), ['deskview-macos.yml', 'tests.yml']);
 });
 
 test('a red run on main becomes one issue: a stable title per workflow and commit, labelled infra (#267)', () => {
@@ -85,26 +85,24 @@ test('the workflow checks freshness against main before merging, and updates a s
   assert.match(last.slice(0, last.indexOf('gh pr merge')), /behind_by/);
 });
 
-test('after each merge the checks run on main, and a red one on main opens an infra issue (#267)', () => {
+test('after each merge the checks run on main, and a red one on main opens an infra issue (#267, #307)', () => {
   const am = automerge();
   assert.match(am, /^      actions: write/m, 'actions: write (on the merge job) to dispatch workflows');
   const after = am.slice(am.indexOf('gh pr merge'));
   assert.match(after, /automerge-plan\.js checks/);
-  assert.match(after, /gh workflow run "\$w" --ref main/);
-  assert.match(am, /^  main-red:/m, 'a job for red runs on main');
-  const job = am.slice(am.indexOf('  main-red:'));
-  // it does not wait for the failed run's own workflow_run event (GitHub does not promise one for a run dispatched with
-  // GITHUB_TOKEN): it looks at the latest completed run on main of every check, each time Automerge runs
-  assert.doesNotMatch(job.split('steps:')[0], /^    if:/m, 'runs on every trigger');
+  assert.match(after, /start "\$n" main \$\(getf "\$n" files \| node scripts\/automerge-plan\.js checks\)/);
+  // since #307 a step of the merge job, run when main can have gone red (tests/automerge-minutes.test.js); it looks at
+  // the newest run on main of every check, not only the event's run
+  const job = am.slice(am.indexOf('- name: Open an issue for each check whose newest run on main is red'));
+  assert.ok(job.length > 0, 'a step for red runs on main');
   assert.match(job, /automerge-plan\.js all-checks/);
-  assert.match(job, /gh run list --workflow "\$w" --branch main --limit 1/);
+  assert.match(job, /actions\/workflows\/\$w\/runs\?branch=main/);   // #319: only this repository's main
   assert.match(job, /failure\|timed_out/);
   assert.match(job, /automerge-plan\.js red/);
   assert.match(job, /gh issue create/);
   assert.match(job, /--label infra/);
   assert.match(job, /gh issue list/, 'looks for the same open issue first');
-  assert.match(job, /timeout-minutes:/);
-  assert.deepEqual(cli(['all-checks']).stdout.trim().split('\n').sort(), ['deskview-macos.yml', 'latex-export.yml', 'ngspice.yml', 'tests.yml']);
+  assert.deepEqual(cli(['all-checks']).stdout.trim().split('\n').sort(), ['deskview-macos.yml', 'latex-export.yml', 'ngspice.yml', 'tests.yml', 'workflow-lint.yml']);   // + #299
 });
 
 test('scripts run from a checkout of main, never the pull request\'s code (#267)', () => {

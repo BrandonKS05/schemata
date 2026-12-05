@@ -83,14 +83,15 @@
   }
 
   // A lookup of parts by id, ignoring case; an id that matches none exactly is tried with its spaces taken out, so "R1"
-  // reaches a part called "R 1". The first part of a name wins.
+  // reaches a part called "R 1". When two parts share a name the later one wins, as render's own byId has always done
+  // (the export and its warnings depend on which one a wire meets).
   function partFinder(parts) {
     var exact = Object.create(null), bare = Object.create(null);
     parts.forEach(function (c) {
       if (!c || typeof c.id !== 'string') return;
       var k = c.id.trim().toLowerCase(), b = k.replace(/\s+/g, '');
-      if (!has(exact, k)) exact[k] = c;
-      if (!has(bare, b)) bare[b] = c;
+      exact[k] = c;
+      bare[b] = c;
     });
     return function (text) {
       var k = text.trim().toLowerCase();

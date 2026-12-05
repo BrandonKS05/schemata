@@ -150,6 +150,12 @@ app.whenReady().then(async () => {
           let home = null;
           if (process.env.SCHEMATA_SMOKE_START) {   // the desk set-up: wait, note what it shows, then press Start (or Start anyway, or Skip) to go on to Desk View
             await new Promise((r) => setTimeout(r, Number(process.env.SCHEMATA_SMOKE_START) || 3000));
+            // the buttons belong to Desk Alignment: wait for it (up to 15 s), so the morph's not-yet-visible ones are never pressed
+            for (let i = 0; i < 60; i++) {
+              const ph = await win.webContents.executeJavaScript(`(() => { const h = document.getElementById('setupFlow'); return h.hidden ? 'closed' : h.dataset.phase; })()`);
+              if (ph !== 'scan' && ph !== 'morph') break;
+              await new Promise((r) => setTimeout(r, 250));
+            }
             const before = camLast && { desk: camLast.desk, out: camLast.out, outline: camLast.outline };
             home = await win.webContents.executeJavaScript(`(() => { const h = document.getElementById('setupFlow'), c = document.getElementById('frame');
               const o = { open: !h.hidden, fullWindow: document.getElementById('viewfinder').classList.contains('sflow-open'), phase: h.dataset.phase,

@@ -19,14 +19,30 @@
   // the value ("1/4W 10k" is a 10 kΩ quarter-watt resistor) and is passed over, not read as its 1 or its 4.
   function parseValue(text, unit) {
     if (text == null) return null;
-    var s = String(text).replace(/[−–]/g, '-').replace(/,/g, '.');
+    var s = String(text).replace(/[−–]/g, '-')
+      // thousands written with dots or commas in two or more groups ("1.000.000", "1,000,000"); one group stays a decimal
+      .replace(/(^|[^\d.,])(\d{1,3})((?:([.,])\d{3})(?:\4\d{3})+)(?![\d.,])/g, function (all, pre, head, groups) { return pre + head + groups.replace(/[.,]/g, ''); })
+      .replace(/,/g, '.');
     // sign; a fraction (numerator, denominator) or a number with an optional exponent; prefix; RKM digits; unit
     var re = new RegExp('([+-]?)\\s*(?:(\\d+)\\s*/\\s*(\\d+)|(\\d*\\.?\\d+(?:[eE][+-]?\\d+)?))\\s*(meg|Meg|MEG|[fpnuµμmkKMGRr])?(\\d+)?\\s*' +
       (unit ? '(?:' + unit + ')' : ''), unit ? 'gi' : 'g');
-    var m;
+    var m, rating = null;
     while ((m = re.exec(s))) {
       var frac = m[2] != null;
       if (frac && !unit) continue;   // a rating beside the value
+      if (!unit) {
+        // with no unit asked for, a tolerance ("5%") is never the value, and a rating ("0.25W", "50V", "2A") is the value
+        // only when nothing else is written
+        var after = s.slice(re.lastIndex);
+        if (/^\s*%/.test(after)) continue;
+        if (/^\s*[WVA](?![A-Za-z])/.test(after)) { if (rating == null) rating = readNumber(m); continue; }
+      }
+      return readNumber(m);
+    }
+    return rating;
+
+    function readNumber(m) {
+      var frac = m[2] != null;
       var n = frac ? +m[2] / +m[3] : parseFloat(m[4]), p = m[5] || '';
       if (frac && +m[3] === 0) return null;
       if (/^meg$/i.test(p)) n *= 1e6;
@@ -36,7 +52,6 @@
       }
       return m[1] === '-' ? -n : n;
     }
-    return null;
   }
 
   var SI = [[1e9, 'G'], [1e6, 'M'], [1e3, 'k'], [1, ''], [1e-3, 'm'], [1e-6, 'µ'], [1e-9, 'n'], [1e-12, 'p']];

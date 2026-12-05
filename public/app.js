@@ -3484,7 +3484,7 @@
   }
 
   // ---------- settings sheet (desktop app)
-  var sheet = null;
+  var sheet = null, sheetOpener = null;   // sheetOpener: what had focus when the sheet opened; it gets focus back on close
   function renderSettings(st, note) {
     $('#setModel').value = st.model;
     $('#setEffort').value = st.effort;
@@ -3506,9 +3506,24 @@
   }
   function openSettings(note) {
     if (!desktop) return;
+    if (sheet.hidden) sheetOpener = document.activeElement !== document.body ? document.activeElement : null;
     desktop.getSettings().then(function (st) { renderSettings(st, note); showKeyTest(null); sheet.hidden = false; $('#setKey').focus(); }).catch(function (e) { toast(e.message); });
   }
-  function closeSettings() { sheet.hidden = true; }
+  function closeSettings() {
+    if (sheet.hidden) return;
+    sheet.hidden = true;
+    var back = sheetOpener && document.contains(sheetOpener) && sheetOpener.getClientRects().length ? sheetOpener : els.settingsBtn;
+    sheetOpener = null;
+    if (back && !back.hidden) back.focus();
+  }
+  // Tab and Shift+Tab go round the sheet's own controls while it is open (public/focustrap.js), as in a real dialog
+  function trapTab(e) {
+    var list = [].slice.call(sheet.querySelectorAll('a[href], button, input, select, textarea, [tabindex]'))
+      .filter(function (el) { return !el.disabled && el.tabIndex >= 0 && el.getClientRects().length; });
+    var i = FocusTrap.nextFocus(list.length, list.indexOf(document.activeElement), e.shiftKey);
+    e.preventDefault();
+    if (i >= 0) list[i].focus();
+  }
   function saveSettings() {
     var patch = { model: $('#setModel').value, effort: $('#setEffort').value, liveFast: $('#setLive').value === '1', fastFirst: $('#setFast').checked, showThinking: $('#setThinking').checked };
     // these two live in this window, not in the config file
@@ -3564,6 +3579,7 @@
     });
     document.addEventListener('keydown', function (e) {
       if (e.key === 'Escape' && !sheet.hidden) closeSettings();
+      if (e.key === 'Tab' && !sheet.hidden && !e.metaKey && !e.ctrlKey && !e.altKey) trapTab(e);
       if (e.metaKey && e.key === ',') { e.preventDefault(); if (sheet.hidden) openSettings(null); }
     });
     desktop.getSettings().then(function (st) { if (!st.hasKey) { state.noKey = true; renderPaper(); openSettings('Add your Anthropic API key to read circuits.'); } }).catch(function () {});

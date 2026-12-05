@@ -139,11 +139,11 @@ const ledLoop = (value) => run({
   wires: [w('V1.1', 'R1.1'), w('R1.2', 'D1.1'), w('D1.2', 'G.1'), w('V1.2', 'G.1')],
 });
 
-for (const [value, vf] of [['blue', 3.0], ['white', 3.0], ['3.3V', 3.0], ['red', 1.8]]) {
+for (const [value, vf] of [['blue', 3.0], ['white', 3.0], ['3.3V', 3.3], ['red', 1.8]]) {
   test(`${value} LED on 9 V and 330 ohm conducts about (9 - Vf)/330`, () => {
     const r = ledLoop(value);
     assert.ok(r.ok);
-    // expected: (9 - 3.0) / 330 = 18 mA for the 3 V LEDs; red (9 - 1.8) / 330 = 22 mA is the guard
+    // expected: (9 - 3.0) / 330 = 18 mA for blue and white (3.3V: (9 - 3.3) / 330 = 17 mA); red (9 - 1.8) / 330 = 22 mA is the guard
     const i = r.parts.R1.i;
     if (vf === 1.8) assert.ok(i > 0.020 && i < 0.023, 'red LED current ' + i);
     else assert.ok(i > 0.015 && i < 0.025, `${value} LED current ${i}`);

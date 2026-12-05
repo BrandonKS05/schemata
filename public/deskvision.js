@@ -232,7 +232,89 @@
     return { dx: dx, dy: dy, mag: mag, dir: dir };
   }
 
-  var DeskVision = { toGray: toGray, light: light, sharpness: sharpness, features: features, track: track, motion: motion };
+  // ---- the room mesh (#146) ---------------------------------------------------------------------------------------
+
+  // Delaunay triangulation (Bowyer-Watson) of [{x, y}] -> [[i, j, k], ...] as indices into `points`, counter-clockwise.
+  // Repeated points are used once (the first); fewer than 3 distinct points, or all on one line, give [].
+  function delaunay(points) {
+    var pts = [], idx = [], seen = {};
+    (points || []).forEach(function (p, i) {
+      if (!p || !isFinite(p.x) || !isFinite(p.y)) return;
+      var key = p.x + ',' + p.y;
+      if (seen[key]) return;
+      seen[key] = true; pts.push([p.x, p.y]); idx.push(i);
+    });
+    var n = pts.length;
+    if (n < 3) return [];
+    var minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+    pts.forEach(function (p) { minX = Math.min(minX, p[0]); maxX = Math.max(maxX, p[0]); minY = Math.min(minY, p[1]); maxY = Math.max(maxY, p[1]); });
+    var span = Math.max(maxX - minX, maxY - minY) || 1, mx = (minX + maxX) / 2, my = (minY + maxY) / 2, M = 64 * span;
+    // the super-triangle's corners, far outside every point
+    pts.push([mx - M, my - M], [mx + M, my - M], [mx, my + M]);
+    var tris = [];
+    function addTri(a, b, c) {
+      var A = pts[a], B = pts[b], C = pts[c];
+      var d = 2 * (A[0] * (B[1] - C[1]) + B[0] * (C[1] - A[1]) + C[0] * (A[1] - B[1]));
+      if (d === 0) return;
+      if (d < 0) { var t = b; b = c; c = t; B = pts[b]; C = pts[c]; d = -d; }   // counter-clockwise
+      var a2 = A[0] * A[0] + A[1] * A[1], b2 = B[0] * B[0] + B[1] * B[1], c2 = C[0] * C[0] + C[1] * C[1];
+      var ux = (a2 * (B[1] - C[1]) + b2 * (C[1] - A[1]) + c2 * (A[1] - B[1])) / d;
+      var uy = (a2 * (C[0] - B[0]) + b2 * (A[0] - C[0]) + c2 * (B[0] - A[0])) / d;
+      tris.push({ a: a, b: b, c: c, x: ux, y: uy, r2: (A[0] - ux) * (A[0] - ux) + (A[1] - uy) * (A[1] - uy) });
+    }
+    addTri(n, n + 1, n + 2);
+    for (var i = 0; i < n; i++) {
+      var px = pts[i][0], py = pts[i][1], edges = {}, keep = [];
+      for (var t = 0; t < tris.length; t++) {
+        var T = tris[t], ddx = px - T.x, ddy = py - T.y;
+        if (ddx * ddx + ddy * ddy < T.r2 * (1 - 1e-12)) {   // inside the circumcircle: this triangle goes
+          [[T.a, T.b], [T.b, T.c], [T.c, T.a]].forEach(function (e) {
+            var k = e[0] < e[1] ? e[0] + ':' + e[1] : e[1] + ':' + e[0];
+            if (edges[k]) edges[k].n++; else edges[k] = { n: 1, a: e[0], b: e[1] };
+          });
+        } else keep.push(T);
+      }
+      tris = keep;
+      for (var k in edges) if (edges[k].n === 1) addTri(edges[k].a, edges[k].b, i);
+    }
+    var out = [];
+    tris.forEach(function (T) { if (T.a < n && T.b < n && T.c < n) out.push([idx[T.a], idx[T.b], idx[T.c]]); });
+    return out;
+  }
+
+  // The mesh that grows as the room is scanned: at most one vertex per `cell` x `cell` square of the frame (a newer
+  // point replaces the cell's vertex), at most maxVertices (the oldest go first), and every cell a point ever fell
+  // in stays visited, so what was scanned stays faintly lit.
+  //   add(points, t): points [{x, y}] in frame pixels; t: when (ms)
+  //   snapshot() -> { vertices: [{x, y, t}], triangles: delaunay(vertices), coverage: 0-1 share of cells visited,
+  //                   visited: Uint8Array(cols x rows), cols, rows }
+  function createMesh(opts) {
+    opts = opts || {};
+    var w = opts.w || 320, h = opts.h || 240, cell = opts.cell || 16, maxV = opts.maxVertices || 600;
+    var cols = Math.ceil(w / cell), rows = Math.ceil(h / cell), visited = new Uint8Array(cols * rows), seen = 0;
+    var byCell = {}, order = 0;
+    function add(points, t) {
+      (points || []).forEach(function (p) {
+        if (!p || !(p.x >= 0 && p.x < w && p.y >= 0 && p.y < h)) return;
+        var c = Math.floor(p.y / cell) * cols + Math.floor(p.x / cell);
+        if (!visited[c]) { visited[c] = 1; seen++; }
+        byCell[c] = { x: p.x, y: p.y, t: t, n: order++ };
+      });
+      var keys = Object.keys(byCell);
+      if (keys.length > maxV) {
+        keys.sort(function (a, b) { return byCell[a].t - byCell[b].t || byCell[a].n - byCell[b].n; });
+        for (var i = 0; i < keys.length - maxV; i++) delete byCell[keys[i]];
+      }
+    }
+    function snapshot() {
+      var vertices = Object.keys(byCell).map(function (k) { return byCell[k]; })
+        .sort(function (a, b) { return a.n - b.n; }).map(function (v) { return { x: v.x, y: v.y, t: v.t }; });
+      return { vertices: vertices, triangles: delaunay(vertices), coverage: seen / visited.length, visited: visited.slice(), cols: cols, rows: rows };
+    }
+    return { add: add, snapshot: snapshot };
+  }
+
+  var DeskVision = { toGray: toGray, light: light, sharpness: sharpness, features: features, track: track, motion: motion, delaunay: delaunay, createMesh: createMesh };
   global.DeskVision = DeskVision;
   if (typeof module !== 'undefined' && module.exports) module.exports = DeskVision;
 })(typeof window !== 'undefined' ? window : globalThis);

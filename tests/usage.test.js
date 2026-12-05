@@ -69,7 +69,7 @@ test('dayKey: the local calendar day, not zero-padded, so a new day starts a new
 
 test('line: a tally in words', () => {
   assert.equal(line(empty('d')), 'nothing yet');
-  assert.equal(line(add(empty('d'), 800, 0.004)), '1 call · 800 tokens · $0.00');
+  assert.equal(line(add(empty('d'), 800, 0.004)), '1 call · 800 tokens · <$0.01');
   assert.equal(line(add(add(empty('d'), 12345, 0.1), 2000, 0.2)), '2 calls · 14k tokens · $0.30');
   assert.equal(line(add(empty('d'), 2500000, null)), '1 call · 2.50M tokens · at least $0.00');
 });
@@ -108,4 +108,24 @@ test('valid: a stored tally is used only when it is a sound one for today; anyth
   assert.throws(() => line({ ...ok, usd: '0.05' }));
   assert.match(line({ ...ok, tokens: undefined }), /undefined tokens/);
   assert.match(line(add({ ...ok, tokens: undefined }, 100, 0.01)), /NaN tokens/);   // and NaN once a reply is added to it
+});
+
+test('line: 999500 tokens and up print as M, never "1000k" (#46)', () => {
+  assert.match(line({ calls: 1, tokens: 999500, usd: 1, priced: true }), /1\.00M tokens/);
+  assert.match(line({ calls: 1, tokens: 999600, usd: 1, priced: true }), /1\.00M tokens/);
+  assert.doesNotMatch(line({ calls: 1, tokens: 999600, usd: 1, priced: true }), /1000k/);
+});
+
+test('line: just under that threshold still prints as k (guard, #46)', () => {
+  assert.match(line({ calls: 1, tokens: 999400, usd: 1, priced: true }), /999k tokens/);
+});
+
+test('line: a real call under half a cent prints "<$0.01", not "$0.00" (#46)', () => {
+  const s = line({ calls: 1, tokens: 1200, usd: 0.004, priced: true });
+  assert.match(s, /<\$0\.01/);
+  assert.doesNotMatch(s, /\$0\.00/);
+});
+
+test('line: zero calls still says "nothing yet" (guard, #46)', () => {
+  assert.equal(line(empty('2026-12-4')), 'nothing yet');
 });

@@ -56,12 +56,13 @@ test('write: when storage is full, the oldest drawings are dropped, never the ne
 });
 
 test('write: if not even one drawing fits, the saved list is left as it was', () => {
-  const s = store();
-  s.setItem(KEY, JSON.stringify([d('kept')]));
-  const tight = store(10);
-  tight.setItem(KEY, '[]');
-  write(tight, [d('too-big')]);
-  assert.equal(tight.raw(KEY), '[]');
+  const kept = JSON.stringify([d('kept')]);
+  const tight = store(kept.length + 50);   // holds the small saved list, but not one oversized drawing
+  write(tight, [d('kept')]);
+  assert.deepEqual(ids(read(tight)), ['kept']);
+  write(tight, [d('too-big', { title: 'x'.repeat(500) }), d('also-big', { title: 'y'.repeat(500) })]);
+  assert.deepEqual(ids(read(tight)), ['kept']);   // not wiped, not replaced
+  assert.equal(tight.raw(KEY), kept);
 });
 
 test('unchanged: a reopened drawing gone back to live with nothing new is not saved again', () => {

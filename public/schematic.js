@@ -310,13 +310,23 @@
     var used = Object.create(null);      // id -> { pin: true }
     var counts = Object.create(null);    // "id.pin" -> wire ends
     var pinAt = Object.create(null);     // "id.pin" -> { x, y, comp }
+    // ids with their spaces taken out ("R 1" is reached by "R1.1"), for a part no exact id matches; first one wins
+    var bareId = Object.create(null);
+    list.forEach(function (c) { var k = c.id.replace(/\s+/g, '').toLowerCase(); if (!has(bareId, k)) bareId[k] = c; });
+    function partNamed(text) {
+      var k = text.trim().toLowerCase();
+      return k ? (has(byId, k) ? byId[k] : bareId[k.replace(/\s+/g, '')] || null) : null;
+    }
+    // An end is a part id, then optionally "." and a pin. An id may hold a dot itself ("R1.5"), so the longest known id
+    // wins: the whole text first, then the text before each dot from the right, taking the first whose pin resolves
+    // ("R1.5.1" is R1.5 pin 1 even beside an R1).
     function endpoint(ref) {
       if (typeof ref !== 'string') return null;
-      var m = ref.trim().match(/^([^.]+?)(?:\.(.+))?$/);
-      if (!m) return null;
-      var comp = byId[m[1].trim().toLowerCase()];
-      if (!comp) return null;
-      var pin = resolvePin(comp.type, m[2]);
+      var t = ref.trim(), comp = null, pin = null;
+      for (var k = t.length; k > 0 && !pin; k = t.lastIndexOf('.', k - 1)) {
+        comp = partNamed(t.slice(0, k));
+        pin = comp ? resolvePin(comp.type, k < t.length ? t.slice(k + 1).trim() : undefined) : null;
+      }
       if (!pin) return null;
       var local = PINS[comp.type][pin], r = rot(local, comp.rotation);
       return { comp: comp, pin: pin, key: comp.id + '.' + pin, x: comp.x + r.x, y: comp.y + r.y, d: rotDir(local.d, comp.rotation) };

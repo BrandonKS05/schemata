@@ -172,12 +172,22 @@ function innerMessage(err) {
   }
   return text.replace(/[{}\n]+/g, ' ').trim();
 }
+// The API's error type: from the parsed body ({type:'error', error:{type}}), or the bare {type} of an SSE error event.
+function errorType(err) {
+  const b = err && err.error;
+  if (!b || typeof b !== 'object') return (err && err.type) || '';
+  return (b.error && typeof b.error === 'object' && b.error.type) || (b.type !== 'error' && b.type) || err.type || '';
+}
+// An SSE `error` event after the 200 has started: the SDK throws a plain APIError with no status. Overloaded and
+// api_error there mean Claude is busy, like a 529: retried at standard speed, and told as "Claude is busy".
+const midstreamBusy = (err) => err instanceof Anthropic.APIError && err.status == null && !(err instanceof Anthropic.APIConnectionError) &&
+  ['overloaded_error', 'api_error'].includes(errorType(err));
 const sentence = (m) => (m ? m.replace(/[.\s]+$/, '') + '.' : '');
 // A failed API call -> { status, error, code }: one plain sentence for the page, and a snake_case code the page acts on.
 // Only a 401 is a key problem (bad_key): the app opens Settings on that code alone.
 function apiFailure(err) {
   const inner = innerMessage(err);
-  const type = err.error && err.error.error && err.error.error.type || err.type || '';
+  const type = errorType(err);
   if (err instanceof Anthropic.APIConnectionTimeoutError) return { status: 504, code: 'timeout', error: 'The request timed out: the read took too long. Try again.' };
   if (err instanceof Anthropic.APIConnectionError) return { status: 502, code: 'network', error: 'Could not reach the Anthropic API. Check the network and try again.' };
   const status = err.status;
@@ -186,7 +196,7 @@ function apiFailure(err) {
   if (status === 404) return { status: 404, code: 'model_not_found', error: 'The model was not found. Check the model name in Settings.' };
   if (status === 413) return { status: 413, code: 'request_too_large', error: 'The request is too large. Try a smaller photo.' };
   if (status === 429) return { status: 429, code: 'rate_limited', error: 'Rate limited: too many reads at once. Wait a moment and try again.' };
-  if (status === 529 || type === 'overloaded_error') return { status: 529, code: 'overloaded', error: 'Claude is busy right now. Try again in a moment.' };
+  if (status === 529 || type === 'overloaded_error' || midstreamBusy(err)) return { status: 529, code: 'overloaded', error: 'Claude is busy right now. Try again in a moment.' };
   if (/credit balance/i.test(inner)) return { status: 402, code: 'no_credit', error: 'The account is out of credit. Add credit under Plans & Billing in the Anthropic Console.' };
   if (/\bimage\b.*(exceeds|too large|maximum)/i.test(inner)) return { status: 413, code: 'image_too_large', error: IMAGE_TOO_LARGE };
   if (status === 400) return { status: 400, code: 'bad_request', error: sentence('The request was refused: ' + (inner || 'no reason given')) };
@@ -302,7 +312,7 @@ module.exports = async (req, res) => {
     // rather than wait or give up. `restart` tells the app to drop what the failed request had streamed.
     return run(p).catch((err) => {
       const retry = err instanceof Anthropic.RateLimitError || err instanceof Anthropic.APIConnectionError ||
-        (err instanceof Anthropic.BadRequestError && /speed|fast/i.test(err.message)) || (err instanceof Anthropic.APIError && err.status >= 500);
+        (err instanceof Anthropic.BadRequestError && /speed|fast/i.test(err.message)) || (err instanceof Anthropic.APIError && err.status >= 500) || midstreamBusy(err);
       if (!p.speed || !retry) throw err;
       const { speed, ...rest } = p;
       taps = streaming ? { strings: taps.strings.map((f) => ({ field: f.field, tap: new JsonStringTap(f.field) })), components: taps.components && new JsonArrayTap('components'), wires: new JsonArrayTap('wires'), labels: new JsonArrayTap('labels') } : null;

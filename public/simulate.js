@@ -359,6 +359,23 @@
     return seen;
   }
 
+  // When there is no DC solution, the two common reasons by name: a voltage source (a battery, a supply, or a part
+  // treated as 0 V such as an ammeter or a closed switch) whose two ends are on the same net, or two of them across
+  // the same pair of nets. Either leaves the equations with no single answer. '' when neither is the cause.
+  function whyNoSolution(els) {
+    var vs = els.filter(function (e) { return e.kind === 'V'; });
+    var shorted = vs.filter(function (e) { return e.nodes[0] === e.nodes[1]; }).map(function (e) { return e.id; });
+    if (shorted.length) return shorted.join(', ') + (shorted.length > 1 ? ' are' : ' is') + ' shorted: both ends are wired to the same point, so the simulation has no answer.';
+    var byPair = {}, pairs = [];
+    vs.forEach(function (e) {
+      var key = Math.min(e.nodes[0], e.nodes[1]) + ',' + Math.max(e.nodes[0], e.nodes[1]);
+      if (byPair[key]) { if (byPair[key].length === 1) pairs.push(byPair[key]); byPair[key].push(e.id); } else byPair[key] = [e.id];
+    });
+    if (pairs.length) return pairs.map(function (p) { return p.slice(0, -1).join(', ') + ' and ' + p[p.length - 1]; }).join('; ') +
+      ' are in parallel: sources across the same two points fight each other, so the simulation has no answer.';
+    return '';
+  }
+
   // ---- solve: the DC operating point and everything the overlay needs
   function solve(drawn, opts) {
     var net = build(drawn, opts), warnings = [];
@@ -386,7 +403,7 @@
       if (!moved) break;
       sol = operatingPoint();
     }
-    if (!sol) return { ok: false, error: 'The solver could not find a DC operating point for this circuit.', assumptions: net.assumptions };
+    if (!sol) return { ok: false, error: whyNoSolution(net.els) || 'The solver could not find a DC operating point for this circuit.', assumptions: net.assumptions };
     var V = sol.V, live = connected(net);
     var nets = net.nets.map(function (n, i) { return { name: n.name, v: V[i], floating: !live[i], pins: n.pins }; });
 

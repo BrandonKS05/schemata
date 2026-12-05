@@ -156,7 +156,6 @@
     g.drawImage(source, 0, 0, w, h);
     return { dataUrl: c.toDataURL('image/jpeg', quality || 0.86), width: w, height: h };
   }
-  function ago(t) { var s = Math.round((Date.now() - t) / 1000); return s < 5 ? 'just now' : s < 60 ? s + ' s ago' : Math.round(s / 60) + ' min ago'; }
 
   // ---------- Desk View: the only video source
   // The app captures the Desk View app's window (Chromium window capture, picked by the main process; the
@@ -2507,7 +2506,8 @@
     if (!state.circuit || !comps().length) { els.meta.textContent = state.live ? 'Nothing read yet' : 'Live reading is paused'; return; }
     var n = comps().filter(function (c) { return !isNet(c); }).length;
     var unsure = comps().filter(function (c) { return c.unclear; }).length;   // parts the model could not read for sure: a click goes to the next
-    var html = escapeHtml(n + ' part' + (n === 1 ? '' : 's') + ' · ' + wires().length + ' wires · read ' + ago(state.readAt)) +
+    var readAgo = TimeAgo.ago(Date.now(), state.readAt);   // "" when there is no reading time: then no "read …" at all
+    var html = escapeHtml(n + ' part' + (n === 1 ? '' : 's') + ' · ' + wires().length + ' wires' + (readAgo ? ' · read ' + readAgo : '')) +
       (unsure ? ' · <button class="to-check" type="button" title="Show the next part to check">' + unsure + ' to check</button>' : '') + (state.frozen ? ' · editing' : '');
     if (els.meta.innerHTML !== html) els.meta.innerHTML = html;   // unchanged, the button stays put under the pointer
     checksFollow();

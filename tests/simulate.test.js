@@ -98,3 +98,37 @@ test('op-amp clips at the supply rails it is wired to', () => {
   assert.ok(high.warnings.some(x => /U1 is saturated/.test(x)));
   near(netV(run(amp('-3 V')), 'U1.out'), -12, 1e-6, 'clipped low');
 });
+
+// ---- shorted and parallel sources name the parts (#66) ----
+test('a battery whose two pins are joined is reported as shorted, by name', () => {
+  const r = run({
+    components: [c('V1', 'battery', 10, 30, '9 V', 90), c('G', 'ground', 30, 50)],
+    wires: [w('V1.1', 'V1.2'), w('V1.2', 'G.1')],
+  });
+  assert.equal(r.ok, false);
+  assert.match(r.error, /V1/);
+  assert.match(r.error, /short/i);
+  assert.doesNotMatch(r.error, /could not find a DC operating point/);
+});
+
+test('two batteries across the same pair of nets are reported as in parallel, by name', () => {
+  const r = run({
+    components: [c('V1', 'battery', 10, 30, '9 V', 90), c('V2', 'battery', 20, 30, '5 V', 90), c('R1', 'resistor', 40, 10, '1k'), c('G', 'ground', 30, 50)],
+    wires: [w('V1.1', 'V2.1'), w('V1.1', 'R1.1'), w('V1.2', 'V2.2'), w('V1.2', 'G.1'), w('R1.2', 'G.1')],
+  });
+  assert.equal(r.ok, false);
+  assert.match(r.error, /V1/);
+  assert.match(r.error, /V2/);
+  assert.match(r.error, /parallel/i);
+  assert.doesNotMatch(r.error, /could not find a DC operating point/);
+});
+
+test('other failures keep the generic message', () => {
+  // three sources in a triangle: no source is shorted and no pair is in parallel, yet the loop has no DC solution
+  const r = run({
+    components: [c('V1', 'battery', 10, 30, '9 V', 90), c('V2', 'battery', 20, 30, '5 V', 90), c('V3', 'battery', 30, 30, '1 V', 90), c('G', 'ground', 30, 50)],
+    wires: [w('V1.2', 'V2.1'), w('V2.2', 'V3.1'), w('V3.2', 'V1.1'), w('V1.1', 'G.1')],
+  });
+  assert.equal(r.ok, false);
+  assert.match(r.error, /could not find a DC operating point/);
+});

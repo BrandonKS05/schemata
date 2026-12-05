@@ -221,9 +221,19 @@ module.exports = async (req, res) => {
   const client = new Anthropic();
   const started = Date.now();
   let taps = null, wroteStatus = false;
-  const emit = (ev) => { if (streaming && !res.writableEnded) res.write(JSON.stringify(ev) + '\n'); };
+  // The client went away (the page closed, the read was cancelled): abort the call in flight, start no retry and write
+  // nothing more. A 'close' after the response has ended is the normal end and changes nothing.
+  let gone = false, inFlight = null;
+  if (typeof res.on === 'function') res.on('close', () => {
+    if (res.writableEnded) return;
+    gone = true;
+    if (inFlight) { try { inFlight.abort(); } catch {} }
+  });
+  const left = () => Object.assign(new Error('The client disconnected.'), { clientGone: true });
+  const emit = (ev) => { if (streaming && !gone && !res.writableEnded) res.write(JSON.stringify(ev) + '\n'); };
   // Replies either as one JSON body or, when streaming, as the final event of the stream.
   const finish = (status, out) => {
+    if (gone) { if (!res.writableEnded) res.end(); return; }
     if (!streaming) return send(res, status, out);
     emit(status === 200 ? { type: 'done', ...out } : { type: 'error', status, error: out.error });
     res.end();
@@ -248,8 +258,10 @@ module.exports = async (req, res) => {
     taps = streaming ? { strings, components: want === 'describe' ? null : new JsonArrayTap('components'), wires: new JsonArrayTap('wires'), labels: new JsonArrayTap('labels') } : null;
     const p = params(withSchema);
     const run = (body) => {
+      if (gone) return Promise.reject(left());
       emit({ type: 'status', phase: 'thinking', model: body.model, speed: body.speed || 'standard' });
       const stream = client.beta.messages.stream(body, body.speed ? { maxRetries: 0 } : undefined);
+      inFlight = stream;
       if (streaming) {
         stream.on('text', onText);
         stream.on('thinking', (delta) => { if (delta) emit({ type: 'thinking', delta }); });
@@ -261,7 +273,7 @@ module.exports = async (req, res) => {
     return run(p).catch((err) => {
       const retry = err instanceof Anthropic.RateLimitError || err instanceof Anthropic.APIConnectionError ||
         (err instanceof Anthropic.BadRequestError && /speed|fast/i.test(err.message)) || (err instanceof Anthropic.APIError && err.status >= 500);
-      if (!p.speed || !retry) throw err;
+      if (!p.speed || !retry || gone) throw err;
       const { speed, ...rest } = p;
       taps = streaming ? { strings: taps.strings.map((f) => ({ field: f.field, tap: new JsonStringTap(f.field) })), components: taps.components && new JsonArrayTap('components'), wires: new JsonArrayTap('wires'), labels: new JsonArrayTap('labels') } : null;
       wroteStatus = false;
@@ -301,7 +313,7 @@ module.exports = async (req, res) => {
         message = await request(true);
       } catch (err) {
         // The API caps the size of the grammar it compiles from a schema; fall back to plain JSON text.
-        if (err instanceof Anthropic.BadRequestError && /grammar/i.test(err.message)) {
+        if (err instanceof Anthropic.BadRequestError && /grammar/i.test(err.message) && !gone) {
           console.warn('Structured output schema rejected; using plain JSON output from now on.');
           schemaSupported = false;
           message = await request(false);

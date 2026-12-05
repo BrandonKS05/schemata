@@ -10,6 +10,8 @@ const { RESULT_SCHEMA, CIRCUIT_SCHEMA, FIRST_READ_SCHEMA, DESCRIBE_SCHEMA, CHAT_
 const { SYSTEM_PROMPT, userPrompt } = require('../lib/prompt');
 const { cleanComponent } = require('../lib/values');
 const { normalize, extractJson, parseImage, readBody, asArray, asString, normComponent, isWire, isObject } = require('../lib/normalize');
+// what a reply to the notes or the conversation says when max_tokens cut it off (#245)
+const CUT_OFF = 'The answer was cut off. Ask for a shorter one.';
 
 // Read per request so the desktop app's settings panel can change them while running.
 const model = () => process.env.CLAUDE_MODEL || 'claude-opus-5-5';
@@ -292,6 +294,30 @@ module.exports = async (req, res) => {
       ],
     }],
   });
+  // A reply cut off by max_tokens (#245) is kept as far as it is whole, read with the same taps the live stream uses:
+  // the notes or the conversation keep the text written so far; a drawing keeps its complete parts, wires and labels.
+  // Each is a success marked truncated, with a note saying so. A drawing cut off before any whole part is the old 502.
+  const usageOf = (message) => message.usage && {
+    input: message.usage.input_tokens,
+    output: message.usage.output_tokens,
+    cache_read: message.usage.cache_read_input_tokens || 0,
+    cache_write: message.usage.cache_creation_input_tokens || 0,
+    speed: message.usage.speed || 'standard',
+  };
+  let cutMessage = null;
+  const finishCutOff = (text) => {
+    const message = cutMessage, meta = { truncated: true, model: message.model, ms: Date.now() - started, usage: usageOf(message) };
+    const field = (name) => (new JsonStringTap(name).feed(text) || '').trim();
+    if (want === 'chat') return finish(200, { reply: field('reply'), changed: false, result: null, note: CUT_OFF, ...meta });
+    if (want === 'describe') return finish(200, { description: field('description'), question: field('question'), answer: field('answer'), note: CUT_OFF, ...meta });
+    const components = new JsonArrayTap('components').feed(text).map((c) => (lean && isObject(c) ? { x: 50, y: 50, notes: '', ...c } : c)).filter((c) => normComponent(c));
+    if (!components.length) return finish(502, { error: 'The analysis was cut off before it finished. Try a closer shot of a smaller part of the circuit.' });
+    const wires = new JsonArrayTap('wires').feed(text).filter(isWire).map((w) => (lean ? { via: [], ...w } : w));
+    const labels = new JsonArrayTap('labels').feed(text).filter(isObject);
+    const result = normalize({ kind: field('kind') || 'schematic', title: field('title'), circuit: { components, wires, labels } });
+    const n = result.circuit.components.length;
+    return finish(200, { result, note: 'The read was cut off after ' + n + ' part' + (n === 1 ? '' : 's') + ': some parts or wires may be missing. Try a closer shot of a smaller part of the circuit.', served_by_fallback: false, ...meta });
+  };
   try {
     let message;
     if (!schemaSupported) {
@@ -315,20 +341,12 @@ module.exports = async (req, res) => {
       const detail = message.stop_details && message.stop_details.explanation;
       return finish(422, { error: `The model declined to analyze this image.${detail ? ' ' + detail : ''}` });
     }
-    if (message.stop_reason === 'max_tokens') {
-      return finish(502, { error: 'The analysis was cut off before it finished. Try a closer shot of a smaller part of the circuit.' });
-    }
     const text = message.content.filter((b) => b.type === 'text').map((b) => b.text).join('').trim();
+    if (message.stop_reason === 'max_tokens') { cutMessage = message; return finishCutOff(text); }
     const result = extractJson(text);
     if (!result) return finish(502, { error: 'The model returned something that was not valid JSON. Try again.' });
     const iterations = (message.usage && message.usage.iterations) || [];
-    const usage = message.usage && {
-      input: message.usage.input_tokens,
-      output: message.usage.output_tokens,
-      cache_read: message.usage.cache_read_input_tokens || 0,
-      cache_write: message.usage.cache_creation_input_tokens || 0,
-      speed: message.usage.speed || 'standard',
-    };
+    const usage = usageOf(message);
     if (want === 'describe') return finish(200, { description: asString(result.description).trim(), question: asString(result.question).trim(), answer: asString(result.answer).trim(), model: message.model, ms: Date.now() - started, usage });
     if (want === 'chat') {
       const changed = result.changed === true && result.circuit && Array.isArray(result.circuit.components) && result.circuit.components.length > 0;

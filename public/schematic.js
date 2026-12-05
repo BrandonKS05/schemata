@@ -316,13 +316,25 @@
     function find(k) { while (parent[k] !== k) { parent[k] = parent[parent[k]]; k = parent[k]; } return k; }
     function union(a, b) { parent[a] = parent[a] || a; parent[b] = parent[b] || b; parent[find(a)] = find(b); }
     wireEnds.forEach(function (pair) { union(pair[0].key, pair[1].key); });
+    // points that say "connected" by name are one net, as on any schematic: every ground symbol, and supplies,
+    // terminals and net labels with the same name (spacing and case aside), whichever symbol draws them
+    var byName = {}, ground = null;
+    list.forEach(function (c) {
+      var k = c.id + '.1';
+      if (!pinAt[k]) return;   // no wire reaches it: it is on no net
+      if (c.type === 'ground') { if (ground) union(k, ground); else ground = k; return; }
+      if (!/^(node|terminal|supply|supply_bar|supply_circle|supply_arrow)$/.test(c.type)) return;
+      var name = String(c.value == null ? '' : c.value).trim().toLowerCase();
+      if (!name) return;
+      if (byName[name]) union(k, byName[name]); else byName[name] = k;
+    });
     var groups = {};
     Object.keys(parent).forEach(function (k) { var r = find(k); (groups[r] = groups[r] || []).push(pinAt[k]); });
     var nets = [], n = 0;
     Object.keys(groups).forEach(function (r) {
       var ends = groups[r], name = '';
       ends.forEach(function (e) { if (!name && e.comp.type === 'ground') name = 'GND'; });
-      ends.forEach(function (e) { if (!name && (e.comp.type === 'node' || e.comp.type === 'terminal' || /^supply/.test(e.comp.type)) && e.comp.value) name = e.comp.value; });
+      ends.forEach(function (e) { if (!name && (e.comp.type === 'node' || e.comp.type === 'terminal' || /^supply/.test(e.comp.type)) && String(e.comp.value || '').trim()) name = String(e.comp.value).trim(); });
       if (!name) name = 'N' + (++n);
       var pins = ends.filter(function (e) { return e.comp.type !== 'junction' && e.comp.type !== 'node'; }).map(function (e) { return e.key; }).sort();
       if (pins.length) nets.push({ name: name, pins: pins });

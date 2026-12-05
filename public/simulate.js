@@ -68,13 +68,16 @@
     function find(k) { if (parent[k] == null) parent[k] = k; while (parent[k] !== k) { parent[k] = parent[parent[k]]; k = parent[k]; } return k; }
     function union(a, b) { parent[find(a)] = find(b); }
     conns.forEach(function (c) { union(c.from, c.to); });
-    // named points with the same name are the same net, as on any schematic
+    // named points with the same name are the same net, as on any schematic: net labels, terminals and supplies of any
+    // symbol, spacing and case aside (Schematic.render's net list joins them the same way)
     var byName = {};
     parts.forEach(function (p) {
-      if (p.type !== 'node' || !p.value) return;
-      var k = p.id + '.1', n = String(p.value).trim().toLowerCase();
+      if (!/^(node|terminal|supply|supply_bar|supply_circle|supply_arrow)$/.test(p.type)) return;
+      var k = p.id + '.1', n = String(p.value == null ? '' : p.value).trim().toLowerCase();
+      if (!n) return;
       if (byName[n]) union(k, byName[n]); else byName[n] = k;
     });
+    var railOn = {};   // net -> the rail that drives it
     var groundRoots = {};
     parts.forEach(function (p) { if (p.type === 'ground') groundRoots[find(p.id + '.1')] = true; });
 
@@ -158,6 +161,17 @@
             v = /\b(vee|vss|v-|vneg)\b|^-/i.test(String(p.value).trim()) ? -5 : 5;
             assumptions.push(p.id + ': rail “' + (p.value || p.id) + '” taken as ' + format(v, 'V'));
           }
+          // one rail drives a net: more symbols of the same rail are the same point, not sources in parallel
+          var first = railOn[a];
+          if (first && a !== 0) {
+            if (Math.abs(first.v - v) > 1e-9 * Math.max(1, Math.abs(v))) {
+              assumptions.push(p.id + ': rail “' + String(p.value).trim() + '” shares a net with ' + first.id + ' (“' + first.name + '”) but its value differs (' +
+                format(v, 'V') + ' vs ' + format(first.v, 'V') + '); ' + first.id + '’s ' + format(first.v, 'V') + ' is used');
+            }
+            els.push({ kind: 'rail', id: p.id, nodes: [a, 0], pins: ['1'], of: first.id });
+            break;
+          }
+          railOn[a] = { id: p.id, v: v, name: String(p.value).trim() };
           els.push({ kind: 'V', id: p.id, nodes: [a, 0], v: v, pins: ['1'], source: true, rail: true });
           break;
         }
@@ -530,6 +544,7 @@
         case 'C': lines.push(ref('C', e.id) + ' ' + nn(n[0]) + ' ' + nn(n[1]) + ' ' + spiceNum(e.c)); break;
         case 'meter': lines.push('* ' + e.id + ': voltmeter across ' + nn(n[0]) + ' and ' + nn(n[1]) + ' (print V(' + nn(n[0]) + ',' + nn(n[1]) + '))'); break;
         case 'open': lines.push('* ' + e.id + ': open switch between ' + nn(n[0]) + ' and ' + nn(n[1])); break;
+        case 'rail': lines.push('* ' + e.id + ': the same rail as ' + e.of + ' (node ' + nn(n[0]) + ')'); break;
         case 'I': lines.push(ref('I', e.id) + ' ' + nn(n[0]) + ' ' + nn(n[1]) + ' DC ' + spiceNum(e.i)); break;
         case 'V':
           if (e.l) lines.push(ref('L', e.id) + ' ' + nn(n[0]) + ' ' + nn(n[1]) + ' ' + spiceNum(e.l));

@@ -1,5 +1,5 @@
 /* Schemata - what the Settings sheet's Save, Remove key and Test key do when they fail (#227; tests/settingsactions.test.js).
-   SettingsActions.plain(err): the failure in plain words. Electron's "Error invoking remote method '<channel>': Error: "
+   SettingsActions.plain(err, action): the failure in plain words (action 'load': reading the settings, not saving). Electron's "Error invoking remote method '<channel>': Error: "
      prefix goes; a file-permission error (EACCES, EPERM, EROFS) says the settings file couldn't be written; a network
      failure (fetch failed, ENOTFOUND, ECONNREFUSED, ...) says Anthropic couldn't be reached; anything else is kept as it
      is. Never empty.
@@ -18,8 +18,10 @@
     if (typeof err.message === 'string') return err.message;
     return '';
   }
-  function plain(err) {
+  // action: 'load' when the settings were being read (the sheet opening); otherwise a save, remove or test.
+  function plain(err, action) {
     var m = messageOf(err).trim().replace(IPC, '').replace(/^(Error:\s*)+/, '').trim();
+    if (action === 'load' && /\b(EACCES|EPERM|EROFS)\b/.test(m)) return 'Couldn’t read your settings. Schemata doesn’t have permission to open its settings file.';
     if (/\b(EACCES|EPERM|EROFS)\b/.test(m)) return 'Couldn’t save your settings. Schemata doesn’t have permission to write its settings file.';
     if (/\bENOSPC\b/.test(m)) return 'Couldn’t save your settings. The disk is full.';
     if (/fetch failed|\bENOTFOUND\b|\bECONN\w+|\bETIMEDOUT\b|\bEAI_AGAIN\b|\bENETUNREACH\b|network/i.test(m)) return 'Couldn’t reach Anthropic. Check the internet connection and try again.';

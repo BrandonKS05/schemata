@@ -2598,7 +2598,8 @@
         if (opts.chat) { if (turn) { turn.a = msg; turn.error = true; turn.pending = false; renderChat(); } }
         else if (opts.live) { LV.failedAt = Date.now(); els.meta.textContent = 'Last read failed: ' + msg; keepMeta = true; }
         else showError(msg);
-        if (desktop && /ANTHROPIC_API_KEY|API key/.test(msg)) { setLive(false); openSettings('Add your Anthropic API key to read circuits.'); }
+        // only a refused key (bad_key) or a missing one (no_key) opens Settings, from the server's code, not from the wording
+        if (desktop && err && (err.code === 'bad_key' || err.code === 'no_key')) { setLive(false); openSettings('Add your Anthropic API key to read circuits.'); }
       })
       .then(function () {
         clearTimeout(timer);
@@ -2634,7 +2635,7 @@
     return fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), signal: signal })
       .then(function (res) {
         if (!res.ok || !res.body || !/ndjson/.test(res.headers.get('content-type') || '')) {
-          return res.json().catch(function () { return null; }).then(function (json) { throw new Error((json && json.error) || ('Request failed (' + res.status + ')')); });
+          return res.json().catch(function () { return null; }).then(function (json) { var e = new Error((json && json.error) || ('Request failed (' + res.status + ')')); e.code = json && json.code; throw e; });
         }
         var reader = res.body.getReader(), dec = new TextDecoder(), buf = '', last = null;
         function take(line) {
@@ -2653,7 +2654,7 @@
         }
         return pump().then(function () {
           if (!last) throw new Error('The connection closed before the reply finished. Try again.');
-          if (last.type === 'error') throw new Error(last.error || 'Request failed');
+          if (last.type === 'error') { var e = new Error(last.error || 'Request failed'); e.code = last.code; throw e; }
           addUsage(last.usage, last.model);
           return last;
         });
@@ -3888,7 +3889,7 @@
   function openSettings(note) {
     if (!desktop) return;
     if (sheet.hidden) sheetOpener = document.activeElement !== document.body ? document.activeElement : null;
-    desktop.getSettings().then(function (st) { renderSettings(st, note); showKeyTest(null); $('#setAlert').hidden = true; sheet.hidden = false; $('#setKey').focus(); }).catch(function (e) { toast(SettingsActions.plain(e)); });
+    desktop.getSettings().then(function (st) { renderSettings(st, note); showKeyTest(null); $('#setAlert').hidden = true; sheet.hidden = false; $('#setKey').focus(); }).catch(function (e) { toast(SettingsActions.plain(e, 'load')); });
   }
   function closeSettings() {
     if (sheet.hidden) return;
@@ -3953,7 +3954,10 @@
     sheet = $('#settingsSheet');
     SET.actions = SettingsActions.create({   // public/settingsactions.js: failures in plain words, in the sheet (#227)
       api: desktop,
-      show: function (m) { var a = $('#setAlert'); a.textContent = m || ''; a.hidden = !m; },
+      show: function (m) {   // cleared, then set on the next frame: the same failure twice is read out twice
+        var a = $('#setAlert'); a.textContent = ''; a.hidden = !m;
+        if (m) requestAnimationFrame(function () { a.textContent = m; });
+      },
       render: function (st) { if (!SET.keepForm) renderSettings(st, null); },
     });
     els.settingsBtn.hidden = false;

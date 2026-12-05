@@ -154,6 +154,57 @@ class JsonStringTap {
   }
 }
 
+const IMAGE_TOO_LARGE = 'The image is too large: keep the photo under 5 MB.';
+// The API's own words for a failure: the inner error.message, whether the SDK parsed the body (err.error) or only kept
+// the text ("500 {"type":"error","error":{...}}"); never the JSON around it or the status number in front.
+function innerMessage(err) {
+  const body = err && err.error;
+  if (body && typeof body === 'object') {
+    const m = body.error && typeof body.error === 'object' ? body.error.message : body.message;
+    if (typeof m === 'string' && m.trim()) return m.trim();
+  }
+  let text = String((err && err.message) || '').replace(/^\s*\d{3}\s+/, '').trim();
+  const j = text.indexOf('{');
+  if (j >= 0) {
+    try {
+      const o = JSON.parse(text.slice(j));
+      const m = o && (o.error && typeof o.error === 'object' ? o.error.message : o.message);
+      if (typeof m === 'string') text = m.trim();
+    } catch {}
+  }
+  return text.replace(/[{}\n]+/g, ' ').trim();
+}
+// The API's error type: from the parsed body ({type:'error', error:{type}}), or the bare {type} of an SSE error event.
+function errorType(err) {
+  const b = err && err.error;
+  if (!b || typeof b !== 'object') return (err && err.type) || '';
+  return (b.error && typeof b.error === 'object' && b.error.type) || (b.type !== 'error' && b.type) || err.type || '';
+}
+// An SSE `error` event after the 200 has started: the SDK throws a plain APIError with no status. Overloaded and
+// api_error there mean Claude is busy, like a 529: retried at standard speed, and told as "Claude is busy".
+const midstreamBusy = (err) => err instanceof Anthropic.APIError && err.status == null && !(err instanceof Anthropic.APIConnectionError) &&
+  ['overloaded_error', 'api_error'].includes(errorType(err));
+const sentence = (m) => (m ? m.replace(/[.\s]+$/, '') + '.' : '');
+// A failed API call -> { status, error, code }: one plain sentence for the page, and a snake_case code the page acts on.
+// Only a 401 is a key problem (bad_key): the app opens Settings on that code alone.
+function apiFailure(err) {
+  const inner = innerMessage(err);
+  const type = errorType(err);
+  if (err instanceof Anthropic.APIConnectionTimeoutError) return { status: 504, code: 'timeout', error: 'The request timed out: the read took too long. Try again.' };
+  if (err instanceof Anthropic.APIConnectionError) return { status: 502, code: 'network', error: 'Could not reach the Anthropic API. Check the network and try again.' };
+  const status = err.status;
+  if (status === 401) return { status: 401, code: 'bad_key', error: 'The API key was rejected. Check it in Settings.' };
+  if (status === 403) return { status: 403, code: 'forbidden', error: 'This account does not have permission to use this model.' };
+  if (status === 404) return { status: 404, code: 'model_not_found', error: 'The model was not found. Check the model name in Settings.' };
+  if (status === 413) return { status: 413, code: 'request_too_large', error: 'The request is too large. Try a smaller photo.' };
+  if (status === 429) return { status: 429, code: 'rate_limited', error: 'Rate limited: too many reads at once. Wait a moment and try again.' };
+  if (status === 529 || type === 'overloaded_error' || midstreamBusy(err)) return { status: 529, code: 'overloaded', error: 'Claude is busy right now. Try again in a moment.' };
+  if (/credit balance/i.test(inner)) return { status: 402, code: 'no_credit', error: 'The account is out of credit. Add credit under Plans & Billing in the Anthropic Console.' };
+  if (/\bimage\b.*(exceeds|too large|maximum)/i.test(inner)) return { status: 413, code: 'image_too_large', error: IMAGE_TOO_LARGE };
+  if (status === 400) return { status: 400, code: 'bad_request', error: sentence('The request was refused: ' + (inner || 'no reason given')) };
+  return { status: 502, code: 'api_error', error: sentence('The Anthropic service had a problem: ' + (inner || 'no reason given')) + ' Try again.' };
+}
+
 function send(res, status, body) {
   res.statusCode = status;
   res.setHeader('Content-Type', 'application/json');
@@ -168,7 +219,8 @@ module.exports = async (req, res) => {
 
   const img = parseImage(body.image);
   if (!img) return send(res, 400, { error: 'image must be a data URL (jpeg, png, webp or gif).' });
-  if (img.data.length * 0.75 > MAX_IMAGE_BYTES) return send(res, 413, { error: 'Image is too large. Keep it under 5 MB.' });
+  // The API's 5 MB image limit counts the base64 text, not the decoded bytes.
+  if (img.data.length > MAX_IMAGE_BYTES) return send(res, 413, { error: IMAGE_TOO_LARGE, code: 'image_too_large' });
   const mode = MODES.has(body.mode) ? body.mode : 'auto';
   const hint = typeof body.hint === 'string' ? body.hint.trim().slice(0, 500) : '';
   const instruction = typeof body.instruction === 'string' ? body.instruction.trim().slice(0, 600) : '';
@@ -217,17 +269,27 @@ module.exports = async (req, res) => {
     return send(res, 200, { result: mock, model: 'mock', mock: true, ms: 1500 });
   }
   if (!process.env.ANTHROPIC_API_KEY) {
-    return send(res, 500, { error: 'ANTHROPIC_API_KEY is not set. Add it to .env.local for local use, or to the Vercel project environment variables.' });
+    return send(res, 500, { error: 'ANTHROPIC_API_KEY is not set. Add it to .env.local for local use, or to the Vercel project environment variables.', code: 'no_key' });
   }
 
   const client = new Anthropic();
   const started = Date.now();
   let taps = null, wroteStatus = false;
-  const emit = (ev) => { if (streaming && !res.writableEnded) res.write(JSON.stringify(ev) + '\n'); };
+  // The client went away (the page closed, the read was cancelled): abort the call in flight, start no retry and write
+  // nothing more. A 'close' after the response has ended is the normal end and changes nothing.
+  let gone = false, inFlight = null;
+  if (typeof res.on === 'function') res.on('close', () => {
+    if (res.writableEnded) return;
+    gone = true;
+    if (inFlight) { try { inFlight.abort(); } catch {} }
+  });
+  const left = () => Object.assign(new Error('The client disconnected.'), { clientGone: true });
+  const emit = (ev) => { if (streaming && !gone && !res.writableEnded) res.write(JSON.stringify(ev) + '\n'); };
   // Replies either as one JSON body or, when streaming, as the final event of the stream.
   const finish = (status, out) => {
+    if (gone) { if (!res.writableEnded) res.end(); return; }
     if (!streaming) return send(res, status, out);
-    emit(status === 200 ? { type: 'done', ...out } : { type: 'error', status, error: out.error });
+    emit(status === 200 ? { type: 'done', ...out } : { type: 'error', status, error: out.error, code: out.code });
     res.end();
   };
   if (streaming) {
@@ -250,8 +312,10 @@ module.exports = async (req, res) => {
     taps = streaming ? { strings, components: want === 'describe' ? null : new JsonArrayTap('components'), wires: new JsonArrayTap('wires'), labels: new JsonArrayTap('labels') } : null;
     const p = params(withSchema);
     const run = (body) => {
+      if (gone) return Promise.reject(left());
       emit({ type: 'status', phase: 'thinking', model: body.model, speed: body.speed || 'standard' });
       const stream = client.beta.messages.stream(body, body.speed ? { maxRetries: 0 } : undefined);
+      inFlight = stream;
       if (streaming) {
         stream.on('text', onText);
         stream.on('thinking', (delta) => { if (delta) emit({ type: 'thinking', delta }); });
@@ -261,8 +325,9 @@ module.exports = async (req, res) => {
     // Fast mode has its own rate limit: when it is busy (or a fast request fails on its way), read at standard speed
     // rather than wait or give up. `restart` tells the app to drop what the failed request had streamed.
     return run(p).catch((err) => {
+      if (gone) throw err;   // the client left: no second request
       const retry = err instanceof Anthropic.RateLimitError || err instanceof Anthropic.APIConnectionError ||
-        (err instanceof Anthropic.BadRequestError && /speed|fast/i.test(err.message)) || (err instanceof Anthropic.APIError && err.status >= 500);
+        (err instanceof Anthropic.BadRequestError && /speed|fast/i.test(err.message)) || (err instanceof Anthropic.APIError && err.status >= 500) || midstreamBusy(err);
       if (!p.speed || !retry) throw err;
       const { speed, ...rest } = p;
       taps = streaming ? { strings: taps.strings.map((f) => ({ field: f.field, tap: new JsonStringTap(f.field) })), components: taps.components && new JsonArrayTap('components'), wires: new JsonArrayTap('wires'), labels: new JsonArrayTap('labels') } : null;
@@ -322,10 +387,10 @@ module.exports = async (req, res) => {
       result.circuit = JSON.parse(corrected);
       return finish(200, { result, note: 'The read was cut off before it finished: your circuit is kept as it was.', served_by_fallback: false, ...meta });
     }
-    if (fixing) return finish(502, { error: 'The change was cut off before it finished, so your circuit is unchanged. Ask for a smaller change.' });
-    if (prior) return finish(502, { error: 'The analysis was cut off before it finished, so the circuit so far is unchanged. Try a closer shot of a smaller part of the circuit.' });
+    if (fixing) return finish(502, { error: 'The change was cut off before it finished, so your circuit is unchanged. Ask for a smaller change.', code: 'cut_off' });
+    if (prior) return finish(502, { error: 'The analysis was cut off before it finished, so the circuit so far is unchanged. Try a closer shot of a smaller part of the circuit.', code: 'cut_off' });
     const components = new JsonArrayTap('components').feed(text).map((c) => (lean && isObject(c) ? { x: 50, y: 50, notes: '', ...c } : c)).filter((c) => normComponent(c));
-    if (!components.length) return finish(502, { error: 'The analysis was cut off before it finished. Try a closer shot of a smaller part of the circuit.' });
+    if (!components.length) return finish(502, { error: 'The analysis was cut off before it finished. Try a closer shot of a smaller part of the circuit.', code: 'cut_off' });
     const wires = new JsonArrayTap('wires').feed(text).filter(isWire).map((w) => (lean ? { via: [], ...w } : w));
     const labels = new JsonArrayTap('labels').feed(text).filter(isObject);
     const result = normalize({ kind: field('kind') || 'schematic', title: field('title'), circuit: { components, wires, labels } });
@@ -341,7 +406,7 @@ module.exports = async (req, res) => {
         message = await request(true);
       } catch (err) {
         // The API caps the size of the grammar it compiles from a schema; fall back to plain JSON text.
-        if (err instanceof Anthropic.BadRequestError && /grammar/i.test(err.message)) {
+        if (err instanceof Anthropic.BadRequestError && /grammar/i.test(err.message) && !gone) {
           console.warn('Structured output schema rejected; using plain JSON output from now on.');
           schemaSupported = false;
           message = await request(false);
@@ -353,12 +418,12 @@ module.exports = async (req, res) => {
 
     if (message.stop_reason === 'refusal') {
       const detail = message.stop_details && message.stop_details.explanation;
-      return finish(422, { error: `The model declined to analyze this image.${detail ? ' ' + detail : ''}` });
+      return finish(422, { error: `The model declined to analyze this image.${detail ? ' ' + detail : ''}`, code: 'refused' });
     }
     const text = message.content.filter((b) => b.type === 'text').map((b) => b.text).join('').trim();
     if (message.stop_reason === 'max_tokens') { cutMessage = message; return finishCutOff(text); }
     const result = extractJson(text);
-    if (!result) return finish(502, { error: 'The model returned something that was not valid JSON. Try again.' });
+    if (!result) return finish(502, { error: 'The model returned something that was not valid JSON. Try again.', code: 'bad_json' });
     const iterations = (message.usage && message.usage.iterations) || [];
     const usage = usageOf(message);
     if (want === 'describe') return finish(200, { description: asString(result.description).trim(), question: asString(result.question).trim(), answer: asString(result.answer).trim(), model: message.model, ms: Date.now() - started, usage });
@@ -378,13 +443,9 @@ module.exports = async (req, res) => {
       usage,
     });
   } catch (err) {
-    if (err instanceof Anthropic.AuthenticationError) return finish(401, { error: 'The Anthropic API key was rejected. Check ANTHROPIC_API_KEY.' });
-    if (err instanceof Anthropic.RateLimitError) return finish(429, { error: 'Rate limited by the Anthropic API. Wait a moment and try again.' });
-    if (err instanceof Anthropic.BadRequestError) return finish(400, { error: `The API rejected the request: ${err.message}` });
-    if (err instanceof Anthropic.APIConnectionError) return finish(502, { error: 'Could not reach the Anthropic API. Check the network and try again.' });
-    if (err instanceof Anthropic.APIError) return finish(502, { error: `Anthropic API error (${err.status}): ${err.message}` });
+    if (err instanceof Anthropic.APIError) { const e = apiFailure(err); return finish(e.status, { error: e.error, code: e.code }); }
     console.error(err);
-    return finish(500, { error: 'Unexpected server error.' });
+    return finish(500, { error: 'Unexpected server error.', code: 'server_error' });
   }
 };
 

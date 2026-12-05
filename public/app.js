@@ -1664,7 +1664,7 @@
   function liveHl(id) {
     if (LIVE.hl === id) return;
     LIVE.hl = id;
-    $$('.rc-row', els.rcList).forEach(function (r) { var on = r.getAttribute('data-id') === id; r.classList.toggle('hl', on); if (on && !els.rcList.matches(':hover')) r.scrollIntoView({ block: 'nearest', behavior: 'smooth' }); });
+    $$('.rc-row', els.rcList).forEach(function (r) { var on = r.getAttribute('data-id') === id; r.classList.toggle('hl', on); if (on && !els.rcList.matches(':hover')) Motion.scrollIntoView(r, { behavior: 'smooth' }); });   // still under reduced motion (#305)
     $$('.tag', els.tags).forEach(function (t) { t.classList.toggle('hl', t.getAttribute('data-id') === id); });
     $$('g.comp', els.rcMini).forEach(function (g) { g.classList.toggle('sel', g.getAttribute('data-id') === id); });
   }
@@ -3004,7 +3004,7 @@
         if (!id || !findComp(id)) return;
         select({ kind: 'comp', id: id });
         var g = $('g.comp[data-id="' + id.replace(/"/g, '') + '"]', els.paper);
-        if (g && g.scrollIntoView) els.paper.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+        if (g) Motion.scrollIntoView(els.paper, { behavior: 'smooth' });   // still under reduced motion (#305)
       });
     });
   });
@@ -3380,7 +3380,7 @@
     var selKey = state.sel ? JSON.stringify(state.sel) : '';
     if (selKey !== INSP_SHOWN) {   // a new selection: bring its inspector into view (a short window cuts it off) (#228)
       INSP_SHOWN = selKey;
-      if (selKey && !els.inspector.hidden && els.inspector.scrollIntoView) requestAnimationFrame(function () { els.inspector.scrollIntoView({ block: 'nearest' }); });
+      if (selKey && !els.inspector.hidden) requestAnimationFrame(function () { Motion.scrollIntoView(els.inspector); });
     }
     var s = state.sel, comp = s && s.kind === 'comp' ? findComp(s.id) : null, wire = s && s.kind === 'wire' ? wires()[s.i] : null, label = s && s.kind === 'label' ? labels()[s.i] : null;
     els.inspLabel.hidden = !label;
@@ -3793,7 +3793,7 @@
     var items = function () { return [].slice.call(list.querySelectorAll('.menu-item')).filter(function (b) { return !b.hidden && !b.disabled; }); };
     function open(focusFirst) {
       list.hidden = false; btn.setAttribute('aria-expanded', 'true');
-      if (list.scrollIntoView) list.scrollIntoView({ block: 'nearest' });   // a short window: bring all of it into view
+      Motion.scrollIntoView(list);   // a short window: bring all of it into view
       if (focusFirst) { var it = items(); if (it[0]) it[0].focus(); }
     }
     function close(refocus) {

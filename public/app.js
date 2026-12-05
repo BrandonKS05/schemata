@@ -3357,7 +3357,7 @@
   }
   // key: the kind of edit, for undo ("value:R1" typing a value, "label:2" typing a label, "move:R1" an arrow-key nudge):
   // a run of the same kind of edit, each at most a second after the last, undoes in one step. Other edits pass none.
-  function changed(key) { recheckNotes(); renderPaper(); renderMeta(); histPush(key); saveRecentSoon(); }
+  function changed(key) { state.readCut = '';   /* an edit: the read's cut-off note no longer describes the drawing */ recheckNotes(); renderPaper(); renderMeta(); histPush(key); saveRecentSoon(); }
 
   // ---------- edit history: every hand edit (and every change the conversation makes) can be stepped back and forward
   // (public/history.js: at most 200 entries; same-key edits a second apart merge)

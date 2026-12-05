@@ -1,0 +1,10 @@
+Note: No compatibility mode selected!
+
+
+Circuit: * op
+
+Doing analysis at TEMP = 27.000000 and TNOM = 27.000000
+
+Error: unknown subckt: xu1 n1 n3 n2 n12_v n12_v_2 ideal_opamp_rails
+Error: ngspice.dll cannot recover and awaits to be detached or killed.
+run simulation(s) aborted

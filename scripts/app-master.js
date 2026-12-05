@@ -28,14 +28,52 @@ const MASTER = path.join(REPO, '.claude', 'worktrees', '_master');
 const LOCK = path.join(COMMON, 'schemata-master.lock'), AGAIN = path.join(COMMON, 'schemata-master.again');
 const log = (m) => console.log(`master: ${m}`);
 
-function alive(pid) { try { process.kill(pid, 0); return true; } catch (e) { return false; } }
-function takeLock() {
-  if (fs.existsSync(LOCK)) {
-    const pid = Number(fs.readFileSync(LOCK, 'utf8'));
-    if (pid && alive(pid)) { fs.writeFileSync(AGAIN, String(Date.now())); log(`a build is running (pid ${pid}); it will go again when done`); return false; }
+// The lock (#270): LOCK holds the pid of the app-master run that is building. It is created atomically (an exclusive
+// create, 'wx'), so two runs started together cannot both take it. A lock is held while its pid is alive (EPERM from
+// kill(pid, 0) means alive: another user's process) and is an app-master process (ps), so a dead pid, or a pid the
+// system has since given to something else, is stale. A stale lock is broken under a second exclusive file
+// (LOCK.break) that re-reads the lock first, so one run breaking it can never delete the fresh lock another just took.
+const nap = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+function alive(pid) { try { process.kill(pid, 0); return true; } catch (e) { return e.code === 'EPERM'; } }
+function isMaster(pid) {
+  try { return /app-master/.test(String(execFileSync('ps', ['-p', String(pid), '-o', 'command='], { stdio: ['ignore', 'pipe', 'ignore'] }))); }
+  catch (e) { return false; }
+}
+const held = (pid) => pid > 0 && pid !== process.pid && alive(pid) && isMaster(pid);
+// the pid in LOCK: null when there is no lock; a lock just created may not have its pid yet, so an empty one is read
+// again for a moment before it counts as empty (0)
+function lockPid() {
+  for (let i = 0; i < 10; i++) {
+    let text;
+    try { text = fs.readFileSync(LOCK, 'utf8').trim(); } catch (e) { if (e.code === 'ENOENT') return null; throw e; }
+    if (text) return Number(text) || 0;
+    nap(50);
   }
-  fs.writeFileSync(LOCK, String(process.pid));
-  return true;
+  return 0;
+}
+const create = () => { try { fs.writeFileSync(LOCK, String(process.pid), { flag: 'wx' }); return true; } catch (e) { if (e.code === 'EEXIST') return false; throw e; } };
+function busy(pid) { fs.writeFileSync(AGAIN, String(Date.now())); log(`a build is running (pid ${pid}); it will go again when done`); return false; }
+function takeLock() {
+  for (let tries = 0; tries < 5; tries++) {
+    if (create()) return true;
+    const pid = lockPid();
+    if (pid === null) continue;                    // released meanwhile: try again
+    if (held(pid)) return busy(pid);
+    // stale: break it, but only under LOCK.break, and only if it still names the same stale pid
+    const brk = LOCK + '.break';
+    try { if (Date.now() - fs.statSync(brk).mtimeMs > 10000) fs.rmSync(brk, { force: true }); } catch (e) {}   // a breaker that died
+    let mine = false;
+    try { fs.writeFileSync(brk, String(process.pid), { flag: 'wx' }); mine = true; } catch (e) { if (e.code !== 'EEXIST') throw e; }
+    if (!mine) { nap(100); continue; }            // another run is breaking it: look again
+    try {
+      const now = lockPid();
+      if (now !== null && now !== pid && held(now)) return busy(now);
+      if (now === pid) fs.rmSync(LOCK, { force: true });
+      if (create()) return true;
+    } finally { fs.rmSync(brk, { force: true }); }
+  }
+  const pid = lockPid();
+  return busy(pid || '?');
 }
 
 function branches() {

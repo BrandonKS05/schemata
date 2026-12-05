@@ -406,3 +406,6 @@ module.exports = async (req, res) => {
     return finish(500, { error: 'Unexpected server error.' });
   }
 };
+
+// For the unit tests only (tests/streamtaps.test.js): the streaming readers and parsers, unchanged.
+module.exports.__test = { JsonArrayTap, JsonStringTap, extractJson, parseImage };

@@ -133,3 +133,11 @@ test('app.js uses fieldKeyFor for the Value, Id and Text fields', () => {
   const src = fs.readFileSync(path.join(__dirname, '..', 'public', 'app.js'), 'utf8');
   assert.match(src, /fieldKeyFor/);
 });
+
+// ---- Safari's IME Enter (#219) ----
+test('fieldKeyFor: an Enter or Escape that ends an IME composition (keyCode 229, isComposing false, as Safari sends it) does nothing', () => {
+  assert.equal(fieldKeyFor(key('Enter', { keyCode: 229, isComposing: false })), null);
+  assert.equal(fieldKeyFor(key('Escape', { keyCode: 229, isComposing: false })), null);
+  assert.equal(fieldKeyFor(key('Enter', { keyCode: 13 })), 'commit', 'a plain Enter still commits');
+  assert.equal(fieldKeyFor(key('Escape', { keyCode: 27 })), 'cancel', 'a plain Escape still cancels');
+});

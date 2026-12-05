@@ -722,48 +722,68 @@
     if (els.sfLines.innerHTML !== lines) els.sfLines.innerHTML = lines;
     SCAN.raf = requestAnimationFrame(scanPaint);
   }
-  // ----- the morph (#152): when the scan is done its mesh freezes, then its points fly to the desk scene's lines while
-  // the colour turns from the scan's cyan to amber, in SetupFlow.morphMs (800 ms). Under reduced motion it is a 150 ms
-  // cross-fade. A timer backs up the animation frames, so a hidden window still gets to Desk Alignment.
-  var MORPH = { raf: 0, timer: 0, from: [], tris: [], to: null, t0: 0, ms: 0, reduced: false };
+  // ----- the morph (#152, #202): when the scan is done its mesh collapses toward the middle as its edges fade, its
+  // points fly to their places on the desk scene's wireframe, and the wireframe draws itself in, the colour going from
+  // the scan's cyan to amber at full strength (AlignView.morphFrame has the phases). SetupFlow.morphMs: 800 ms, or a
+  // 150 ms cross-fade under reduced motion. A timer backs up the animation frames, so a hidden window still gets to
+  // Desk Alignment.
+  var MORPH = { raf: 0, timer: 0, from: null, to: null, clip: null, t0: 0, ms: 0, reduced: false };
+  function meshEdges(tris) {   // a triangle list's edges, each once
+    var seen = {}, out = [];
+    (tris || []).forEach(function (T) {
+      [[T[0], T[1]], [T[1], T[2]], [T[2], T[0]]].forEach(function (e) {
+        var a = Math.min(e[0], e[1]), b = Math.max(e[0], e[1]), key = a + ',' + b;
+        if (!seen[key]) { seen[key] = 1; out.push([a, b]); }
+      });
+    });
+    return out;
+  }
   function morphStart() {
     morphStop();
     var st = FLOW.f.state(), snap = SCAN.snap;
     MORPH.reduced = st.reducedMotion; MORPH.ms = SetupFlow.morphMs(MORPH.reduced); MORPH.to = null; MORPH.t0 = performance.now();
-    MORPH.from = snap && SCAN.overlay ? SCAN.overlay.project(snap.vertices, SCAN.size[0], SCAN.size[1]) : [];
-    MORPH.tris = snap ? snap.triangles : [];
+    MORPH.from = {
+      points: snap && SCAN.overlay ? SCAN.overlay.project(snap.vertices, SCAN.size[0], SCAN.size[1]) : [],
+      edges: snap ? meshEdges(snap.triangles) : [],
+    };
     els.sfAlign.style.opacity = '0';
     MORPH.raf = requestAnimationFrame(morphFrame);
     MORPH.timer = setTimeout(morphDone, MORPH.ms + 400);
   }
-  function morphTargets() {   // the desk scene's lines, in the set-up screen's pixels
-    if (!FLOW.scene || !FLOW.scene.wire) return [];
-    var b = els.setupFlow.getBoundingClientRect(), c = els.sfScene.getBoundingClientRect();
-    return FLOW.scene.wire().map(function (p) { return { x: p.x + c.left - b.left, y: p.y + c.top - b.top }; });
+  function morphTargets() {   // the desk scene's wireframe, in the set-up screen's pixels
+    if (!FLOW.scene || !FLOW.scene.wireframe) return { points: [], edges: [] };
+    var b = els.setupFlow.getBoundingClientRect(), c = els.sfScene.getBoundingClientRect(), w = FLOW.scene.wireframe();
+    MORPH.clip = { x: c.left - b.left, y: c.top - b.top, w: c.width, h: c.height };   // the scene's card: where the wireframe ends up
+    return { points: w.points.map(function (p) { return { x: p.x + c.left - b.left, y: p.y + c.top - b.top }; }), edges: w.edges };
   }
   function morphFrame(now) {
     MORPH.raf = 0;
     if (!HOME.open || !FLOW.f || FLOW.f.state().phase !== 'morph') return;
-    if (!MORPH.to) MORPH.to = morphTargets();
+    MORPH.to = morphTargets();   // every frame: a resize (or the lid easing) moves the scene, and the morph follows it
     var t = clamp((now - MORPH.t0) / MORPH.ms, 0, 1), cv = els.sfMorph, dpr = window.devicePixelRatio || 1;
     var W = cv.clientWidth, H = cv.clientHeight;
     if (cv.width !== Math.round(W * dpr) || cv.height !== Math.round(H * dpr)) { cv.width = Math.round(W * dpr); cv.height = Math.round(H * dpr); }
     var g = cv.getContext('2d'); g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, W, H);
-    var k = MORPH.reduced || t < 0.15 ? 0 : (t - 0.15) / 0.85; k = k * k * (3 - 2 * k);   // a short freeze, then an eased flight
-    var pts = MORPH.reduced ? MORPH.from : AlignView.morph(MORPH.from, MORPH.to, k), col = AlignView.mixColor(MORPH.reduced ? t : k);
-    var fade = MORPH.reduced ? 1 - t : 1 - k;
-    g.strokeStyle = col; g.fillStyle = col; g.lineWidth = 0.8;
-    g.globalAlpha = 0.55 * fade;   // the triangles let go as the points fly
-    g.beginPath();
-    MORPH.tris.forEach(function (T) {
-      var a = pts[T[0]], b = pts[T[1]], c = pts[T[2]]; if (!a || !b || !c) return;
-      g.moveTo(a.x, a.y); g.lineTo(b.x, b.y); g.lineTo(c.x, c.y); g.closePath();
+    var f = AlignView.morphFrame(t, MORPH.from, MORPH.to, { reducedMotion: MORPH.reduced });
+    var appear = MORPH.reduced ? t : clamp((t - 0.8) / 0.2, 0, 1), fade = 1 - appear;   // the real scene comes in as the morph goes
+    g.save();
+    if (MORPH.clip && t >= 0.35) { g.beginPath(); g.rect(MORPH.clip.x, MORPH.clip.y, MORPH.clip.w, MORPH.clip.h); g.clip(); }   // collapsed: from here on it all happens in the card
+    g.strokeStyle = f.color; g.fillStyle = f.color; g.shadowColor = f.color; g.shadowBlur = f.glow;
+    if (f.edges.length) {   // the scan's mesh, fading as it collapses
+      g.lineCap = 'round'; g.globalAlpha = 0.7 * f.edgeAlpha * fade; g.lineWidth = 0.9; g.beginPath();
+      f.edges.forEach(function (e) { g.moveTo(e.a.x, e.a.y); g.lineTo(e.b.x, e.b.y); });
+      g.stroke();
+    }
+    g.lineCap = 'butt';   // the wire's pieces meet end to end
+    f.wire.forEach(function (e) {   // the desk's wireframe, drawing itself in, each line as the scene draws it
+      var st = e.style || { alpha: 1, width: 1.5, dash: [], dashOffset: 0 };
+      g.globalAlpha = st.alpha * fade; g.lineWidth = st.width; g.setLineDash(st.dash || []); g.lineDashOffset = st.dashOffset || 0;
+      g.beginPath(); g.moveTo(e.a.x, e.a.y); g.lineTo(e.a.x + (e.b.x - e.a.x) * f.wireReveal, e.a.y + (e.b.y - e.a.y) * f.wireReveal); g.stroke();
     });
-    g.stroke();
-    g.globalAlpha = MORPH.reduced ? fade : 1 - 0.7 * Math.max(0, (t - 0.8) / 0.2);
-    pts.forEach(function (p) { g.fillRect(p.x - 1, p.y - 1, 2, 2); });
-    g.globalAlpha = 1;
-    els.sfAlign.style.opacity = String(MORPH.reduced ? t : clamp((t - 0.55) / 0.45, 0, 1));
+    g.setLineDash([]);
+    f.points.forEach(function (p) { if (p.alpha > 0.01) { g.globalAlpha = p.alpha * fade; g.fillRect(p.x - 1.2, p.y - 1.2, 2.4, 2.4); } });
+    g.restore();
+    els.sfAlign.style.opacity = String(appear);
     if (t < 1) MORPH.raf = requestAnimationFrame(morphFrame); else morphDone();
   }
   function morphStop() {
@@ -771,7 +791,7 @@
     clearTimeout(MORPH.timer); MORPH.timer = 0;
     els.sfAlign.style.opacity = '';
     els.sfMorph.width = 0; els.sfMorph.height = 0;
-    MORPH.from = []; MORPH.tris = []; MORPH.to = null;
+    MORPH.from = null; MORPH.to = null; MORPH.clip = null;
   }
   function morphDone() {   // the morph has landed: Desk Alignment, with the focus on its heading
     if (!HOME.open || !FLOW.f || FLOW.f.state().phase !== 'morph') return;
@@ -3620,15 +3640,18 @@
   // switches flip and potentiometers turn while the simulation runs
   function renderSimControls(d) {
     var sw = d.parts.filter(function (c) { return c.type === 'switch'; }), pots = d.parts.filter(function (c) { return c.type === 'potentiometer'; });
-    var sig = sw.map(function (c) { return c.id + (state.simOpen[c.id] ? 'o' : 'c'); }).concat(pots.map(function (c) { return c.id; })).join(',');
+    // a switch is as drawn ("open", "off") until the user flips it; the flip is kept in state.simOpen, so a re-render
+    // does not undo it. The simulator applies the same rule (Simulate.drawnOpen), so the button and the result agree.
+    var isOpen = function (c) { return state.simOpen[c.id] != null ? !!state.simOpen[c.id] : Simulate.drawnOpen(c); };
+    var sig = sw.map(function (c) { return c.id + (isOpen(c) ? 'o' : 'c'); }).concat(pots.map(function (c) { return c.id; })).join(',');
     els.simControls.hidden = !sig;
     if (els.simControls.getAttribute('data-sig') === sig) return;   // do not rebuild a slider while it is being dragged
     els.simControls.setAttribute('data-sig', sig);
     els.simControls.innerHTML = '';
     sw.forEach(function (c) {
       var b = document.createElement('button'); b.className = 'btn small';
-      b.textContent = c.id + ': ' + (state.simOpen[c.id] ? 'open' : 'closed');
-      b.addEventListener('click', function () { state.simOpen[c.id] = !state.simOpen[c.id]; renderPaper(); });
+      b.textContent = c.id + ': ' + (isOpen(c) ? 'open' : 'closed');
+      b.addEventListener('click', function () { state.simOpen[c.id] = !isOpen(c); renderPaper(); });
       els.simControls.appendChild(b);
     });
     pots.forEach(function (c) {

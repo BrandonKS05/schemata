@@ -34,6 +34,24 @@
     junction: ONE, node: ONE, terminal: ONE,
     supply: { 1: { x: 0, y: 0, d: 's' } }, supply_bar: { 1: { x: 0, y: 0, d: 's' } }, supply_circle: { 1: { x: 0, y: 0, d: 's' } }, supply_arrow: { 1: { x: 0, y: 0, d: 's' } },
   };
+  // A part type as written ("NPN", "Op-Amp", "LED ", "Capacitor Polarized") -> the key of PINS it means: trimmed,
+  // lower-cased, "-" and spaces as "_", then a few synonyms. A type that is still unknown comes back as written, so
+  // the caller can keep its text.
+  var TYPE_SYNONYMS = {
+    op_amp: 'opamp', operational_amplifier: 'opamp', polarized_capacitor: 'capacitor_polarized', capacitor_polarised: 'capacitor_polarized',
+    polarised_capacitor: 'capacitor_polarized', electrolytic_capacitor: 'capacitor_polarized', pot: 'potentiometer', bulb: 'lamp',
+    dc_source: 'voltage_source', dc_voltage_source: 'voltage_source', ac_voltage_source: 'ac_source', zener_diode: 'zener', light_emitting_diode: 'led',
+  };
+  // Every lookup by a name that came from a drawing goes through has(): a plain `map[name]` also finds what every object
+  // inherits, so a part typed "constructor", "toString" or "__proto__" (or a pin named so) would be taken as known.
+  function has(map, key) { return !!map && typeof key === 'string' && Object.prototype.hasOwnProperty.call(map, key); }
+  function canonType(type) {
+    if (typeof type !== 'string') return type;
+    if (has(PINS, type)) return type;
+    var k = type.trim().toLowerCase().replace(/[-\s]+/g, '_');
+    if (has(TYPE_SYNONYMS, k)) k = TYPE_SYNONYMS[k];
+    return has(PINS, k) ? k : type;
+  }
   var TYPE_ALIASES = {
     // numbers are the 741 / DIP-8 single op-amp pinout that students build: 2 inverting input, 3 non-inverting, 6 output,
     // 7 V+, 4 V-. Pins 1 and 5 (offset null) and 8 (NC) are not in the model, so a wire to them is reported as skipped.
@@ -47,13 +65,13 @@
   var GENERIC_ALIASES = { '+': '1', '-': '2', '−': '2', a: '1', k: '2', anode: '1', cathode: '2', pos: '1', neg: '2', positive: '1', negative: '2', left: '1', right: '2', in: '1', out: '2', p: '1', n: '2' };
 
   function resolvePin(type, raw) {
-    var pins = PINS[type] || TWO;
+    var pins = has(PINS, type) ? PINS[type] : TWO;
     var name = String(raw == null || raw === '' ? '1' : raw).trim().toLowerCase();
-    if (pins[name]) return name;
-    var t = TYPE_ALIASES[type];
-    if (t && t[name]) name = t[name];
-    else if (GENERIC_ALIASES[name]) name = GENERIC_ALIASES[name];
-    if (pins[name]) return name;
+    if (has(pins, name)) return name;
+    var t = has(TYPE_ALIASES, type) ? TYPE_ALIASES[type] : null;
+    if (has(t, name)) name = t[name];
+    else if (has(GENERIC_ALIASES, name)) name = GENERIC_ALIASES[name];
+    if (has(pins, name)) return name;
     var keys = Object.keys(pins);
     return keys.length === 1 ? keys[0] : null;
   }
@@ -266,24 +284,24 @@
     var wires = circuit && Array.isArray(circuit.wires) ? circuit.wires : [];
     var labels = circuit && Array.isArray(circuit.labels) ? circuit.labels : [];
     var problems = [];
-    var byId = {};
+    var byId = Object.create(null);
     var list = [], exportWarnings = [];
     comps.forEach(function (raw, i) {
       if (!raw || typeof raw !== 'object') return;
       var id = String(raw.id || ('X' + (i + 1)));
-      var c = { id: id, type: PINS[raw.type] ? raw.type : 'other', value: raw.value == null ? '' : String(raw.value), x: num(raw.x, 50), y: num(raw.y, 50), rotation: normRot(raw.rotation), notes: raw.notes || '' };
-      if (!PINS[raw.type] && raw.type) c.value = c.value || String(raw.type);
+      var type = canonType(raw.type), c = { id: id, type: has(PINS, type) ? type : 'other', value: raw.value == null ? '' : String(raw.value), x: num(raw.x, 50), y: num(raw.y, 50), rotation: normRot(raw.rotation), notes: raw.notes || '' };
+      if (!has(PINS, type) && raw.type) c.value = c.value || String(raw.type);
       if (opts.exportGeometry) {
         if (Object.prototype.hasOwnProperty.call(byId, id.toLowerCase())) exportWarnings.push('Duplicate component ID: ' + id);
-        if (!PINS[raw.type] && raw.type) exportWarnings.push('Unknown component type for ' + id + ': ' + raw.type);
+        if (!has(PINS, type) && raw.type) exportWarnings.push('Unknown component type for ' + id + ': ' + raw.type);
       }
       byId[id.toLowerCase()] = c;
       list.push(c);
     });
 
-    var used = {};      // id -> { pin: true }
-    var counts = {};    // "id.pin" -> wire ends
-    var pinAt = {};     // "id.pin" -> { x, y, comp }
+    var used = Object.create(null);      // id -> { pin: true }
+    var counts = Object.create(null);    // "id.pin" -> wire ends
+    var pinAt = Object.create(null);     // "id.pin" -> { x, y, comp }
     function endpoint(ref) {
       if (typeof ref !== 'string') return null;
       var m = ref.trim().match(/^([^.]+?)(?:\.(.+))?$/);
@@ -310,7 +328,7 @@
       if (Object.prototype.hasOwnProperty.call(joined, pair)) return;
       joined[pair] = true;
       [a, b].forEach(function (e) {
-        (used[e.comp.id] = used[e.comp.id] || {})[e.pin] = true;
+        (used[e.comp.id] = used[e.comp.id] || Object.create(null))[e.pin] = true;
         counts[e.key] = (counts[e.key] || 0) + 1;
         pinAt[e.key] = e;
       });
@@ -319,13 +337,13 @@
     });
 
     // nets: union-find over the wire endpoints
-    var parent = {};
+    var parent = Object.create(null);
     function find(k) { while (parent[k] !== k) { parent[k] = parent[parent[k]]; k = parent[k]; } return k; }
     function union(a, b) { parent[a] = parent[a] || a; parent[b] = parent[b] || b; parent[find(a)] = find(b); }
     wireEnds.forEach(function (pair) { union(pair[0].key, pair[1].key); });
     // points that say "connected" by name are one net, as on any schematic: every ground symbol, and supplies,
     // terminals and net labels with the same name (spacing and case aside), whichever symbol draws them
-    var byName = {}, ground = null;
+    var byName = Object.create(null), ground = null;
     list.forEach(function (c) {
       var k = c.id + '.1';
       if (!pinAt[k]) return;   // no wire reaches it: it is on no net
@@ -335,7 +353,7 @@
       if (!name) return;
       if (byName[name]) union(k, byName[name]); else byName[name] = k;
     });
-    var groups = {};
+    var groups = Object.create(null);
     Object.keys(parent).forEach(function (k) { var r = find(k); (groups[r] = groups[r] || []).push(pinAt[k]); });
     var nets = [], n = 0;
     Object.keys(groups).forEach(function (r) {
@@ -372,7 +390,7 @@
       out.push('<polyline class="wire-hit" data-w="' + pl.i + '" points="' + p + '" stroke="transparent" stroke-width="14"/>');
     });
     list.forEach(function (c) {
-      var draw = SYM[c.type] || SYM.other;
+      var draw = has(SYM, c.type) ? SYM[c.type] : SYM.other;
       var hit = c.type === 'junction' || c.type === 'node' || c.type === 'terminal' ? 2 : /^supply/.test(c.type) ? 4 : 7;   // transparent click target for the editor
       out.push('<g class="comp" data-id="' + esc(c.id) + '" transform="translate(' + u(c.x) + ' ' + u(c.y) + ') rotate(' + c.rotation + ')">' +
         rect(-hit, -hit, 2 * hit, 2 * hit, { 'class': 'hit', fill: 'transparent', stroke: 'none' }) + draw(c, used[c.id] || {}) + '</g>');
@@ -455,7 +473,7 @@
     s += '<rect x="' + bodyX + '" y="' + bodyY + '" width="' + bodyW + '" height="' + bodyH + '" rx="24" fill="#e9d7b3" stroke="#b89a66" stroke-width="2"/>';
     s += '<g clip-path="url(#rbody)">';
     bands.forEach(function (b, i) {
-      var col = BAND_COLORS[b];
+      var col = has(BAND_COLORS, b) ? BAND_COLORS[b] : null;
       if (!col) return;
       s += '<rect x="' + xs[Math.min(i, xs.length - 1)] + '" y="' + bodyY + '" width="' + bw + '" height="' + bodyH + '" fill="' + col + '"' + (b === 'white' ? ' stroke="#cfcfcf" stroke-width="1"' : '') + '/>';
     });
@@ -465,5 +483,5 @@
 
   function exportGeometry(circuit) { return render(circuit, { exportGeometry: true }).geometry; }
 
-  global.Schematic = { render: render, renderResistorBands: renderResistorBands, PINS: PINS, exportGeometry: exportGeometry };
+  global.Schematic = { render: render, renderResistorBands: renderResistorBands, PINS: PINS, exportGeometry: exportGeometry, canonType: canonType };
 })(typeof window !== 'undefined' ? window : globalThis);

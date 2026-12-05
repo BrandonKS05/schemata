@@ -1,7 +1,7 @@
 'use strict';
 // Desktop shell: runs the local server in-process on a random localhost port and
 // shows the web UI in a window. The API key lives in the app's config file.
-const { app, BrowserWindow, ipcMain, nativeTheme, session, shell, systemPreferences, desktopCapturer } = require('electron');
+const { app, BrowserWindow, ipcMain, nativeTheme, session, shell, systemPreferences, desktopCapturer, dialog } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const { listen, loadEnvFile, ROOT } = require('../lib/server');
@@ -90,7 +90,8 @@ function createWindow() {
     webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, nodeIntegration: false, sandbox: true, ...(process.env.SCHEMATA_SMOKE ? { backgroundThrottling: false } : {}) },
   });
   win.once('ready-to-show', () => { if (!process.env.SCHEMATA_SMOKE) win.show(); });   // the launch check stays out of sight
-  win.loadURL(serverUrl);
+  // a page that fails to load is logged; the window stays, and the error is not an unhandled rejection (#269)
+  Promise.resolve().then(() => win.loadURL(serverUrl)).catch((e) => console.error('Could not load ' + serverUrl + ': ' + (e && e.message)));
   // links that open a window: http(s) go to the user's browser, anything else (file:, javascript:, custom schemes) is
   // dropped; no new app window is ever made. The page itself may only move within the app's own server.
   win.webContents.setWindowOpenHandler(({ url }) => { if (isSafeExternal(url)) shell.openExternal(url); return { action: 'deny' }; });
@@ -185,7 +186,18 @@ app.whenReady().then(async () => {
     setTimeout(() => { console.error('SMOKE timeout'); app.exit(4); }, 20000 + Number(process.env.SCHEMATA_SMOKE_WAIT || 0)).unref();
   }
   app.on('activate', () => { if (BrowserWindow.getAllWindows().length === 0) createWindow(); });
-});
+}).catch(startFailed);
+
+// Start-up failed (the local server could not listen, or anything else in the callback above threw): say why, once,
+// and quit, rather than leave a Dock icon with no window (#269).
+let startFailedShown = false;
+function startFailed(e) {
+  console.error('Schemata could not start: ' + (e && e.stack || e));
+  if (startFailedShown) return;
+  startFailedShown = true;
+  try { dialog.showErrorBox('Schemata could not start', String(e && e.message || e)); } catch (err) { console.error(err); }
+  app.exit(1);
+}
 app.on('second-instance', () => { if (win) { if (win.isMinimized()) win.restore(); win.focus(); } });
 app.on('window-all-closed', () => { if (process.platform !== 'darwin') app.quit(); });
 app.on('before-quit', () => cameraStop());
@@ -279,7 +291,11 @@ function camSend(obj) {
   if (!cam || !cam.proc.stdin.writable) return false;
   try { cam.proc.stdin.write(JSON.stringify(obj) + '\n'); return true; } catch { return false; }
 }
+// Each start and stop takes the next number; a start that finds a newer number after waiting (for the macOS camera
+// prompt) was superseded and spawns nothing, so overlapping starts leave one helper, the latest (#268).
+let camGen = 0;
 function cameraStop() {
+  camGen++;
   const c = cam; if (!c) return;
   cam = null; c.stopping = true;
   try { c.proc.stdin.write('{"cmd":"quit"}\n'); } catch {}
@@ -288,10 +304,14 @@ function cameraStop() {
 async function cameraStart(opts) {
   opts = opts && typeof opts === 'object' ? opts : {};
   cameraStop();
+  const gen = camGen;
   if (process.env.SCHEMATA_SMOKE === 'dvprobe') return { ok: false, code: 'nohelper' };   // that check runs the camera itself
   if (process.platform !== 'darwin' || !fs.existsSync(DESKVIEW)) return { ok: false, code: 'nohelper' };
   let perm = cameraPermission();
   if (perm === 'not-determined') perm = (await systemPreferences.askForMediaAccess('camera')) ? 'granted' : 'denied';
+  // a newer start or a stop came in while the prompt was open: that one decides. Not a failure for the page (ok), which
+  // would otherwise retry and stop the newer helper.
+  if (gen !== camGen) return { ok: true, superseded: true };
   if (perm !== 'granted') return { ok: false, code: 'permission', status: perm };
   const args = ['capture'];
   // always the Mac's Desk View camera: there is no camera choice any more

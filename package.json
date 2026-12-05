@@ -14,7 +14,7 @@
     "app:master": "node scripts/app-master.js",
     "app:hooks": "node scripts/app-hooks.js",
     "pack": "env -u ELECTRON_RUN_AS_NODE electron-builder --mac --dir",
-    "build:deskview": "swiftc -O -target arm64-apple-macos14 -Xlinker -sectcreate -Xlinker __TEXT -Xlinker __info_plist -Xlinker native/deskview-Info.plist -o build/deskview native/deskview.swift"
+    "build:deskview": "swiftc -O -target arm64-apple-macos14 -Xlinker -sectcreate -Xlinker __TEXT -Xlinker __info_plist -Xlinker native/deskview-Info.plist -o \"${DESKVIEW_OUT:-build/deskview}\" native/deskview.swift"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^1.16.0"

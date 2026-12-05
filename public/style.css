@@ -74,7 +74,7 @@ button { cursor: pointer; }
    window; nothing that takes a click sits under the lights (--chrome-left x --chrome-h). */
 :root { --chrome-left: 0px; --chrome-h: 48px; }
 html.mac-chrome { --chrome-left: 80px; --chrome-h: 52px; }
-.topbar, .home-chrome { -webkit-app-region: drag; -webkit-user-select: none; user-select: none; }
+.topbar { -webkit-app-region: drag; -webkit-user-select: none; user-select: none; }
 .topbar button, .topbar a, .topbar input, .topbar select { -webkit-app-region: no-drag; }
 html.mac-chrome .topbar { height: calc(var(--chrome-h) + var(--sat)); padding-left: var(--chrome-left); }
 .brand { font-weight: 600; font-size: 14px; letter-spacing: .01em; display: flex; align-items: center; gap: 9px; }
@@ -552,8 +552,6 @@ main.phase-locked .tag .lab { display: none; }
 .viewfinder.sflow-open { position: fixed; inset: 0; z-index: 40; aspect-ratio: auto; border-radius: 0; height: auto; min-height: 0; background: var(--espresso); }
 main.phase-scan .viewfinder.sflow-open { height: auto; min-height: 0; }   /* the scan layout's fixed height left a black band */
 .viewfinder.sflow-open canvas#frame { visibility: hidden; }   /* the camera still runs (the checks read it), unseen */
-.home { position: absolute; inset: 0; z-index: 6; color: var(--text); background: radial-gradient(ellipse 70% 70% at 38% 50%, #2C231B, var(--espresso)); }
-.home[hidden] { display: none; }
 /* the desk set-up (#149): Room Scan in cyan, Desk Alignment in the app's amber; Skip throughout */
 .sflow { position: absolute; inset: 0; z-index: 6; display: flex; flex-direction: column; color: var(--text); --sf: #5FD4E8; --sf-rgb: 95,212,232;
   background: radial-gradient(ellipse 70% 70% at 50% 45%, #10232A, #070C0F); }
@@ -561,6 +559,8 @@ main.phase-scan .viewfinder.sflow-open { height: auto; min-height: 0; }   /* the
 .sflow { isolation: isolate; }
 .sflow-title:focus, .sflow-title:focus-visible { outline: none; }   /* focus lands here on open (tabindex -1, not a Tab stop) */
 /* Room Scan (#150): the picture, darkened, under the mesh; the HUD at the left edge, the status lines at the bottom */
+.sflow[data-phase="morph"] .sflow-panel { visibility: hidden; }   /* its checks start with Desk Alignment: no placeholders meanwhile */
+.viewfinder .sflow-morph-canvas { position: absolute; inset: 0; z-index: -1; display: block; width: 100%; height: 100%; pointer-events: none; }
 .viewfinder .sflow-scan-canvas { position: absolute; inset: 0; z-index: -1; display: block; width: 100%; height: 100%; }   /* not one of the picture canvases */
 .sflow-scan-hud { position: absolute; left: 20px; top: calc(var(--chrome-h) + 12px); margin: 0; padding: 0; list-style: none; display: grid; gap: 3px; text-align: left;
   font: 12px/1.35 ui-monospace, "SF Mono", Menlo, monospace; color: rgba(var(--sf-rgb),.95); font-variant-numeric: tabular-nums; text-shadow: 0 0 6px rgba(var(--sf-rgb),.45);
@@ -579,7 +579,7 @@ main.phase-scan .viewfinder.sflow-open { height: auto; min-height: 0; }   /* the
 .sflow.reduced .sflow-ring { display: none; }
 .sflow.reduced .sflow-scan-hud { text-shadow: none; }
 @media (max-width: 760px) { .sflow-scan-hud { display: none; } }
-.sflow[data-phase="align"], .sflow[data-phase="locked"] { --sf: var(--amber); --sf-rgb: var(--amber-rgb); background: radial-gradient(ellipse 70% 70% at 50% 45%, #2C231B, var(--espresso)); }
+.sflow[data-phase="morph"], .sflow[data-phase="align"], .sflow[data-phase="locked"] { --sf: var(--amber); --sf-rgb: var(--amber-rgb); background: radial-gradient(ellipse 70% 70% at 50% 45%, #2C231B, var(--espresso)); }
 .sflow-chrome { flex: none; height: var(--chrome-h); display: flex; align-items: center; justify-content: space-between; padding: 0 20px 0 max(20px, var(--chrome-left));
   -webkit-app-region: drag; -webkit-user-select: none; user-select: none; }
 .sflow-chrome .brand { color: var(--brown-light); font-size: 14px; }
@@ -608,7 +608,7 @@ main.phase-scan .viewfinder.sflow-open { height: auto; min-height: 0; }   /* the
 .sflow-checks li.ok .sflow-tick circle { fill: var(--green); stroke: var(--green); }
 .sflow-checks li.ok .sflow-tick path { opacity: 1; }
 /* Desk Alignment: the scene with its HUD on the left, the angle, checklist and buttons on the right */
-.sflow[data-phase="align"] .sflow-body, .sflow[data-phase="locked"] .sflow-body { justify-content: flex-start; padding: 8px 24px 24px; }
+.sflow[data-phase="morph"] .sflow-body, .sflow[data-phase="align"] .sflow-body, .sflow[data-phase="locked"] .sflow-body { justify-content: flex-start; padding: 8px 24px 24px; }
 .sflow-align { flex: 1; min-height: 0; width: 100%; display: grid; grid-template-columns: minmax(0, 1fr) clamp(280px, 30vw, 360px); gap: 20px; align-items: stretch; }
 .sflow-stage { position: relative; margin: 0; min-height: 260px; border-radius: 16px; border: 1px solid rgba(var(--amber-rgb),.18); background: rgba(0,0,0,.18); overflow: hidden; }
 .viewfinder .sflow-scene { position: absolute; inset: 0; display: block; width: 100%; height: 100%; }   /* not one of the picture canvases */
@@ -629,68 +629,10 @@ main.phase-scan .viewfinder.sflow-open { height: auto; min-height: 0; }   /* the
 .sflow-start kbd { font: 12px ui-monospace, "SF Mono", Menlo, monospace; opacity: .75; }
 .sflow-anyway { background: transparent; color: var(--text); border: 1px solid rgba(var(--cream-rgb),.28); }
 .sflow-anyway:disabled { opacity: .45; cursor: default; }
-.home-chrome { position: absolute; left: 0; right: 0; top: 0; z-index: 2; height: var(--chrome-h); display: flex; align-items: center; padding: 0 20px 0 max(20px, var(--chrome-left)); -webkit-app-region: drag; }
-.home-chrome .brand { color: var(--brown-light); font-size: 14px; }
-.home-chrome .brand svg { color: currentColor; }
-.home-layout { position: absolute; inset: var(--chrome-h) 0 0 0; display: grid; grid-template-columns: minmax(0, 1fr) clamp(300px, 28vw, 380px); }
 /* the view */
-.home-lid { margin: 0; min-width: 0; min-height: 0; display: flex; flex-direction: column; padding: 0 12px 22px 20px; }
-.home-stage { position: relative; flex: 1; min-height: 0; }
-.viewfinder .home-lid-view { position: absolute; inset: 0; display: block; width: 100%; height: 100%; }   /* not one of the picture canvases */
-.home-lid.no-sensor .home-stage, .home-lid.no-sensor .home-meter { opacity: .35; }
-.home-lid-hud { flex: none; display: flex; flex-direction: column; align-items: center; gap: 12px; padding-top: 6px; }
-.home-lid-readout { display: flex; align-items: baseline; justify-content: center; flex-wrap: wrap; gap: 4px 14px; min-height: 1.4em; text-align: center; }
-.home-deg { font: 700 30px/1 ui-monospace, "SF Mono", Menlo, monospace; color: var(--amber); font-variant-numeric: tabular-nums; letter-spacing: -.02em; }
-.home-lid-hint { font-size: 17px; color: var(--amber); }
-.home-lid-readout.ok .home-deg, .home-lid-readout.ok .home-lid-hint { color: var(--green); }
-.home-lid-readout.bad .home-deg, .home-lid-readout.bad .home-lid-hint { color: #E07A62; }
 /* how close the angle is to 90°: the bar fills and turns from red through yellow to green, darkest green at 90° */
-.home-meter { position: relative; width: min(480px, 90%); height: 12px; border-radius: 999px; background: rgba(var(--cream-rgb),.1); box-shadow: inset 0 0 0 1px rgba(var(--cream-rgb),.08); overflow: hidden; }
-.home-meter-fill { position: absolute; left: 0; top: 0; bottom: 0; width: 4%; border-radius: 999px; background: rgb(196,80,58); }   /* moved every frame with the 3D view: no transition */
-/* the panel */
-.home-side { min-height: 0; overflow-y: auto; overscroll-behavior: contain; display: flex; flex-direction: column; justify-content: center; gap: 22px; padding: 24px 26px 28px; border-left: 1px solid rgba(var(--cream-rgb),.08); background: rgba(var(--scrim-rgb),.45); }
-.home-side h2 { margin: 0; font-size: 22px; line-height: 1.2; font-weight: 700; letter-spacing: -.01em; }
-.home-steps { display: flex; flex-direction: column; gap: 16px; }
-.home-row { display: flex; align-items: flex-start; gap: 12px; }
-.home-row > div { flex: 1; min-width: 0; }
-.home-tick { flex: none; margin-top: 1px; }
-.home-tick svg { display: block; }
-.home-tick circle { fill: rgba(var(--cream-rgb),.05); stroke: rgba(var(--cream-rgb),.42); stroke-width: 1.6; transition: fill .2s, stroke .2s; }
-.home-tick path { fill: none; stroke: var(--espresso); stroke-width: 2.4; stroke-linecap: round; stroke-linejoin: round; opacity: 0; transition: opacity .2s; }
-.home-row.ok .home-tick circle { fill: var(--green); stroke: var(--green); }
-.home-row.ok .home-tick path { opacity: 1; }
-.home-row.warn .home-tick circle { stroke: var(--amber); }
-.home-row b { display: block; font-size: 15px; font-weight: 650; }
-.home-row span { display: block; font-size: 13.5px; line-height: 1.38; color: var(--muted); }
-.home-row.warn div span { color: var(--amber); }
-.home-row.ok div span { color: var(--green); }
-.home-actions { display: flex; flex-direction: column; align-items: stretch; gap: 8px; }
-.home-start { padding: 12px 22px; border: 1.5px solid #765A42; border-radius: 11px; background: #765A42; color: var(--cream); font-size: 18px; line-height: 1.2; font-weight: 700; cursor: pointer; box-shadow: 0 6px 22px rgba(var(--scrim-rgb),.45); transition: background .2s, border-color .2s, color .2s; }
-.home-start:hover:not(:disabled) { background: #6B5039; border-color: #6B5039; }   /* cream on it 5.94:1 */
-.home-start:active:not(:disabled) { transform: scale(.985); }
-.home-start:focus-visible { outline: 2px solid var(--brown-light); outline-offset: 3px; }
 /* not yet: an empty dashed slot, like the page outline waiting for its page, not a faded button */
 /* all three checks green: one soft glow, and the Return key hint shows */
-.home-kbd { display: none; margin-left: 10px; padding: 1px 6px; border-radius: 5px; border: 1px solid rgba(var(--cream-rgb),.35); font: 600 11px/1.5 -apple-system, BlinkMacSystemFont, sans-serif; color: var(--cream); vertical-align: 3px; }
-.home-start:not(:disabled) .home-kbd { display: inline-block; }
-.home-start.just-ready { animation: home-ready 1.1s ease-out 1; }
-@keyframes home-ready { 0% { box-shadow: 0 0 0 0 rgba(156,194,122,.65), 0 6px 22px rgba(var(--scrim-rgb),.45); } 100% { box-shadow: 0 0 0 16px rgba(156,194,122,0), 0 6px 22px rgba(var(--scrim-rgb),.45); } }
-@media (prefers-reduced-motion: reduce) { .home-start.just-ready { animation: none; } }
-.home-start:disabled { background: rgba(var(--brown-light-rgb),.08); border-style: dashed; border-color: rgba(var(--brown-light-rgb),.7); color: rgba(var(--cream-rgb),.72); box-shadow: none; cursor: default; }
-.home-anyway { align-self: center; padding: 2px 6px; border: 0; background: none; color: rgba(var(--cream-rgb),.75); font-size: 13px; text-decoration: underline; text-underline-offset: 2px; cursor: pointer; }
-.home-anyway:hover { color: var(--cream); }
-.home-anyway[hidden] { display: none; }
-/* narrow: the view on top (most of the height), the panel under it; the whole screen scrolls if it must */
-@media (max-width: 859.98px) {
-  .home-layout { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(260px, 62vh) auto; overflow-y: auto; overscroll-behavior: contain; }
-  .home-lid { padding: 0 12px 16px; }
-  .home-deg { font-size: 24px; }
-  .home-lid-hint { font-size: 15px; }
-  .home-side { overflow: visible; justify-content: flex-start; border-left: 0; border-top: 1px solid rgba(var(--cream-rgb),.08); padding: 20px 20px 24px; gap: 18px; }
-}
-@media (max-width: 859.98px) and (max-height: 640px) {
-  .home-layout { grid-template-rows: minmax(220px, 56vh) auto; }
-}
 /* ---- the live read: a card beside the held picture with what the read is doing, the parts it has found and the
    schematic they make; the marks themselves are drawn on the picture (app.js, drawLive) */
 .readcard { position: absolute; top: 16px; right: 16px; z-index: 4; width: min(330px, 42%); max-height: calc(100% - 92px); display: flex; flex-direction: column; gap: 10px; padding: 12px 12px 11px 14px;

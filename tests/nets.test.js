@@ -60,7 +60,11 @@ test('toSpice has one VCC node, no VCC_2 / VCC_3 and a single GND node 0', () =>
   assert.ok(!nodes.some(n => /^vcc_\d+$/i.test(n)), 'no VCC_n nodes: ' + [...new Set(nodes)].join(' '));
   assert.equal(new Set(nodes.map(n => n.toLowerCase())).size, 2, 'just VCC and 0');
   assert.ok(nodes.includes('0'));
-  assert.equal(deck.split('\n').filter(l => /^V\S*\s/i.test(l.trim())).length, 3, 'each rail keeps its source');
+  // one source per merged rail net (parallel sources are invalid SPICE); extra same-named rails may only be comments
+  const vs = deck.split('\n').map(l => l.trim()).filter(l => /^V/i.test(l));
+  assert.equal(vs.length, 1, 'exactly one voltage source line: ' + vs.join(' | '));
+  const t = vs[0].split(/\s+/);
+  assert.ok(t[1].toLowerCase() === 'vcc' && t[2] === '0', 'source runs from VCC to 0: ' + vs[0]);
 });
 
 test('a merged VCC rail solves to one voltage and the grounds are shared', () => {

@@ -3,6 +3,11 @@ name: Release (macOS app)
 # When a release is published, build the Mac app from the release's tag on a macOS runner and attach the
 # .dmg and .zip to that release. Nothing is signed or notarized (the install notes explain "Open Anyway").
 # macOS minutes cost about 10x Linux ones, so this runs only for releases (or by hand).
+#
+# Least privilege (#188): the build job runs npm ci, npm test and electron-builder, which means third-party code, so
+# it gets only `contents: read` and no token in its environment. It hands the .dmg and .zip on as an artifact. A
+# separate upload job, which runs no npm and no third-party actions (only actions/download-artifact), holds the one
+# write permission and attaches them to the release.
 
 on:
   release:
@@ -14,42 +19,74 @@ on:
         required: true
 
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
   group: release-${{ github.event.release.tag_name || inputs.tag }}
   cancel-in-progress: false
 
 jobs:
-  mac:
+  build:
     runs-on: macos-15
     timeout-minutes: 40
+    permissions:
+      contents: read
     env:
       TAG: ${{ github.event.release.tag_name || inputs.tag }}
-      GH_TOKEN: ${{ github.token }}
       CSC_IDENTITY_AUTO_DISCOVERY: 'false'
     steps:
       - uses: actions/checkout@v4
         with:
           ref: ${{ github.event.release.tag_name || inputs.tag }}
+          persist-credentials: false
+      - name: Tag matches package.json version
+        run: |
+          v="v$(sed -n 's/^  "version": "\(.*\)",$/\1/p' package.json | head -n 1)"
+          if [ "$v" != "$TAG" ]; then echo "::error::tag $TAG does not match package.json $v"; exit 1; fi
       - uses: actions/setup-node@v4
         with:
           node-version: 22
           cache: npm
-      - name: Tag matches package.json version
-        run: |
-          v="v$(node -p 'require("./package.json").version')"
-          if [ "$v" != "$TAG" ]; then echo "::error::tag $TAG does not match package.json $v"; exit 1; fi
       - name: Install
         run: npm ci --no-audit --no-fund
       - name: Test
         run: npm test
       - name: Build the app (.dmg and .zip)
         run: npm run build:mac -- --publish never
-      - name: Attach to the release
+      - name: Check the build made a .dmg or .zip
         run: |
           shopt -s nullglob
           files=(dist/*.dmg dist/*.zip)
           if [ ${#files[@]} -eq 0 ]; then echo "::error::no .dmg or .zip in dist/"; ls -la dist || true; exit 1; fi
           ls -la "${files[@]}"
-          gh release upload "$TAG" "${files[@]}" --clobber --repo "$GITHUB_REPOSITORY"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mac-app
+          path: |
+            dist/*.dmg
+            dist/*.zip
+          if-no-files-found: error
+          retention-days: 3
+
+  upload:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    env:
+      TAG: ${{ github.event.release.tag_name || inputs.tag }}
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: mac-app
+          path: mac-app
+      - name: Attach to the release
+        run: |
+          shopt -s nullglob
+          files=(mac-app/*.dmg mac-app/*.zip)
+          if [ ${#files[@]} -eq 0 ]; then echo "::error::the build artifact has no .dmg or .zip"; exit 1; fi
+          ls -la "${files[@]}"
+          gh release upload "$TAG" "${files[@]}" --clobber --repo "$GH_REPO"

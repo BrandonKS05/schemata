@@ -10,7 +10,9 @@ name: Automerge
 #     merged by hand: a change to the gate must not pass its own gate, and GITHUB_TOKEN cannot merge them anyway);
 #   - its head commit has a run of every check that applies to its files (Tests and SPICE export always, the macOS
 #     helper and the LaTeX exporter when it touches their paths: scripts/automerge-plan.js required), all runs fetched
-#     (every page), and every run (this workflow's own aside) is completed with success or skipped;
+#     (every page), and the newest run of each workflow on it (this workflow's own aside) is completed with success
+#     or skipped. Only the newest counts: when this workflow updates a branch, that push also starts pull_request runs
+#     that GitHub holds as action_required, and the checks it then dispatches are newer runs of the same workflows (#289);
 #   - the commit's combined status (statuses from outside Actions, such as a deployment) is success, or it has none;
 #   - it is up to date with main: its head contains main's tip (compare API, behind_by 0), so its checks ran against the
 #     main it merges into. A pull request that is behind is not merged: this workflow updates the branch (update-branch
@@ -130,7 +132,9 @@ jobs:
             runs=$(gh api --paginate "repos/$GH_REPO/actions/runs?head_sha=$sha&per_page=100" \
               --jq '.workflow_runs[] | {id, name, status, conclusion}' | jq -s 'unique_by(.id)')
             listed=$(gh api "repos/$GH_REPO/actions/runs?head_sha=$sha&per_page=1" --jq .total_count)
-            mine=$(jq --arg self "$SELF" '[.[] | select(.name != $self)]' <<<"$runs")
+            # the newest run of each workflow is the one that counts (#289): a branch this workflow updated also has
+            # pull_request runs from that push, held by GitHub as action_required, older than the checks it dispatched
+            mine=$(jq --arg self "$SELF" '[.[] | select(.name != $self)]' <<<"$runs" | node scripts/automerge-plan.js newest)
             total=$(jq length <<<"$mine")
             # every check that applies to its files must have run on this head (#271)
             missing=""

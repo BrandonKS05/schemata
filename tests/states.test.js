@@ -65,3 +65,34 @@ test('errorView: the 529 Overloaded text is also kind "rate" (#45)', () => {
   assert.match(v.heading, /busy/i);
   assert.strictEqual(v.settings, false);
 });
+
+// metaLine (#113): the summary line. Same order and wording as renderMeta today:
+// "N part(s) · M wire(s)", then " · read <readAgo>" if readAgo is non-empty, then " · editing" if frozen.
+test('metaLine: singular and plural parts and wires', () => {
+  assert.strictEqual(S.metaLine({ parts: 1, wires: 1 }), '1 part · 1 wire');
+  assert.strictEqual(S.metaLine({ parts: 2, wires: 0 }), '2 parts · 0 wires');
+  assert.strictEqual(S.metaLine({ parts: 0, wires: 2 }), '0 parts · 2 wires');
+  assert.strictEqual(S.metaLine({ parts: 12, wires: 1 }), '12 parts · 1 wire');
+});
+
+test('metaLine: "read …" follows the counts when there is one', () => {
+  assert.strictEqual(S.metaLine({ parts: 3, wires: 4, readAgo: '2 min ago' }), '3 parts · 4 wires · read 2 min ago');
+  assert.strictEqual(S.metaLine({ parts: 1, wires: 1, readAgo: 'just now' }), '1 part · 1 wire · read just now');
+});
+
+test('metaLine: an empty or missing readAgo leaves no "read"', () => {
+  assert.strictEqual(S.metaLine({ parts: 3, wires: 4, readAgo: '' }), '3 parts · 4 wires');
+  assert.strictEqual(S.metaLine({ parts: 3, wires: 4 }), '3 parts · 4 wires');
+});
+
+test('metaLine: frozen adds " · editing" last', () => {
+  assert.strictEqual(S.metaLine({ parts: 1, wires: 0, frozen: true }), '1 part · 0 wires · editing');
+  assert.strictEqual(S.metaLine({ parts: 2, wires: 1, readAgo: '5 s ago', frozen: true }), '2 parts · 1 wire · read 5 s ago · editing');
+  assert.strictEqual(S.metaLine({ parts: 2, wires: 1, frozen: false }), '2 parts · 1 wire');
+});
+
+test('metaLine: app.js renderMeta uses States.metaLine', () => {
+  const app = fs.readFileSync(path.join(__dirname, '..', 'public', 'app.js'), 'utf8');
+  const i = app.indexOf('function renderMeta');
+  assert.ok(/States\.metaLine\(/.test(app.slice(i, app.indexOf('function showError', i))));
+});

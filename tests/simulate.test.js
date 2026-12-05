@@ -270,6 +270,27 @@ test('a readable capacitor, inductor or AC value adds no assumed-value note', ()
   }
 });
 
+// ---- space-grouped thousands (#109) ----
+test('digits grouped in threes by a space, NBSP or thin space read as one number', () => {
+  assert.equal(parseValue('1 000 Ω'), 1000);
+  assert.equal(parseValue('2 200 000'), 2.2e6);
+  assert.equal(parseValue('1 000'), 1000);
+  assert.equal(parseValue('10 000'), 10000);
+  assert.equal(parseValue('1 000 Ω'), 1000);
+  assert.equal(parseValue('1 000 Ω'), 1000);
+  assert.equal(parseValue('2 200 000'), 2.2e6);
+  near(parseValue('10 000 µF', 'F'), 0.01, 1e-9, '10 000 µF');
+});
+
+test('space grouping leaves other space-separated values unchanged', () => {
+  assert.equal(parseValue('4 7k'), 4);          // not groups of three: the first number, as before
+  // today this is null (the 5 is read as RKM digits of the 100, then skipped as a tolerance); 100 would be fine too, 1005 or 5 would not
+  const t = parseValue('100 5%');
+  assert.ok(t === null || t === 100, 'got ' + t);
+  assert.equal(parseValue('R1 220'), 1);
+  assert.equal(parseValue('10k 1/4W'), 10000);
+});
+
 // ---- uppercase unit prefixes (#108) ----
 test('an uppercase P, N or U prefix before a unit reads as pico, nano or micro', () => {
   // 22 PF = 22e-12, 10 UF = 10e-6, 4.7 NF = 4.7e-9, 10 UH = 10e-6

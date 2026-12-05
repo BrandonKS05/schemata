@@ -2506,8 +2506,10 @@
     var n = comps().filter(function (c) { return !isNet(c); }).length;
     var unsure = comps().filter(function (c) { return c.unclear; }).length;   // parts the model could not read for sure: a click goes to the next
     var readAgo = TimeAgo.ago(Date.now(), state.readAt);   // "" when there is no reading time: then no "read …" at all
-    var html = escapeHtml(n + ' part' + (n === 1 ? '' : 's') + ' · ' + wires().length + ' wires' + (readAgo ? ' · read ' + readAgo : '')) +
-      (unsure ? ' · <button class="to-check" type="button" title="Show the next part to check">' + unsure + ' to check</button>' : '') + (state.frozen ? ' · editing' : '');
+    // public/states.js: "1 part · 1 wire · read 2 min ago"; the "to check" button goes before " · editing", as it always has
+    var html = escapeHtml(States.metaLine({ parts: n, wires: wires().length, readAgo: readAgo })) +
+      (unsure ? ' · <button class="to-check" type="button" title="Show the next part to check">' + unsure + ' to check</button>' : '') +
+      (state.frozen ? ' · editing' : '');
     if (els.meta.innerHTML !== html) els.meta.innerHTML = html;   // unchanged, the button stays put under the pointer
     checksFollow();
   }
@@ -2888,9 +2890,8 @@
   function findComp(id) { return comps().find(function (c) { return c.id === id; }) || null; }
   function typeLabel(t) { var e = TYPES.find(function (x) { return x.type === t; }); return e ? e.label : (EXTRA_TYPES[t] || t); }
   function nextId(type) {
-    var e = TYPES.find(function (x) { return x.type === type; }), prefix = e ? e.id : 'X', n = 1;
-    while (comps().some(function (c) { return c.id === prefix + n; })) n++;
-    return prefix + n;
+    var e = TYPES.find(function (x) { return x.type === type; });
+    return PartId.nextId(state.circuit, e ? e.id : 'X');   // public/partid.js: not an id another part has in any case
   }
   function freeSpot() {   // an empty place near the drawing for a new part
     var list = comps(); if (!list.length) return { x: 20, y: 20 };
@@ -2980,6 +2981,7 @@
     els.paper.classList.toggle('wiring', !!state.wiring);
     applySelection();
     if (state.frozen) renderInspector();
+    paperLabel();
   }
   function applySelection() {
     $$('.sel', els.paper).forEach(function (el) { el.classList.remove('sel'); });
@@ -2988,7 +2990,34 @@
     else if (s.kind === 'label') $$('g.free', els.paper).forEach(function (g) { if (Number(g.getAttribute('data-l')) === s.i) g.classList.add('sel'); });
     else $$('polyline.wire', els.paper).forEach(function (p) { if (Number(p.getAttribute('data-w')) === s.i) p.classList.add('sel'); });
   }
-  function select(sel) { state.sel = sel; applySelection(); renderInspector(); }
+  function select(sel) { state.sel = sel; applySelection(); renderInspector(); paperLabel(); }
+  // ---------- choosing parts from the keyboard (public/partnav.js)
+  // On a frozen drawing, [ and ] select the part before or after the selected one in reading order, and Enter selects
+  // the part that has focus (parts.js lets Tab and the arrows reach them). The selected part also takes focus, so its
+  // ring and card show, and the drawing's label names it for screen readers.
+  function navParts() { return comps().filter(function (c) { return c && !isNet(c); }); }
+  function paperLabel() {
+    var n = navParts().length, s = state.sel, c = s && s.kind === 'comp' ? findComp(s.id) : null;
+    var l = 'Schematic' + (n ? ', ' + n + ' part' + (n === 1 ? '' : 's') : '');
+    if (state.frozen && n) l += c ? '. Selected: ' + PartNav.partLabel(c) : '. Press ] or [ to select a part';
+    if (els.paper.getAttribute('aria-label') !== l) els.paper.setAttribute('aria-label', l);
+  }
+  function focusPart(id) {
+    var g = [].slice.call(els.paper.querySelectorAll('g.comp')).filter(function (x) { return x.getAttribute('data-id') === id; })[0];
+    if (g && g.getAttribute('tabindex') != null) g.focus();
+  }
+  function partNavKey(e) {
+    if (!state.frozen || e.metaKey || e.ctrlKey || e.altKey || els.latexDialog.open || els.recentDialog.open) return;
+    if (e.key === '[' || e.key === ']') {
+      var s = state.sel, cur = s && s.kind === 'comp' ? s.id : null;
+      var id = PartNav.nextPart(navParts(), cur, e.key === ']' ? 1 : -1);
+      if (id == null) return;
+      e.preventDefault(); select({ kind: 'comp', id: id }); focusPart(id);
+    } else if (e.key === 'Enter') {
+      var g = e.target.closest && e.target.closest('g.comp'); if (!g) return;
+      e.preventDefault(); select({ kind: 'comp', id: g.getAttribute('data-id') });
+    }
+  }
   function renderInspector() {
     var s = state.sel, comp = s && s.kind === 'comp' ? findComp(s.id) : null, wire = s && s.kind === 'wire' ? wires()[s.i] : null, label = s && s.kind === 'label' ? labels()[s.i] : null;
     els.inspLabel.hidden = !label;
@@ -3165,6 +3194,8 @@
       var ny = clamp(Math.round((drag.y0 + (e.clientY - drag.py) * drag.upp) / 2) * 2, lo, GRID_MAX);
       if (nx !== c.x || ny !== c.y) { c.x = nx; c.y = ny; renderPaper(); }
     });
+    els.paper.setAttribute('tabindex', '0'); els.paper.setAttribute('role', 'group');   // focusable: [ and ] select parts
+    els.paper.addEventListener('keydown', partNavKey);
     var endDrag = function () { if (drag) { drag = null; renderMeta(); histPush(); } };
     els.paper.addEventListener('pointerup', endDrag); els.paper.addEventListener('pointercancel', endDrag);
 

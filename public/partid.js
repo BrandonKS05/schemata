@@ -3,7 +3,9 @@
    a "." ("R1.5" would read back as part R1) or whitespace, and must not be another part's id in any case.
    - checkId(circuit, oldId, newId): { ok: true } or { ok: false, why } with a reason to show the user. The part's own
      id, in any case, is not a clash. The caller trims first.
-   - renameId(circuit, oldId, newId): renames the part and rewrites every wire end that belonged to it, in place. */
+   - renameId(circuit, oldId, newId): renames the part and rewrites every wire end that belonged to it, in place.
+   - nextId(circuit, prefix): the id for a new part, the first prefix + N (N from 1) that no part has in any case
+     ("r1" there: "R2"), so it always passes checkId. "." and whitespace are taken out of the prefix. */
 (function (global) {
   'use strict';
   function checkId(circuit, oldId, newId) {
@@ -28,7 +30,15 @@
     });
     return circuit;
   }
-  var api = { checkId: checkId, renameId: renameId };
+  function nextId(circuit, prefix) {
+    var p = String(prefix == null ? '' : prefix).replace(/[.\s]+/g, '') || 'X';
+    var used = {};
+    ((circuit && circuit.components) || []).forEach(function (c) { if (c && c.id != null) used[String(c.id).toLowerCase()] = true; });
+    var n = 1;
+    while (used[(p + n).toLowerCase()]) n++;
+    return p + n;
+  }
+  var api = { checkId: checkId, renameId: renameId, nextId: nextId };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else global.PartId = api;
 })(typeof window !== 'undefined' ? window : globalThis);

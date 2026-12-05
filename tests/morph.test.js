@@ -11,7 +11,7 @@
 //     SetupFlow.morphMs(reducedMotion) -> the length of the morph in ms: 600..1200 normally, 0..200 with reduced motion.
 //     In 'morph': skip works (done, reason 'skip'); start-anyway, enter, align-locked and lock-shown do nothing; morph-done outside
 //     'morph' does nothing.
-//   app.js: runs the flow with morph on, waits SetupFlow.morphMs, dispatches 'morph-done', and then focuses #sfTitle (the heading).
+//   app.js (#202): draws the morph through AlignView.morphFrame, no longer morph/mixColor. It runs the flow with morph on, waits SetupFlow.morphMs, dispatches 'morph-done', and then focuses #sfTitle (the heading).
 'use strict';
 const assert = require('node:assert/strict');
 const { test } = require('node:test');
@@ -160,7 +160,7 @@ test('app.js runs the morph for SetupFlow.morphMs and then moves focus to the he
   const i = app.indexOf("'morph-done'");
   assert.ok(i >= 0, "app.js dispatches 'morph-done'");
   assert.ok(/sfTitle\.focus\(/.test(app.slice(i, i + 1500)), 'the alignment heading takes focus after the morph');
-  assert.ok(/AlignView\.morph\(/.test(app) && /AlignView\.mixColor\(/.test(app), 'the scan\'s points are drawn through morph and mixColor');
+  assert.ok(/AlignView\.morphFrame\(/.test(app), 'the scan\'s points are drawn through AlignView.morphFrame (#202)');
 });
 
 test('app.js draws no console errors of its own on the morph path', () => {

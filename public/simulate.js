@@ -70,18 +70,27 @@
     }
   }
 
+  // Is a switch drawn open? Its value or notes say "open", "off" or "drawn open" (any case), and not also "closed" or
+  // "on" ("on/off" is a description, not a state). With no state written it is closed, as before. The simulation
+  // starts there; a hand toggle (opts.switches[id]: true open, false closed) wins.
+  function drawnOpen(part) {
+    var t = String((part && part.value) || '') + ' ' + String((part && part.notes) || '');
+    return /\b(open|off)\b/i.test(t) && !/\b(closed?|on)\b/i.test(t);
+  }
+
   // A transistor's current gain: the number right after β, beta or hFE (any case, then an optional = or :), wherever
   // it is in the label, so the part number ("BC547 hFE=300") is never read as the gain. 100 when there is none, or
   // when it is not a positive number.
-  function gainOf(text) {
+  function gainGiven(text) {   // the gain written on the part, or null
     // an SI k after the number is thousands ("hFE=1k" is 1000) when it ends the word ("1kHz" is not a gain suffix).
     // Digits after the k make it the decimal point, as in a resistor's 4k7: "1k5" is 1500. A number that already has
     // a point ("1.5k3") is not a gain, so the default stands.
     var m = /(?:β|beta|hfe)\s*[=:]?\s*([+-]?\d*\.?\d+(?:e[+-]?\d+)?)(?:(k)(\d*)(?![a-z]))?/i.exec(String(text == null ? '' : text));
     var b = !m ? NaN : !m[2] ? parseFloat(m[1]) : !m[3] ? parseFloat(m[1]) * 1000
       : /^[+-]?\d+$/.test(m[1]) ? parseFloat(m[1] + '.' + m[3]) * 1000 : NaN;
-    return isFinite(b) && b > 0 ? b : 100;
+    return isFinite(b) && b > 0 ? b : null;
   }
+  function gainOf(text) { var b = gainGiven(text); return b == null ? 100 : b; }
 
   // A capacitor's label in the forms parseValue reads -> { text, note }. A printed 3-digit code (the whole label, with
   // an optional tolerance letter and an optional voltage rating before or after it, "104 50V") is two digits times a
@@ -126,36 +135,44 @@
 
   // ---- the netlist: every part becomes elements between nets
   // Each element: { kind, id, nodes: [net indices], ... } where net 0 is ground.
+  // the caller's maps by part id (hand toggles, wiper positions), own entries only: a part named "constructor" or
+  // "__proto__" must not read what every object inherits
+  function ownMap(m) {
+    var out = Object.create(null);
+    if (m && typeof m === 'object') Object.keys(m).forEach(function (k) { out[k] = m[k]; });
+    return out;
+  }
   function build(drawn, opts) {
-    opts = opts || {};
+    opts = Object.assign({}, opts || {});
+    opts.switches = ownMap(opts.switches); opts.wipers = ownMap(opts.wipers);
     var parts = drawn.parts || [], conns = drawn.connections || [];
     var assumptions = [], skipped = [];
     // union-find over the pins the wires join
-    var parent = {};
+    var parent = Object.create(null);
     function find(k) { if (parent[k] == null) parent[k] = k; while (parent[k] !== k) { parent[k] = parent[parent[k]]; k = parent[k]; } return k; }
     function union(a, b) { parent[find(a)] = find(b); }
     conns.forEach(function (c) { union(c.from, c.to); });
     // named points with the same name are the same net, as on any schematic: net labels, terminals and supplies of any
     // symbol, spacing and case aside (Schematic.render's net list joins them the same way)
-    var byName = {};
+    var byName = Object.create(null);
     parts.forEach(function (p) {
       if (!/^(node|terminal|supply|supply_bar|supply_circle|supply_arrow)$/.test(p.type)) return;
       var k = p.id + '.1', n = String(p.value == null ? '' : p.value).trim().toLowerCase();
       if (!n) return;
       if (byName[n]) union(k, byName[n]); else byName[n] = k;
     });
-    var railOn = {};   // net -> the rail that drives it
-    var groundRoots = {};
+    var railOn = Object.create(null);   // net -> the rail that drives it
+    var groundRoots = Object.create(null);
     parts.forEach(function (p) { if (p.type === 'ground') groundRoots[find(p.id + '.1')] = true; });
 
-    var netIndex = {}, nets = [{ name: 'GND', pins: [] }];
+    var netIndex = Object.create(null), nets = [{ name: 'GND', pins: [] }];
     function net(key) {
       var r = find(key);
       if (groundRoots[r]) return 0;
       if (netIndex[r] == null) { netIndex[r] = nets.length; nets.push({ name: '', pins: [] }); }
       return netIndex[r];
     }
-    var pinNet = {};
+    var pinNet = Object.create(null);
     function pin(p, name) { var k = p.id + '.' + name, n = net(k); pinNet[k] = n; nets[n].pins.push(k); return n; }
 
     var els = [];
@@ -239,7 +256,7 @@
           break;
         case 'switch': {
           a = pin(p, '1'); b = pin(p, '2');
-          var open = opts.switches && opts.switches[p.id] != null ? opts.switches[p.id] : false;
+          var open = opts.switches && opts.switches[p.id] != null ? opts.switches[p.id] : drawnOpen(p);   // a hand toggle wins; else as drawn
           els.push(open ? { kind: 'open', id: p.id, nodes: [a, b], pins: ['1', '2'], open: true } : { kind: 'V', id: p.id, nodes: [a, b], v: 0, pins: ['1', '2'], short: true });
           break;
         }
@@ -303,7 +320,9 @@
           break;
         }
         case 'npn': case 'pnp':
-          if (!assumptions.some(function (s) { return /^Transistors/.test(s); })) assumptions.push('Transistors: β = 100, I_S = 10 fA');
+          var given = gainGiven(p.value);
+          var note = given == null ? 'Transistors with no gain written (β, beta or hFE): β = 100, I_S = 10 fA' : 'Transistors: I_S = 10 fA';
+          if (assumptions.indexOf(note) < 0) assumptions.push(note);
           els.push({ kind: 'Q', id: p.id, pnp: t === 'pnp', nodes: [pin(p, 'c'), pin(p, 'b'), pin(p, 'e')], pins: ['c', 'b', 'e'], beta: gainOf(p.value), is: 1e-14 });
           break;
         case 'nmos': case 'pmos': {
@@ -313,7 +332,7 @@
           break;
         }
         case 'opamp': {
-          var used = {};
+          var used = Object.create(null);
           conns.forEach(function (c) { [c.from, c.to].forEach(function (k) { if (k.indexOf(p.id + '.') === 0) used[k.slice(p.id.length + 1)] = true; }); });
           var e = { kind: 'E', id: p.id, nodes: [pin(p, 'out'), pin(p, 'inp'), pin(p, 'inn')], pins: ['out', 'inp', 'inn'] };
           if (used.vp) e.vp = pin(p, 'vp');
@@ -490,7 +509,7 @@
       if (e.kind === 'M') n = [n[0], n[2]];          // gate draws nothing
       for (var i = 1; i < n.length; i++) { adj[n[0]].push(n[i]); adj[n[i]].push(n[0]); }
     });
-    var seen = {}, stack = [0, net.refNet];
+    var seen = Object.create(null), stack = [0, net.refNet];
     while (stack.length) { var k = stack.pop(); if (seen[k]) continue; seen[k] = true; adj[k].forEach(function (m) { stack.push(m); }); }
     return seen;
   }
@@ -505,7 +524,7 @@
       if (e.kind === 'M') n = [n[0], n[2]];
       for (var i = 1; i < n.length; i++) { adj[n[0]].push(n[i]); adj[n[i]].push(n[0]); }
     });
-    var seen = {}, stack = [a];
+    var seen = Object.create(null), stack = [a];
     while (stack.length) { var k = stack.pop(); if (k === b) return true; if (seen[k]) continue; seen[k] = true; adj[k].forEach(function (m) { stack.push(m); }); }
     return false;
   }
@@ -517,7 +536,7 @@
     var vs = els.filter(function (e) { return e.kind === 'V'; });
     var shorted = vs.filter(function (e) { return e.nodes[0] === e.nodes[1]; }).map(function (e) { return e.id; });
     if (shorted.length) return shorted.join(', ') + (shorted.length > 1 ? ' are' : ' is') + ' shorted: both ends are wired to the same point, so the simulation has no answer.';
-    var byPair = {}, pairs = [];
+    var byPair = Object.create(null), pairs = [];
     vs.forEach(function (e) {
       var key = Math.min(e.nodes[0], e.nodes[1]) + ',' + Math.max(e.nodes[0], e.nodes[1]);
       if (byPair[key]) { if (byPair[key].length === 1) pairs.push(byPair[key]); byPair[key].push(e.id); } else byPair[key] = [e.id];
@@ -559,7 +578,7 @@
     var nets = net.nets.map(function (n, i) { return { name: n.name, v: V[i], floating: !live[i], pins: n.pins }; });
 
     // current into each pin of each part
-    var pinI = {}, parts = {};
+    var pinI = Object.create(null), parts = Object.create(null);
     function into(id, p, i) { pinI[id + '.' + p] = (pinI[id + '.' + p] || 0) + i; }
     sol.branches.forEach(function (e, k) { e._i = sol.Ib[k]; });
     // The GMIN leak: every net leaks GMIN x |V| to ground, so in an open loop a resistor or source "carries" picoamps
@@ -641,12 +660,12 @@
     warnings = warnings.filter(Boolean);
 
     // current along each drawn wire: per group of wires that touch, a spanning tree carries what each pin puts in
-    var wires = {}, conns = drawn.connections || [], adj = {};
+    var wires = Object.create(null), conns = drawn.connections || [], adj = Object.create(null);
     conns.forEach(function (c, k) {
       (adj[c.from] = adj[c.from] || []).push({ to: c.to, k: k, dir: 1 });
       (adj[c.to] = adj[c.to] || []).push({ to: c.from, k: k, dir: -1 });
     });
-    var isGround = {}, seen = {};
+    var isGround = Object.create(null), seen = Object.create(null);
     (drawn.parts || []).forEach(function (p) { if (p.type === 'ground') isGround[p.id + '.1'] = true; });
     Object.keys(adj).forEach(function (start) {
       if (seen[start]) return;
@@ -654,11 +673,11 @@
       var group = [], q = [start]; seen[start] = true;
       while (q.length) { var k = q.shift(); group.push(k); adj[k].forEach(function (e) { if (!seen[e.to]) { seen[e.to] = true; q.push(e.to); } }); }
       var root = group.filter(function (k) { return isGround[k]; })[0] || group[0];
-      var order = [root], up = {}, done = {}; done[root] = true;
+      var order = [root], up = Object.create(null), done = Object.create(null); done[root] = true;
       for (var h = 0; h < order.length; h++) (function (par) {
         adj[par].forEach(function (e) { if (!done[e.to]) { done[e.to] = true; up[e.to] = { e: e, parent: par }; order.push(e.to); } });
       })(order[h]);
-      var flow = {};   // current flowing from this pin up toward the root
+      var flow = Object.create(null);   // current flowing from this pin up toward the root
       group.forEach(function (k) { flow[k] = -(pinI[k] || 0); });   // what the part pushes out into the wire
       for (var o = order.length - 1; o > 0; o--) {
         var kk = order[o], e = up[kk].e;
@@ -692,10 +711,10 @@
       return /^\d/.test(s) ? 'N' + s : s;
     });
     // keep names unique
-    var taken = {}; names = names.map(function (s) { var t = s, k = 2; while (taken[t.toLowerCase()] && t !== '0') t = s + '_' + (k++); taken[t.toLowerCase()] = true; return t; });
+    var taken = Object.create(null); names = names.map(function (s) { var t = s, k = 2; while (taken[t.toLowerCase()] && t !== '0') t = s + '_' + (k++); taken[t.toLowerCase()] = true; return t; });
     function nn(i) { return names[i]; }
     // element names are unique ignoring case, as SPICE reads them: "R1", "1" and "r1" become R1, R1_2, r1_3
-    var used = {};
+    var used = Object.create(null);
     function ref(prefix, id, part) {
       var s = String(id).replace(/[^A-Za-z0-9_]/g, '_');
       s = (s.charAt(0).toUpperCase() === prefix ? s : prefix + s) + (part ? '_' + part : '');
@@ -705,7 +724,20 @@
       return t;
     }
     // the title is a comment line: a line break in it would start a line of its own in the deck
-    var lines = ['* ' + (String(title || 'Schemata circuit').replace(/\s*[\r\n]+\s*/g, ' ').trim() || 'Schemata circuit'), '* Netlist exported by Schemata from a hand-drawn schematic', ''], models = {}, sub = {};
+    var lines = ['* ' + (String(title || 'Schemata circuit').replace(/\s*[\r\n]+\s*/g, ' ').trim() || 'Schemata circuit'), '* Netlist exported by Schemata from a hand-drawn schematic', ''], models = Object.create(null), sub = Object.create(null);
+    // one .model per distinct parameter set: parts with the same parameters share it, and the first set under a name keeps
+    // the plain name (QNPN, DLED18); another set that would take that name gets a suffix saying what differs (QNPN_B300,
+    // DLED19_194), so no part is simulated with another's gain or Is
+    function tag(x) { return String(+(+x).toPrecision(6)).replace('.', 'p').replace(/-/g, 'm').replace('+', ''); }
+    function modelName(base, suffix, body) {
+      var text = body(), name = base, k = 2;
+      if (models[name] && models[name] !== '.model ' + name + ' ' + text) {
+        name = base + suffix;
+        while (models[name] && models[name] !== '.model ' + name + ' ' + text) name = base + suffix + '_' + (k++);
+      }
+      models[name] = '.model ' + name + ' ' + text;
+      return name;
+    }
     net.els.forEach(function (e) {
       var n = e.nodes;
       switch (e.kind) {
@@ -722,13 +754,12 @@
           else lines.push(ref('V', e.id) + ' ' + nn(n[0]) + ' ' + nn(n[1]) + ' DC ' + spiceNum(e.v));
           break;
         case 'D': {
-          var model = e.led ? 'DLED' + String(Math.round(e.vf * 10)) : e.bv ? 'DZ' + String(e.bv).replace('.', 'V') : 'DSI';
-          models[model] = '.model ' + model + ' D(Is=' + e.is.toExponential(3) + ' N=' + e.n + (e.bv ? ' BV=' + e.bv + ' IBV=1m' : '') + ')';
+          var model = modelName(e.led ? 'DLED' + String(Math.round(e.vf * 10)) : e.bv ? 'DZ' + String(e.bv).replace('.', 'V') : 'DSI',
+            e.led ? '_' + tag(e.vf * 100) : e.bv ? '_' + tag(e.bv) : '_' + tag(e.is), function (m) { return 'D(Is=' + e.is.toExponential(3) + ' N=' + e.n + (e.bv ? ' BV=' + e.bv + ' IBV=1m' : '') + ')'; });
           lines.push(ref('D', e.id) + ' ' + nn(n[0]) + ' ' + nn(n[1]) + ' ' + model); break;
         }
         case 'Q': {
-          var qm = e.pnp ? 'QPNP' : 'QNPN';
-          models[qm] = '.model ' + qm + ' ' + (e.pnp ? 'PNP' : 'NPN') + '(Is=1e-14 Bf=' + e.beta + ')';
+          var qm = modelName(e.pnp ? 'QPNP' : 'QNPN', '_B' + tag(e.beta), function () { return (e.pnp ? 'PNP' : 'NPN') + '(Is=1e-14 Bf=' + e.beta + ')'; });
           lines.push(ref('Q', e.id) + ' ' + nn(n[0]) + ' ' + nn(n[1]) + ' ' + nn(n[2]) + ' ' + qm); break;
         }
         case 'M': {
@@ -763,5 +794,5 @@
     return lines.join('\n');
   }
 
-  global.Simulate = { solve: solve, toSpice: toSpice, parseValue: parseValue, format: format };
+  global.Simulate = { solve: solve, toSpice: toSpice, parseValue: parseValue, format: format, drawnOpen: drawnOpen };
 })(typeof window !== 'undefined' ? window : globalThis);

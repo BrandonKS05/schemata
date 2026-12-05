@@ -206,3 +206,76 @@ test('a capacitor code solves like any capacitor: it is open at DC, with its vol
     assert.ok(!r.assumptions.some(a => /^C1:/.test(a)), 'no assumption for a readable code: ' + JSON.stringify(r.assumptions));
   }
 });
+
+// ---- one model per distinct parameter set (#214) ----
+const modelsOf = (deck) => {
+  const m = {};
+  deck.split('\n').forEach(l => { const x = /^\.model\s+(\S+)\s+(\w+)\s*\((.*)\)/i.exec(l.trim()); if (x) m[x[1].toLowerCase()] = { type: x[2].toUpperCase(), params: x[3] }; });
+  return m;
+};
+const paramOf = (model, name) => { const x = new RegExp('\\b' + name + '\\s*=\\s*([0-9.eE+-]+)', 'i').exec(model.params); return x ? Number(x[1]) : null; };
+// {instance name: its model record}, from the element lines whose last token is a model name
+const modelOfInstance = (deck, first) => {
+  const m = modelsOf(deck), out = {};
+  deck.split('\n').map(l => l.trim()).filter(l => /^[QD]/i.test(l) && !l.startsWith('*')).forEach(l => {
+    const t = l.split(/\s+/); out[t[0].toUpperCase()] = m[t[t.length - 1].toLowerCase()];
+  });
+  return out;
+};
+const parts = (q1, q2, d1, d2) => ({
+  components: [c('V1', 'battery', 10, 30, '9 V', 90), c('Q1', 'npn', 30, 10, q1), c('Q2', 'npn', 60, 10, q2), c('D1', 'led', 30, 40, d1), c('D2', 'led', 60, 40, d2), c('G', 'ground', 30, 60)],
+  wires: [],
+});
+
+test('transistors with different gains get their own models, each with its own Bf (#214)', () => {
+  const deck = toSpice(render(parts('hFE=50', 'hFE=300', '', '')));
+  const inst = modelOfInstance(deck);
+  assert.equal(paramOf(inst.Q1, 'Bf'), 50, deck);
+  assert.equal(paramOf(inst.Q2, 'Bf'), 300, deck);
+  assert.notEqual(inst.Q1, inst.Q2);
+});
+
+test('transistors with the same gain share one model; the default-gain case is unchanged (#214 guard)', () => {
+  const deck = toSpice(render(parts('hFE=120', 'hFE=120', '', '')));
+  const inst = modelOfInstance(deck);
+  assert.equal(inst.Q1, inst.Q2);
+  assert.equal(paramOf(inst.Q1, 'Bf'), 120);
+  assert.equal(Object.keys(modelsOf(deck)).filter(k => /^q/.test(k)).length, 1, 'one transistor model');
+  // plain parts, no gain given: one model, as before
+  const plain = toSpice(render(parts('', '', '', '')));
+  assert.equal(Object.keys(modelsOf(plain)).filter(k => /^q/.test(k)).length, 1, plain);
+  assert.equal(paramOf(modelOfInstance(plain).Q1, 'Bf'), 100);
+});
+
+test('an NPN and a PNP never share a model, and each keeps its own Bf (#214)', () => {
+  const deck = toSpice(render({ components: [c('Q1', 'npn', 30, 10, 'hFE=80'), c('Q2', 'pnp', 60, 10, 'hFE=200'), c('G', 'ground', 30, 60)], wires: [] }));
+  const inst = modelOfInstance(deck);
+  assert.equal(inst.Q1.type, 'NPN'); assert.equal(inst.Q2.type, 'PNP');
+  assert.equal(paramOf(inst.Q1, 'Bf'), 80); assert.equal(paramOf(inst.Q2, 'Bf'), 200);
+});
+
+test('LEDs whose Vf differ by less than 0.1 V get different models, each with its own Is (#214)', () => {
+  const deck = toSpice(render(parts('', '', 'Vf=1.85 V', 'Vf=1.94 V')));
+  const inst = modelOfInstance(deck);
+  assert.notEqual(inst.D1, inst.D2, 'they collide as DLED19:\n' + deck);
+  assert.ok(paramOf(inst.D1, 'Is') > 0 && paramOf(inst.D2, 'Is') > 0);
+  assert.notEqual(paramOf(inst.D1, 'Is'), paramOf(inst.D2, 'Is'));
+  assert.ok(paramOf(inst.D1, 'Is') > paramOf(inst.D2, 'Is'), 'lower Vf means a larger Is');
+  assert.equal(Object.keys(modelsOf(deck)).filter(k => /led/i.test(k)).length, 2);
+});
+
+test('LEDs with the same Vf share one model; a single LED is unchanged (#214 guard)', () => {
+  const deck = toSpice(render(parts('', '', 'Vf=2 V', 'Vf=2 V')));
+  const inst = modelOfInstance(deck);
+  assert.equal(inst.D1, inst.D2);
+  assert.equal(Object.keys(modelsOf(deck)).filter(k => /led/i.test(k)).length, 1);
+});
+
+test('the header comment does not claim a gain the deck does not use (#214)', () => {
+  const deck = toSpice(render(parts('hFE=50', 'hFE=300', '', '')));
+  const claim = deck.split('\n').filter(l => /^\*/.test(l) && /β\s*=\s*100|beta\s*=\s*100/i.test(l));
+  assert.deepEqual(claim, [], 'neither transistor has β = 100:\n' + deck);
+  // a part that really is at the default keeps saying so
+  const plain = toSpice(render(parts('', '', '', '')));
+  assert.ok(/β\s*=\s*100/.test(plain) || /Bf=100/.test(plain));
+});

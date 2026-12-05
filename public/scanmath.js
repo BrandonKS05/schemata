@@ -84,7 +84,7 @@
   // [{ from: 'id.pin', to: 'id.pin' }] as Schematic.render returns them (pins already resolved); PINS: Schematic.PINS.
   // Connection points (ground, supplies, terminals, net labels, nodes, junctions) are never open: they are how a
   // drawing says "connected" without a wire. Neither are an op-amp's supply pins (usually left off a drawing) or a
-  // potentiometer's wiper (one used as a plain resistor). Returns [{ id, pins: [names] }] in the order of parts.
+  // potentiometer's wiper (one used as a plain resistor), nor one end of a pot whose wiper is wired (a rheostat). Returns [{ id, pins: [names] }] in the order of parts.
   var NO_OPEN = /^(ground|supply|supply_bar|supply_circle|supply_arrow|terminal|node|junction|other)$/;
   var OPTIONAL = { opamp: { vp: true, vn: true }, potentiometer: { w: true } };
   function openPins(parts, connections, PINS) {
@@ -94,6 +94,8 @@
     parts.forEach(function (p) {
       if (!PINS[p.type] || NO_OPEN.test(p.type)) return;
       var open = Object.keys(PINS[p.type]).filter(function (pin) { return !wired[p.id + '.' + pin] && !(OPTIONAL[p.type] && OPTIONAL[p.type][pin]); });
+      // a pot wired as a rheostat (the wiper and one end, the other end unused) is complete, either way round
+      if (p.type === 'potentiometer' && wired[p.id + '.w'] && open.length === 1) return;
       if (open.length) out.push({ id: p.id, pins: open });
     });
     return out;

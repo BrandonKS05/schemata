@@ -14,21 +14,29 @@
   // ---- values
   var PREFIX = { f: 1e-15, p: 1e-12, n: 1e-9, u: 1e-6, 'µ': 1e-6, 'μ': 1e-6, m: 1e-3, k: 1e3, K: 1e3, M: 1e6, G: 1e9, R: 1, r: 1 };
   // The first number in the text with its SI prefix: "10 kΩ" 1e4, "4k7" 4700, "4R7" 4.7, "2.2µF" 2.2e-6, "1Meg" 1e6,
-  // "−5 V" -5. `unit` (a regex source) limits it to a number followed by that unit when one is present.
+  // "1e3" 1000, "−5 V" -5. `unit` (a regex source) limits it to a number followed by that unit when one is present.
+  // A fraction ("1/2 W") is the value only when the unit asked for follows it; otherwise it is a rating written beside
+  // the value ("1/4W 10k" is a 10 kΩ quarter-watt resistor) and is passed over, not read as its 1 or its 4.
   function parseValue(text, unit) {
     if (text == null) return null;
     var s = String(text).replace(/[−–]/g, '-').replace(/,/g, '.');
-    var re = new RegExp('([+-]?)\\s*(\\d*\\.?\\d+)\\s*(meg|Meg|MEG|[fpnuµμmkKMGRr])?(\\d+)?\\s*' + (unit ? '(?:' + unit + ')' : ''), unit ? 'i' : '');
-    var m = s.match(re);
-    if (!m && unit) return null;
-    if (!m) return null;
-    var n = parseFloat(m[2]), p = m[3] || '';
-    if (/^meg$/i.test(p)) n *= 1e6;
-    else if (p) {
-      if (m[4]) n = parseFloat(m[2] + '.' + m[4]);   // 4k7, 2R2
-      n *= PREFIX[p];
+    // sign; a fraction (numerator, denominator) or a number with an optional exponent; prefix; RKM digits; unit
+    var re = new RegExp('([+-]?)\\s*(?:(\\d+)\\s*/\\s*(\\d+)|(\\d*\\.?\\d+(?:[eE][+-]?\\d+)?))\\s*(meg|Meg|MEG|[fpnuµμmkKMGRr])?(\\d+)?\\s*' +
+      (unit ? '(?:' + unit + ')' : ''), unit ? 'gi' : 'g');
+    var m;
+    while ((m = re.exec(s))) {
+      var frac = m[2] != null;
+      if (frac && !unit) continue;   // a rating beside the value
+      var n = frac ? +m[2] / +m[3] : parseFloat(m[4]), p = m[5] || '';
+      if (frac && +m[3] === 0) return null;
+      if (/^meg$/i.test(p)) n *= 1e6;
+      else if (p) {
+        if (m[6] && !frac) n = parseFloat(m[4] + '.' + m[6]);   // 4k7, 2R2
+        n *= PREFIX[p];
+      }
+      return m[1] === '-' ? -n : n;
     }
-    return m[1] === '-' ? -n : n;
+    return null;
   }
 
   var SI = [[1e9, 'G'], [1e6, 'M'], [1e3, 'k'], [1, ''], [1e-3, 'm'], [1e-6, 'µ'], [1e-9, 'n'], [1e-12, 'p']];

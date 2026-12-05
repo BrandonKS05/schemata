@@ -206,3 +206,67 @@ test('a capacitor code solves like any capacitor: it is open at DC, with its vol
     assert.ok(!r.assumptions.some(a => /^C1:/.test(a)), 'no assumption for a readable code: ' + JSON.stringify(r.assumptions));
   }
 });
+
+// ---- comments stay comments; numbers keep their digits (#215) ----
+const spiceVal = (s) => {
+  const x = /^([+-]?[0-9.]+(?:e[+-]?\d+)?)(meg|g|k|m|u|n|p|f)?$/i.exec(s.trim());
+  if (!x) return NaN;
+  return Number(x[1]) * ({ meg: 1e6, g: 1e9, k: 1e3, m: 1e-3, u: 1e-6, n: 1e-9, p: 1e-12, f: 1e-15 }[(x[2] || '').toLowerCase()] || 1);
+};
+const valueOf = (deck, name) => { const l = deck.split('\n').find(x => x.toUpperCase().startsWith(name.toUpperCase() + ' ')); return l ? spiceVal(l.trim().split(/\s+/).pop()) : NaN; };
+// lines that are none of: a comment, a dot-card, an element (name, then plain tokens, optional "; note")
+const everyLineIsSpice = (deck) => deck.split(/\r\n|\r|\n/).map(l => l.trim()).filter(l => l !== '')
+  .filter(l => !(/^\*/.test(l) || /^\./.test(l) || /^[RCLVIDQMEXB][A-Za-z0-9_]*(\s+[A-Za-z0-9_.+=*()\/,-]+)+\s*(;.*)?$/.test(l)));
+
+test('a multi-line value does not put a line of its own in the deck (#215)', () => {
+  const deck = toSpice(render({
+    components: [c('V1', 'battery', 10, 30, '9 V', 90), c('R1', 'resistor', 30, 10, 'abc\ndef'), c('G', 'ground', 30, 60)],
+    wires: [w('V1.1', 'R1.1'), w('R1.2', 'G.1'), w('V1.2', 'G.1')],
+  }));
+  assert.deepEqual(everyLineIsSpice(deck), [], deck);
+  assert.ok(!/[\r]/.test(deck));
+  assert.ok(/abc\s+def/.test(deck), 'the text is kept, flattened to a space:\n' + deck);
+});
+
+test('a multi-line value with CR LF, and a multi-line id, are flattened everywhere (#215)', () => {
+  const deck = toSpice(render({
+    components: [c('V1', 'battery', 10, 30, '9 V', 90), c('R1', 'resistor', 30, 10, 'x\r\ny\rz'), c('S1\nA', 'switch', 50, 10, 'SPST'), c('G', 'ground', 30, 60)],
+    wires: [w('V1.1', 'R1.1'), w('R1.2', 'S1\nA.1'), w('S1\nA.2', 'G.1'), w('V1.2', 'G.1')],
+  }), 'T', { switches: { 'S1\nA': true } });
+  assert.deepEqual(everyLineIsSpice(deck), [], JSON.stringify(deck));
+  assert.ok(!/\r/.test(deck), 'no carriage return survives');
+});
+
+test('every line of a multi-line assumption starts with * (#215)', () => {
+  const deck = toSpice(render({
+    components: [c('V1', 'battery', 10, 30, '9 V', 90), c('R1', 'resistor', 30, 10, 'one\ntwo\nthree'), c('G', 'ground', 30, 60)],
+    wires: [w('V1.1', 'R1.1'), w('R1.2', 'G.1'), w('V1.2', 'G.1')],
+  }));
+  const body = deck.split('\n');
+  const start = body.findIndex(l => /^\* Assumed/.test(l));
+  assert.ok(start >= 0);
+  for (let i = start; i < body.length && body[i].trim() !== ''; i++) assert.ok(body[i].startsWith('*'), JSON.stringify(body[i]));
+});
+
+test('ordinary decks have only comments, elements and dot-cards (#215 guard)', () => {
+  const deck = toSpice(render(batteryAndResistor()));
+  assert.deepEqual(everyLineIsSpice(deck), []);
+});
+
+test('spiceNum keeps the digits the solver uses: 12345 ohms and 4.7e-9 F survive (#215)', () => {
+  const deck = toSpice(render({
+    components: [c('V1', 'battery', 10, 30, '9 V', 90), c('R1', 'resistor', 30, 10, '12345'), c('R2', 'resistor', 50, 10, '123456'), c('C1', 'capacitor', 70, 10, '4.7e-9'), c('R3', 'resistor', 90, 10, '4.7k'), c('R4', 'resistor', 110, 10, '1.5Meg'), c('G', 'ground', 30, 60)],
+    wires: [w('V1.1', 'R1.1'), w('R1.2', 'R2.1'), w('R2.2', 'C1.1'), w('C1.2', 'R3.1'), w('R3.2', 'R4.1'), w('R4.2', 'G.1'), w('V1.2', 'G.1')],
+  }));
+  const near6 = (got, want, what) => assert.ok(Math.abs(got - want) <= 1e-5 * Math.abs(want), `${what}: ${got} vs ${want}\n${deck}`);
+  near6(valueOf(deck, 'R1'), 12345, 'R1');
+  near6(valueOf(deck, 'R2'), 123456, 'R2');
+  near6(valueOf(deck, 'C1'), 4.7e-9, 'C1');
+  near6(valueOf(deck, 'R3'), 4700, 'R3');
+  near6(valueOf(deck, 'R4'), 1.5e6, 'R4');
+});
+
+test('short values are still written short (#215 guard)', () => {
+  const deck = toSpice(render(batteryAndResistor()));
+  assert.ok(/^R1 \S+ \S+ 1k$/m.test(deck), deck);
+});

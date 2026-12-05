@@ -82,7 +82,7 @@
       'settingsBtn', 'liveControls', 'frozenControls', 'shutterBtn', 'retakeBtn',
       'resultCard', 'title', 'meta', 'clearBtn', 'undoBtn', 'pngBtn', 'svgBtn', 'pdfBtn', 'steadyMark', 'recentBtn', 'recentDialog', 'recentClose', 'recentList', 'recentEmpty', 'latexBtn', 'latexDialog', 'latexClose', 'latexAnnotations', 'latexCode', 'latexWarnings', 'latexStatus', 'latexCopy', 'simBtn', 'spiceBtn', 'simPanel', 'simControls', 'simError', 'simWarn', 'simTable', 'simAssumeBox', 'simAssume', 'editbar', 'addType', 'addBtn', 'paper', 'errorBox', 'errRetry',
       'inspector', 'inspHint', 'inspComp', 'inspWire', 'popType', 'popId', 'popValue', 'popRole', 'popRotate', 'popDelete', 'wireLabel', 'wireDelete',
-      'chat', 'chatLog', 'askbar', 'askInput', 'askBtn', 'problems', 'toast', 'inspLabel', 'popText', 'popSize', 'labelDelete', 'descBox', 'descText', 'descRefresh', 'descInPng', 'descQa', 'descQ', 'descA'].forEach(function (id) { els[id] = document.getElementById(id); });
+      'chat', 'chatLog', 'askbar', 'askInput', 'askBtn', 'askReason', 'problems', 'toast', 'inspLabel', 'popText', 'popSize', 'labelDelete', 'descBox', 'descText', 'descRefresh', 'descInPng', 'descQa', 'descQ', 'descA'].forEach(function (id) { els[id] = document.getElementById(id); });
   }
 
   // ---------- small helpers
@@ -2757,7 +2757,13 @@
       clearTimeout(freshTimer); freshTimer = setTimeout(function () { $$('g.comp.fresh', els.paper).forEach(function (g) { g.classList.remove('fresh'); }); }, 2500);
     }
   }
+  function renderAskBar() {   // no photo (a reopened drawing): the bar is off, with the reason under it (#228)
+    var v = States.askBar({ hasPhoto: !state.frozen || !!state.capture });
+    els.askbar.hidden = v.hidden; els.askInput.disabled = v.disabled; els.askBtn.disabled = v.disabled;
+    els.askReason.textContent = v.reason; els.askReason.hidden = !v.reason;
+  }
   function renderMeta() {
+    renderAskBar();
     if (desktop && !state.frozen) els.chat.hidden = !comps().length;   // the ask bar sits under the schematic once there is one
     if (!state.circuit || !comps().length) { els.meta.textContent = state.live ? 'Nothing read yet' : 'Live reading is paused'; return; }
     var n = comps().filter(function (c) { return !isNet(c); }).length;
@@ -2824,6 +2830,7 @@
   function setEditable(on) {
     els.paper.classList.toggle('editable', on);
     els.editbar.hidden = !on; els.inspector.hidden = !on; els.chat.hidden = !on && !(desktop && comps().length);
+    renderAskBar();
     els.undoBtn.hidden = !on;
     if (on) renderInspector();
   }
@@ -3294,7 +3301,13 @@
   // What each field shows. A field being typed in is not rewritten, unless the selection has moved to another part or
   // label meanwhile (a click on the drawing can leave the focus in the field): then it shows that one's text (#200).
   var FIELD_FOR = { id: null, value: null, text: null };
+  var INSP_SHOWN = '';   // the selection the inspector was last scrolled to
   function renderInspector() {
+    var selKey = state.sel ? JSON.stringify(state.sel) : '';
+    if (selKey !== INSP_SHOWN) {   // a new selection: bring its inspector into view (a short window cuts it off) (#228)
+      INSP_SHOWN = selKey;
+      if (selKey && !els.inspector.hidden && els.inspector.scrollIntoView) requestAnimationFrame(function () { els.inspector.scrollIntoView({ block: 'nearest' }); });
+    }
     var s = state.sel, comp = s && s.kind === 'comp' ? findComp(s.id) : null, wire = s && s.kind === 'wire' ? wires()[s.i] : null, label = s && s.kind === 'label' ? labels()[s.i] : null;
     els.inspLabel.hidden = !label;
     if (state.wiring) {
@@ -3561,9 +3574,18 @@
     return el;
   }
   function renderSim(d, shown) {
-    var on = state.sim && d && !state.incoming && typeof Simulate !== 'undefined';
+    var can = state.sim && !state.incoming && typeof Simulate !== 'undefined';
+    // nothing worth a table: an emptied drawing, or parts with no source (not a table of zeros) (#228)
+    var note = can && (d || state.circuit) ? SimRows.emptyNote(d ? shown.components || [] : [], null) : null;
+    var on = can && d && !note;
     els.paper.classList.toggle('simulating', !!on);
-    els.simPanel.hidden = !on;
+    els.simPanel.hidden = !on && !note;
+    if (note) {
+      els.simError.hidden = true; els.simWarn.hidden = true; els.simAssumeBox.hidden = true;
+      els.simControls.hidden = true; els.simControls.removeAttribute('data-sig'); els.simControls.innerHTML = '';
+      els.simTable.innerHTML = '<tr class="sim-empty"><td colspan="4">' + escapeHtml(note) + '</td></tr>';
+      return;
+    }
     if (!on) return;
     // a transistor or op-amp with a pin no wire reaches has no defined state: say so plainly instead of showing voltages
     var open = ScanMath.openPins(d.parts, d.connections, Schematic.PINS), pre = ScanMath.simNotes(shown.components || [], open);

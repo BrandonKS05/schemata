@@ -73,6 +73,27 @@
     }
   }
 
+  // A MOSFET's W/L as written: "W/L = 20/2" (a ratio or a fraction), or "W=30u L=2u" in either order, with the same
+  // prefix (or metres) on each. null when there is none to read, or it is not a positive number.
+  var NUM = '(\\d*\\.?\\d+(?:e[+-]?\\d+)?)';
+  function mosRatio(value) {
+    var t = String(value == null ? '' : value), r = null;
+    var m = new RegExp('w\\s*\\/\\s*l\\s*[=:]\\s*' + NUM + '(?:\\s*\\/\\s*' + NUM + ')?', 'i').exec(t);
+    if (m) r = m[2] != null ? +m[1] / +m[2] : +m[1];
+    else {
+      var len = function (name) {
+        var x = new RegExp('(?:^|[^a-z/])' + name + '\\s*[=:]\\s*' + NUM + '\\s*([a-zµμ]{0,2})(?![a-z])(?!\\s*[=:])', 'i').exec(t);
+        if (!x) return null;
+        var u = x[2].replace(/m$/i, '') || '', scale = u === '' ? 1 : PREFIX[u] != null ? PREFIX[u] : PREFIX[u.toLowerCase()];
+        return scale == null ? null : +x[1] * scale;
+      };
+      var W = len('w'), L = len('l');
+      if (W != null && L != null) r = W / L;
+    }
+    return r != null && isFinite(r) && r > 0 ? r : null;
+  }
+
+  var NUM_AC = '(\\d*\\.?\\d+(?:e[+-]?\\d+)?)';
   // Is a switch drawn open? Its value or notes say "open", "off" or "drawn open" (any case), and not also "closed" or
   // "on" ("on/off" is a description, not a state). With no state written it is closed, as before. The simulation
   // starts there; a hand toggle (opts.switches[id]: true open, false closed) wins.
@@ -249,6 +270,31 @@
       if (v === 0 || (what !== 'V' && v < 0)) { assumptions.push(p.id + ': “' + String(p.value).trim() + '” is not a usable value, assumed ' + format(fallback, what)); return fallback; }
       return v;
     }
+    // An AC source's amplitude and frequency. The amplitude is a volts figure only ("5V", "10 Vpp" is 5 V, "120 Vrms"
+    // is its 169.7 V peak), the frequency a hertz figure only ("60Hz", "1.5 kHz", "2 MHz"), in either order; a number
+    // with no unit is neither. What is missing is 1 V or 1 kHz, each with a note.
+    function acSource(p) {
+      var text = String(p.value == null ? '' : p.value).trim(), amp = 1, freq = 1e3;
+      var f = new RegExp(NUM_AC + '\\s*(meg|[kKMG])?\\s*hz\\b', 'i').exec(text);
+      // any m before Hz is mega ("2 mhz" is 2 MHz): a millihertz source is not plausible
+      var fv = f && +f[1] * (f[2] ? (/^(meg|m)$/i.test(f[2]) ? 1e6 : PREFIX[f[2]] != null ? PREFIX[f[2]] : PREFIX[f[2].toLowerCase()]) : 1);
+      var hasF = fv > 0 && isFinite(fv);
+      if (hasF) freq = fv;
+      var v = new RegExp(NUM_AC + '\\s*([mkKuµμ])?\\s*v(?:\\s*(pp|p-p|rms|pk|peak|p|ac|dc))?(?![a-z])', 'i').exec(text);
+      var vv = v && +v[1] * (v[2] ? PREFIX[v[2]] != null ? PREFIX[v[2]] : PREFIX[v[2].toLowerCase()] : 1), kind = v && (v[3] || '').toLowerCase();
+      var hasV = vv > 0 && isFinite(vv), at = format(1, 'V') + ' at ' + format(1e3, 'Hz');
+      // one note for what is missing: both together, or each on its own
+      if (!text) assumptions.push(p.id + ': no value, assumed ' + at);
+      else if (!hasV && !hasF) assumptions.push(p.id + ': no usable amplitude (volts) or frequency (Hz) in “' + text + '”, assumed ' + at);
+      else if (!hasV) assumptions.push(p.id + ': no usable amplitude in “' + text + '” (a figure in volts), assumed ' + format(1, 'V'));
+      if (!hasV) return { amp: amp, freq: freq, freqGiven: hasF };
+      if (kind === 'rms' || kind === 'ac') { amp = vv * Math.SQRT2;   // "230 VAC" is a mains rating: rms
+        assumptions.push(p.id + ': ' + format(vv, 'V') + ' rms is a ' + format(amp, 'V') + ' peak'); }
+      else if (kind === 'pp' || kind === 'p-p') { amp = vv / 2; assumptions.push(p.id + ': ' + format(vv, 'V') + ' peak-to-peak is a ' + format(amp, 'V') + ' amplitude'); }
+      else if (kind === 'dc') { amp = vv; assumptions.push(p.id + ': “DC” on an AC source is ignored: ' + format(vv, 'V') + ' is read as its amplitude'); }
+      else amp = vv;
+      return { amp: amp, freq: freq, freqGiven: hasF };
+    }
     // a power rating written with the value ("1W 10", "10 1/2W", "250mW 1k"): watts, or null when none is readable
     function rating(p) { var w = parseValue(p.value, 'W'); return w > 0 ? w : null; }
     parts.forEach(function (p) {
@@ -305,8 +351,9 @@
           break;
         case 'ac_source':
           a = pin(p, '1'); b = pin(p, '2');
-          els.push({ kind: 'V', id: p.id, nodes: [a, b], v: 0, ac: usable(p, 'V', 1, 'V'), pins: ['1', '2'], source: true });
-          assumptions.push(p.id + ': an AC source is 0 V at DC');
+          var wave = acSource(p);
+          els.push({ kind: 'V', id: p.id, nodes: [a, b], v: 0, ac: wave.amp, freq: wave.freq, pins: ['1', '2'], source: true });
+          assumptions.push(p.id + ': an AC source is 0 V at DC; its sine runs at ' + format(wave.freq, 'Hz') + (wave.freqGiven ? '' : ' (none written)'));
           break;
         case 'current_source':
           a = pin(p, '1'); b = pin(p, '2');
@@ -367,8 +414,12 @@
           break;
         case 'nmos': case 'pmos': {
           if (!assumptions.some(function (s) { return /^MOSFETs/.test(s); })) assumptions.push('MOSFETs: square law, V_t = 1 V, k′ = 200 µA/V² × W/L (W/L = 10 unless written)');
-          var wl = /w\s*\/\s*l\s*=\s*([\d.]+)/i.exec(String(p.value || '')), k = 2e-4 * (wl ? parseFloat(wl[1]) : 10);
-          els.push({ kind: 'M', id: p.id, pmos: t === 'pmos', nodes: [pin(p, 'd'), pin(p, 'g'), pin(p, 's')], pins: ['d', 'g', 's'], k: k, vt: 1, wl: wl ? parseFloat(wl[1]) : 10 });
+          var wl = mosRatio(p.value);
+          if (wl == null) {
+            wl = 10;
+            if (/\b[wl]\s*(?:=|:|\/\s*[wl])/i.test(String(p.value || ''))) assumptions.push(p.id + ': W/L “' + String(p.value).trim() + '” could not be read, assumed 10');
+          }
+          els.push({ kind: 'M', id: p.id, pmos: t === 'pmos', nodes: [pin(p, 'd'), pin(p, 'g'), pin(p, 's')], pins: ['d', 'g', 's'], k: 2e-4 * wl, vt: 1, wl: wl });
           break;
         }
         case 'opamp': {
@@ -668,6 +719,9 @@
         r.region = e.sat ? 'saturated' : 'linear';
         if (e.sat) warnings.push(e.id + ' is saturated at its ' + (e.sat > 0 ? '+' : '−') + ' rail (' + format(V[n[0]], 'V') + '): the circuit asks for more than the supply can give');
         else if (top == null && bot == null && Math.abs(V[n[0]]) > 15) warnings.push(e.id + ' output is ' + format(V[n[0]], 'V') + ': a real op-amp would saturate near its supply (draw its supply pins to simulate that)');
+        // one supply pin wired: the output is held on that side only, so heading for the other it runs away unclipped
+        else if (top != null && bot == null && V[n[0]] < -15) warnings.push(e.id + ' output is ' + format(V[n[0]], 'V') + ': its negative supply pin (vn, V−) is not wired, so nothing limits it on that side; a real op-amp would saturate near its − supply (wire vn to simulate that)');
+        else if (bot != null && top == null && V[n[0]] > 15) warnings.push(e.id + ' output is ' + format(V[n[0]], 'V') + ': its positive supply pin (vp, V+) is not wired, so nothing limits it on that side; a real op-amp would saturate near its + supply (wire vp to simulate that)');
       } else {
         var v = e.kind === 'V' && e.rail ? V[n[0]] : e._leak ? 0 : V[n[0]] - V[n[1]];   // a resistor with only the leak through it
         var i = pinI[e.id + '.' + e.pins[0]] || 0;
@@ -811,7 +865,7 @@
         case 'I': lines.push(ref('I', e.id) + ' ' + nn(n[0]) + ' ' + nn(n[1]) + ' DC ' + spiceNum(e.i)); break;
         case 'V':
           if (e.l) lines.push(ref('L', e.id) + ' ' + nn(n[0]) + ' ' + nn(n[1]) + ' ' + spiceNum(e.l));
-          else if (e.ac != null) lines.push(ref('V', e.id) + ' ' + nn(n[0]) + ' ' + nn(n[1]) + ' DC 0 AC ' + spiceNum(e.ac) + ' SIN(0 ' + spiceNum(e.ac) + ' 1k)');
+          else if (e.ac != null) lines.push(ref('V', e.id) + ' ' + nn(n[0]) + ' ' + nn(n[1]) + ' DC 0 AC ' + spiceNum(e.ac) + ' SIN(0 ' + spiceNum(e.ac) + ' ' + spiceNum(e.freq || 1e3) + ')');
           else if (e.short) { var vn = ref('V', e.id); lines.push(vn + ' ' + nn(n[0]) + ' ' + nn(n[1]) + ' DC 0 ; ' + ({ switch: 'closed switch', ammeter: 'ammeter (reads I(' + vn + '))', fuse: 'fuse' }[e.type] || 'short')); }
           else lines.push(ref('V', e.id) + ' ' + nn(n[0]) + ' ' + nn(n[1]) + ' DC ' + spiceNum(e.v));
           break;
@@ -827,7 +881,7 @@
         case 'M': {
           var mm = e.pmos ? 'PMOS_SQ' : 'NMOS_SQ';
           models[mm] = '.model ' + mm + ' ' + (e.pmos ? 'PMOS' : 'NMOS') + '(Level=1 Vto=' + (e.pmos ? -e.vt : e.vt) + ' Kp=200u)';
-          lines.push(ref('M', e.id) + ' ' + nn(n[0]) + ' ' + nn(n[1]) + ' ' + nn(n[2]) + ' ' + nn(n[2]) + ' ' + mm + ' W=' + e.wl + 'u L=1u'); break;
+          lines.push(ref('M', e.id) + ' ' + nn(n[0]) + ' ' + nn(n[1]) + ' ' + nn(n[2]) + ' ' + nn(n[2]) + ' ' + mm + ' W=' + Number(e.wl.toPrecision(6)) + 'u L=1u'); break;
         }
         case 'E': {
           // the supply pins, when wired, go to the subcircuit so the output clips at them as it does in the app
@@ -851,7 +905,11 @@
       lines.push('.subckt ' + k + ' inp inn out' + (r.vp ? ' vp' : '') + (r.vn ? ' vn' : ''), 'B1 out 0 V=' + v, '.ends ' + k);
     });
     lines.push('', '.op');
-    if (net.els.some(function (e) { return e.ac != null; })) lines.push('.ac dec 20 10 1Meg');
+    var acs = net.els.filter(function (e) { return e.ac != null; });
+    if (acs.length) {
+      var top = Math.max(1e6, 10 * Math.max.apply(null, acs.map(function (e) { return e.freq || 1e3; })));
+      lines.push('.ac dec 20 10 ' + spiceNum(top));
+    }
     lines.push('.end', '');
     // a line break inside a value, an id or a note must not start a line of its own (ngspice reads it as a card): every
     // line is flattened, CR and LF to a space, so a comment stays one comment

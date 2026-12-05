@@ -3888,7 +3888,7 @@
   function openSettings(note) {
     if (!desktop) return;
     if (sheet.hidden) sheetOpener = document.activeElement !== document.body ? document.activeElement : null;
-    desktop.getSettings().then(function (st) { renderSettings(st, note); showKeyTest(null); $('#setAlert').hidden = true; sheet.hidden = false; $('#setKey').focus(); }).catch(function (e) { toast(SettingsActions.plain(e)); });
+    desktop.getSettings().then(function (st) { renderSettings(st, note); showKeyTest(null); $('#setAlert').hidden = true; sheet.hidden = false; $('#setKey').focus(); }).catch(function (e) { toast(SettingsActions.plain(e, 'load')); });
   }
   function closeSettings() {
     if (sheet.hidden) return;
@@ -3953,7 +3953,10 @@
     sheet = $('#settingsSheet');
     SET.actions = SettingsActions.create({   // public/settingsactions.js: failures in plain words, in the sheet (#227)
       api: desktop,
-      show: function (m) { var a = $('#setAlert'); a.textContent = m || ''; a.hidden = !m; },
+      show: function (m) {   // cleared, then set on the next frame: the same failure twice is read out twice
+        var a = $('#setAlert'); a.textContent = ''; a.hidden = !m;
+        if (m) requestAnimationFrame(function () { a.textContent = m; });
+      },
       render: function (st) { if (!SET.keepForm) renderSettings(st, null); },
     });
     els.settingsBtn.hidden = false;

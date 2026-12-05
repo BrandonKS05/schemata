@@ -502,7 +502,38 @@
     return s;
   }
 
+  // Which part and pin a wire end names (#292): the same rule as render's endpoint(), for the app's own bookkeeping (deleting,
+  // renaming, the live merge). parts: the circuit's components. -> function (ref) -> { id, pin, known } with the part's id as
+  // stored, or for an end naming no part the text before the first dot with known: false; null for an empty end.
+  function endSplitter(parts) {
+    var byId = Object.create(null), bareId = Object.create(null);
+    (parts || []).forEach(function (c) {
+      if (!c || c.id == null || String(c.id).trim() === '') return;
+      var id = String(c.id).trim(), p = { id: id, type: canonType(c.type) };
+      byId[id.toLowerCase()] = p;
+      var k = id.replace(/\s+/g, '').toLowerCase(); if (!has(bareId, k)) bareId[k] = p;
+    });
+    function partNamed(text) {
+      var k = text.trim().toLowerCase();
+      return k ? (has(byId, k) ? byId[k] : bareId[k.replace(/\s+/g, '')] || null) : null;
+    }
+    return function (ref) {
+      if (ref == null) return null;
+      var t = String(ref).trim(); if (!t) return null;
+      var comp = null, pin = null;
+      for (var k = t.length; k > 0 && !pin; k = t.lastIndexOf('.', k - 1)) {
+        var after = k < t.length ? t.slice(k + 1).trim() : undefined;
+        comp = after === '' ? null : partNamed(t.slice(0, k));
+        pin = comp ? resolvePin(comp.type, after) : null;
+      }
+      if (pin) return { id: comp.id, pin: pin, known: true };
+      var dot = t.indexOf('.');
+      return { id: dot < 0 ? t : t.slice(0, dot), pin: dot < 0 ? '' : t.slice(dot + 1), known: false };
+    };
+  }
+  function splitEnd(ref, parts) { return endSplitter(parts)(ref); }
+
   function exportGeometry(circuit) { return render(circuit, { exportGeometry: true }).geometry; }
 
-  global.Schematic = { render: render, renderResistorBands: renderResistorBands, PINS: PINS, exportGeometry: exportGeometry, canonType: canonType };
+  global.Schematic = { render: render, renderResistorBands: renderResistorBands, PINS: PINS, exportGeometry: exportGeometry, canonType: canonType, splitEnd: splitEnd, endSplitter: endSplitter };
 })(typeof window !== 'undefined' ? window : globalThis);

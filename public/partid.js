@@ -21,13 +21,17 @@
     return { ok: true };
   }
   function renameId(circuit, oldId, newId) {
-    ((circuit && circuit.components) || []).forEach(function (c) { if (c && c.id === oldId) c.id = newId; });
+    // which part each end names, by the renderer's rule (a read-in id may hold a dot: "R1.5.1" is R1.5's), before the rename
+    var S = global.Schematic || (typeof require === 'function' ? (require('./schematic.js'), global.Schematic) : null);
+    var split = S.endSplitter((circuit && circuit.components) || []);
     ((circuit && circuit.wires) || []).forEach(function (w) {
       ['from', 'to'].forEach(function (k) {
-        var end = String(w[k]), dot = end.indexOf('.');
-        if ((dot < 0 ? end : end.slice(0, dot)) === oldId) w[k] = newId + (dot < 0 ? '' : end.slice(dot));
+        var e = split(w[k]); if (!e || e.id !== oldId) return;
+        var t = String(w[k]).trim();
+        w[k] = newId + t.slice(t.toLowerCase().indexOf(e.id.toLowerCase()) + e.id.length);
       });
     });
+    ((circuit && circuit.components) || []).forEach(function (c) { if (c && c.id === oldId) c.id = newId; });
     return circuit;
   }
   function nextId(circuit, prefix) {

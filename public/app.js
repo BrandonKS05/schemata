@@ -1484,7 +1484,8 @@
       var had = LIVE.byId[o.id]; LIVE.byId[o.id] = o;
       if (!had) LIVE.queue.push({ kind: 'part', id: o.id });
     } else {
-      var a = String(o.from).split('.')[0], z = String(o.to).split('.')[0], key = a < z ? a + '|' + z : z + '|' + a;
+      var end = Schematic.endSplitter(Object.keys(LIVE.byId).map(function (id) { return LIVE.byId[id]; }));   // R1.5.1 is R1.5's (#292)
+      var a = (end(o.from) || {}).id || '', z = (end(o.to) || {}).id || '', key = a < z ? a + '|' + z : z + '|' + a;
       if (!LIVE.at['w:' + key + ':' + wireKey(o)]) { LIVE.at['w:' + key + ':' + wireKey(o)] = 1; LIVE.queue.push({ kind: 'wire', w: o, a: a, z: z, key: key }); }
     }
   }
@@ -1550,7 +1551,8 @@
     var all = Object.keys(LIVE.byId).map(function (id) { return LIVE.byId[id]; }), L = fitLayout(layoutPoints(all));
     var base = { components: ids.map(function (id) { var o = copy(LIVE.byId[id]); delete o.px; delete o.py; if (!placeOne(o, L)) { o.x = 10; o.y = 10; } return o; }), wires: [], labels: [] };
     separate(base.components, null);
-    base.wires = LIVE.wires.filter(function (w) { return LIVE.shown[String(w.from).split('.')[0]] && LIVE.shown[String(w.to).split('.')[0]]; }).map(function (w) { return { from: w.from, to: w.to, via: [] }; });
+    var end = Schematic.endSplitter(all);
+    base.wires = LIVE.wires.filter(function (w) { var a = end(w.from), b = end(w.to); return a && b && LIVE.shown[a.id] && LIVE.shown[b.id]; }).map(function (w) { return { from: w.from, to: w.to, via: [] }; });
     var d; try { d = Schematic.render(base); } catch (e) { return; }
     els.rcMini.innerHTML = d.svg;
     var now = performance.now(), soonest = 0;
@@ -1729,9 +1731,9 @@
     var W = S.W, H = S.H, mask = new Uint8Array(W * H), byId = {}, R = Math.round(W * 0.05), M = Math.round(W * 0.15), found = 0, used = {};
     (circuit.components || []).forEach(function (c) { if (c && c.id && placed(c)) byId[c.id] = c; });
     var near = {}; function ends(id) { if (!near[id]) { var c = byId[id]; near[id] = !c ? [] : inkNear(S, c, R).length ? inkNear(S, c, R) : inkNear(S, c, Math.round(R * 1.6)); } return near[id]; }
-    var seen = {};
+    var seen = {}, end = Schematic.endSplitter(circuit.components || []);
     (circuit.wires || []).forEach(function (w) {
-      var a = String(w.from || '').split('.')[0], b = String(w.to || '').split('.')[0];
+      var ea = end(w.from), eb = end(w.to), a = ea ? ea.id : '', b = eb ? eb.id : '';
       if (!a || !b || a === b || !byId[a] || !byId[b]) return;
       var key = a < b ? a + '|' + b : b + '|' + a; if (seen[key]) return; seen[key] = true;
       var A = ends(a), B = ends(b); if (!A.length || !B.length) return;
@@ -1915,17 +1917,17 @@
 
   // ---------- the schematic while the line traces: only what the line has reached is shown
   var REVEAL = null;   // { ids: { id: true } } during the trace
-  function wireEnd(pin) { return String(pin || '').split('.')[0]; }
+  function wireEnd(pin, split) { var e = (split || Schematic.endSplitter(comps()))(pin); return e ? e.id : ''; }   // the part a wire end names (#292)
   function revealApply(fresh) {
     if (!REVEAL) return;
-    var ws = wires();
+    var ws = wires(), split = Schematic.endSplitter(comps());
     $$('g.comp, g.lbl', els.paper).forEach(function (g) {
       var id = g.getAttribute('data-id'), on = !!REVEAL.ids[id];
       g.classList.toggle('wait', !on); if (on && fresh && fresh[id]) g.classList.add('pop');
     });
     $$('circle', els.paper).forEach(function (dot) { if (!dot.closest('g.comp, g.lbl, g.free, g.pins')) dot.classList.add('wait'); });   // the joints come in at the end
     $$('polyline.wire, polyline.wire-hit', els.paper).forEach(function (pl) {
-      var w = ws[Number(pl.getAttribute('data-w'))], on = !!w && !!REVEAL.ids[wireEnd(w.from)] && !!REVEAL.ids[wireEnd(w.to)];
+      var w = ws[Number(pl.getAttribute('data-w'))], on = !!w && !!REVEAL.ids[wireEnd(w.from, split)] && !!REVEAL.ids[wireEnd(w.to, split)];
       if (on && pl.classList.contains('wait')) pl.classList.add('pop');
       pl.classList.toggle('wait', !on);
     });
@@ -2692,9 +2694,11 @@
       else { byId[o.id] = base.components.length; base.components.push(o); fresh[o.id] = true; }
     });
     var have = {}; base.wires.forEach(function (w) { have[wireKey(w)] = true; have[wireKey({ from: w.to, to: w.from })] = true; });
+    var end = Schematic.endSplitter(base.components);   // R1.5.1 is R1.5's, not R1's (#292)
     inc.wires.forEach(function (w) {
       var k = wireKey(w); if (have[k]) return;
-      if (byId[String(w.from).split('.')[0]] == null || byId[String(w.to).split('.')[0]] == null) return;   // its parts have not arrived yet
+      var ea = end(w.from), eb = end(w.to);
+      if (!ea || !eb || byId[ea.id] == null || byId[eb.id] == null) return;   // its parts have not arrived yet
       have[k] = true; have[wireKey({ from: w.to, to: w.from })] = true;
       base.wires.push({ from: w.from, to: w.to, via: !photo && Array.isArray(w.via) ? w.via : [], _key: k });
     });
@@ -3455,14 +3459,15 @@
   function deleteSelection() {
     var s = state.sel; if (!s || !state.circuit) return;
     if (s.kind === 'comp') {
+      var split = Schematic.endSplitter(comps());   // read before the part goes, so its own ends still name it (#292)
+      state.circuit.wires = wires().filter(function (w) { return !touches(w, s.id, split); });
       state.circuit.components = comps().filter(function (c) { return c.id !== s.id; });
-      state.circuit.wires = wires().filter(function (w) { return !touches(w, s.id); });
     } else if (s.kind === 'label') state.circuit.labels = labels().filter(function (l, i) { return i !== s.i; });
     else state.circuit.wires = wires().filter(function (w, i) { return i !== s.i; });
     state.sel = null;
     changed();
   }
-  function touches(w, id) { return String(w.from).split('.')[0] === id || String(w.to).split('.')[0] === id; }
+  function touches(w, id, split) { var f = split || Schematic.endSplitter(comps()), a = f(w.from), b = f(w.to); return !!(a && a.id === id) || !!(b && b.id === id); }
   function renameComp(comp, newId) {
     newId = String(newId || '').trim();
     if (newId === comp.id) return;

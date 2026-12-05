@@ -5,6 +5,7 @@ const { app, BrowserWindow, ipcMain, nativeTheme, session, shell, systemPreferen
 const path = require('path');
 const fs = require('fs');
 const { listen, loadEnvFile, ROOT } = require('../lib/server');
+const Config = require('../lib/config');
 const { isSafeExternal, isAppUrl } = require('../lib/external');
 const KeyShape = require('../public/keyshape.js');   // the same key rule as the settings sheet
 
@@ -35,13 +36,9 @@ else {
 }
 
 const configPath = () => path.join(app.getPath('userData'), 'config.json');
-function readConfig() {
-  try { return JSON.parse(fs.readFileSync(configPath(), 'utf8')) || {}; } catch { return {}; }
-}
-function writeConfig(cfg) {
-  fs.mkdirSync(path.dirname(configPath()), { recursive: true });
-  fs.writeFileSync(configPath(), JSON.stringify(cfg, null, 2), { mode: 0o600 });
-}
+// lib/config.js: written to a temp file and renamed into place (0600); a file that doesn't parse is kept as config.json.bak
+const readConfig = () => Config.readConfig(configPath());
+const writeConfig = (cfg) => Config.writeConfig(configPath(), cfg);
 // Config values win over whatever the environment started with.
 // What the settings sheet sets, besides the key. CAREFUL_SPEED and CAREFUL_DISPLAY are read by api/analyze.js per request.
 const TUNABLES = ['CLAUDE_MODEL', 'CLAUDE_EFFORT', 'LIVE_FAST', 'CAREFUL_SPEED', 'CAREFUL_DISPLAY'];

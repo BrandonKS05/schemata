@@ -109,3 +109,23 @@ test('valid: a stored tally is used only when it is a sound one for today; anyth
   assert.match(line({ ...ok, tokens: undefined }), /undefined tokens/);
   assert.match(line(add({ ...ok, tokens: undefined }, 100, 0.01)), /NaN tokens/);   // and NaN once a reply is added to it
 });
+
+test('line: 999500 tokens and up print as M, never "1000k" (#46)', () => {
+  assert.match(line({ calls: 1, tokens: 999500, usd: 1, priced: true }), /1\.00M tokens/);
+  assert.match(line({ calls: 1, tokens: 999600, usd: 1, priced: true }), /1\.00M tokens/);
+  assert.doesNotMatch(line({ calls: 1, tokens: 999600, usd: 1, priced: true }), /1000k/);
+});
+
+test('line: just under that threshold still prints as k (guard, #46)', () => {
+  assert.match(line({ calls: 1, tokens: 999400, usd: 1, priced: true }), /999k tokens/);
+});
+
+test('line: a real call under half a cent prints "<$0.01", not "$0.00" (#46)', () => {
+  const s = line({ calls: 1, tokens: 1200, usd: 0.004, priced: true });
+  assert.match(s, /<\$0\.01/);
+  assert.doesNotMatch(s, /\$0\.00/);
+});
+
+test('line: zero calls still says "nothing yet" (guard, #46)', () => {
+  assert.equal(line(empty('2026-12-4')), 'nothing yet');
+});

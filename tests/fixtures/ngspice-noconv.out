@@ -1,0 +1,11 @@
+Note: No compatibility mode selected!
+
+
+Circuit: * zener
+
+Doing analysis at TEMP = 27.000000 and TNOM = 27.000000
+
+Warning: Dynamic gmin stepping failed
+Warning: source stepping failed
+doAnalyses: no convergence
+run simulation(s) aborted

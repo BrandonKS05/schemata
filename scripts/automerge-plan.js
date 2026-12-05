@@ -5,6 +5,7 @@
 //   node scripts/automerge-plan.js fresh <behind_by>   -> merge | update | wait
 //        behind_by: how many of main's commits the pull request's head lacks (compare API, main...head)
 //   node scripts/automerge-plan.js checks < files      -> the workflow files to run for these changed files, one a line
+//   node scripts/automerge-plan.js newest < runs.json -> the newest run of each workflow, as JSON
 //   node scripts/automerge-plan.js required < files    -> the names of the checks that must have run on its head
 //   node scripts/automerge-plan.js all-checks          -> every check's workflow file, one a line
 //   RUN_NAME= RUN_SHA= RUN_URL= RUN_EVENT= node scripts/automerge-plan.js red  -> {"title", "body", "labels"}
@@ -70,6 +71,15 @@ function checksFor(files) {
   });
 }
 
+// The newest run (highest id) of each workflow, from a list of runs on one commit (#289). When Automerge updates a
+// branch, its push also starts pull_request runs that GitHub holds as action_required; the checks it dispatches next
+// are newer runs of the same workflows and are the ones that count. A newer run always wins, red or still going.
+function newestRuns(runs) {
+  const best = new Map();
+  for (const r of runs || []) { const b = best.get(r.name); if (!b || Number(r.id) > Number(b.id)) best.set(r.name, r); }
+  return [...best.values()];
+}
+
 // The names (as their runs report them) of the checks that must have run, green, on a pull request's head.
 const nameOf = (w) => (/^name:\s*['"]?(.+?)['"]?\s*$/m.exec(fs.readFileSync(path.join(WF, w), 'utf8')) || [])[1] || w;
 const requiredChecks = (files) => checksFor(files).map(nameOf);
@@ -86,7 +96,7 @@ function redIssue({ name, sha, url, event }) {
   };
 }
 
-module.exports = { freshness, matchPaths, prPaths, checksFor, requiredChecks, redIssue, CHECKS };
+module.exports = { freshness, matchPaths, prPaths, checksFor, requiredChecks, newestRuns, redIssue, CHECKS };
 
 if (require.main === module) {
   const [cmd, arg] = process.argv.slice(2);
@@ -94,6 +104,8 @@ if (require.main === module) {
   else if (cmd === 'checks') {
     const files = fs.readFileSync(0, 'utf8').split('\n').map((s) => s.trim()).filter(Boolean);
     for (const w of checksFor(files)) console.log(w);
+  } else if (cmd === 'newest') {
+    console.log(JSON.stringify(newestRuns(JSON.parse(fs.readFileSync(0, 'utf8') || '[]'))));
   } else if (cmd === 'required') {
     const files = fs.readFileSync(0, 'utf8').split('\n').map((s) => s.trim()).filter(Boolean);
     for (const n of requiredChecks(files)) console.log(n);
@@ -102,5 +114,5 @@ if (require.main === module) {
   } else if (cmd === 'red') {
     const e = process.env;
     console.log(JSON.stringify(redIssue({ name: e.RUN_NAME, sha: e.RUN_SHA, url: e.RUN_URL, event: e.RUN_EVENT })));
-  } else { console.error('usage: automerge-plan.js fresh <behind_by> | checks < files | required < files | all-checks | red'); process.exit(2); }
+  } else { console.error('usage: automerge-plan.js fresh <behind_by> | checks < files | newest < runs.json | required < files | all-checks | red'); process.exit(2); }
 }

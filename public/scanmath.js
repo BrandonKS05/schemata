@@ -92,8 +92,8 @@
     connections.forEach(function (c) { wired[c.from] = true; wired[c.to] = true; });
     var out = [];
     parts.forEach(function (p) {
-      if (!PINS[p.type] || NO_OPEN.test(p.type)) return;
-      var open = Object.keys(PINS[p.type]).filter(function (pin) { return !wired[p.id + '.' + pin] && !(OPTIONAL[p.type] && OPTIONAL[p.type][pin]); });
+      if (!Object.prototype.hasOwnProperty.call(PINS, p.type) || NO_OPEN.test(p.type)) return;
+      var open = Object.keys(PINS[p.type]).filter(function (pin) { return !wired[p.id + '.' + pin] && !(Object.prototype.hasOwnProperty.call(OPTIONAL, p.type) && OPTIONAL[p.type][pin]); });
       if (open.length) out.push({ id: p.id, pins: open });
     });
     return out;
@@ -134,7 +134,7 @@
   function unitOf(u) { return !u ? '' : /^(Ω|Ω|ohms?)$/i.test(u) ? 'ohm' : /^(f|farads?)$/i.test(u) ? 'farad' : /^(v|volts?)$/i.test(u) ? 'volt' : /^(a|amps?)$/i.test(u) ? 'amp' : 'henry'; }
 
   function valueNote(type, value) {
-    var kind = KIND[type], v = typeof value === 'string' ? value.trim() : '';
+    var kind = Object.prototype.hasOwnProperty.call(KIND, type) ? KIND[type] : null, v = typeof value === 'string' ? value.trim() : '';
     if (!kind || !v || !/\d/.test(v)) return '';
     if (kind === 'capacitor' && (CAP_CODE.test(v) || CAP_CODE_RATED.test(v))) return '';
     // dot grouping ("1.000.000", "2.200.000 Ω") is thousands, not decimals: read without the dots

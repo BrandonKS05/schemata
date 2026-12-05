@@ -42,12 +42,15 @@
     polarised_capacitor: 'capacitor_polarized', electrolytic_capacitor: 'capacitor_polarized', pot: 'potentiometer', bulb: 'lamp',
     dc_source: 'voltage_source', dc_voltage_source: 'voltage_source', ac_voltage_source: 'ac_source', zener_diode: 'zener', light_emitting_diode: 'led',
   };
+  // Every lookup by a name that came from a drawing goes through has(): a plain `map[name]` also finds what every object
+  // inherits, so a part typed "constructor", "toString" or "__proto__" (or a pin named so) would be taken as known.
+  function has(map, key) { return !!map && typeof key === 'string' && Object.prototype.hasOwnProperty.call(map, key); }
   function canonType(type) {
     if (typeof type !== 'string') return type;
-    if (PINS[type]) return type;
+    if (has(PINS, type)) return type;
     var k = type.trim().toLowerCase().replace(/[-\s]+/g, '_');
-    k = TYPE_SYNONYMS[k] || k;
-    return PINS[k] ? k : type;
+    if (has(TYPE_SYNONYMS, k)) k = TYPE_SYNONYMS[k];
+    return has(PINS, k) ? k : type;
   }
   var TYPE_ALIASES = {
     opamp: { '1': 'inn', '2': 'inp', '3': 'out', '4': 'vp', '5': 'vn', '+': 'inp', '-': 'inn', '−': 'inn', 'in+': 'inp', 'in-': 'inn', 'in−': 'inn', plus: 'inp', minus: 'inn', noninverting: 'inp', inverting: 'inn', output: 'out', o: 'out', 'v+': 'vp', 'v-': 'vn', vcc: 'vp', vee: 'vn', vdd: 'vp', vss: 'vn' },
@@ -60,13 +63,13 @@
   var GENERIC_ALIASES = { '+': '1', '-': '2', '−': '2', a: '1', k: '2', anode: '1', cathode: '2', pos: '1', neg: '2', positive: '1', negative: '2', left: '1', right: '2', in: '1', out: '2', p: '1', n: '2' };
 
   function resolvePin(type, raw) {
-    var pins = PINS[type] || TWO;
+    var pins = has(PINS, type) ? PINS[type] : TWO;
     var name = String(raw == null || raw === '' ? '1' : raw).trim().toLowerCase();
-    if (pins[name]) return name;
-    var t = TYPE_ALIASES[type];
-    if (t && t[name]) name = t[name];
-    else if (GENERIC_ALIASES[name]) name = GENERIC_ALIASES[name];
-    if (pins[name]) return name;
+    if (has(pins, name)) return name;
+    var t = has(TYPE_ALIASES, type) ? TYPE_ALIASES[type] : null;
+    if (has(t, name)) name = t[name];
+    else if (has(GENERIC_ALIASES, name)) name = GENERIC_ALIASES[name];
+    if (has(pins, name)) return name;
     var keys = Object.keys(pins);
     return keys.length === 1 ? keys[0] : null;
   }
@@ -284,11 +287,11 @@
     comps.forEach(function (raw, i) {
       if (!raw || typeof raw !== 'object') return;
       var id = String(raw.id || ('X' + (i + 1)));
-      var type = canonType(raw.type), c = { id: id, type: PINS[type] ? type : 'other', value: raw.value == null ? '' : String(raw.value), x: num(raw.x, 50), y: num(raw.y, 50), rotation: normRot(raw.rotation), notes: raw.notes || '' };
-      if (!PINS[type] && raw.type) c.value = c.value || String(raw.type);
+      var type = canonType(raw.type), c = { id: id, type: has(PINS, type) ? type : 'other', value: raw.value == null ? '' : String(raw.value), x: num(raw.x, 50), y: num(raw.y, 50), rotation: normRot(raw.rotation), notes: raw.notes || '' };
+      if (!has(PINS, type) && raw.type) c.value = c.value || String(raw.type);
       if (opts.exportGeometry) {
         if (Object.prototype.hasOwnProperty.call(byId, id.toLowerCase())) exportWarnings.push('Duplicate component ID: ' + id);
-        if (!PINS[type] && raw.type) exportWarnings.push('Unknown component type for ' + id + ': ' + raw.type);
+        if (!has(PINS, type) && raw.type) exportWarnings.push('Unknown component type for ' + id + ': ' + raw.type);
       }
       byId[id.toLowerCase()] = c;
       list.push(c);
@@ -380,7 +383,7 @@
       out.push('<polyline class="wire-hit" data-w="' + pl.i + '" points="' + p + '" stroke="transparent" stroke-width="14"/>');
     });
     list.forEach(function (c) {
-      var draw = SYM[c.type] || SYM.other;
+      var draw = has(SYM, c.type) ? SYM[c.type] : SYM.other;
       var hit = c.type === 'junction' || c.type === 'node' || c.type === 'terminal' ? 2 : /^supply/.test(c.type) ? 4 : 7;   // transparent click target for the editor
       out.push('<g class="comp" data-id="' + esc(c.id) + '" transform="translate(' + u(c.x) + ' ' + u(c.y) + ') rotate(' + c.rotation + ')">' +
         rect(-hit, -hit, 2 * hit, 2 * hit, { 'class': 'hit', fill: 'transparent', stroke: 'none' }) + draw(c, used[c.id] || {}) + '</g>');

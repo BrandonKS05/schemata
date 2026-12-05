@@ -44,11 +44,22 @@ while :; do
   git -C "$repo" fetch -q origin main 2>/dev/null 9>&-
   head=$(git -C "$repo" rev-parse origin/main 2>/dev/null 9>&-)
   if [ -n "$head" ] && [ "$head" != "$last" ]; then
-    [ "$(git -C "$repo" rev-parse --abbrev-ref HEAD 9>&-)" = main ] && git -C "$repo" merge -q --ff-only origin/main 2>/dev/null 9>&- \
-      || git -C "$repo" branch -f main origin/main 2>/dev/null 9>&-
-    echo "== $(date '+%H:%M:%S') building app from main ${head%${head#???????}}"
-    # app-master.js builds /Applications/Schemata.app (SCHEMATA_REAL) through app-quick.js and appinstall.js
-    ( cd "$repo" && SCHEMATA_FROM="$repo" SCHEMATA_MASTER_BRANCHES=main node "$tools/app-master.js" --no-open --when-closed ) 9>&- && last=$head
+    # Bring local main to origin/main: fast-forward it when it is checked out (a local edit the update would overwrite
+    # stops it, and is left alone), else move the branch. Build only when main IS the fetched commit; otherwise say
+    # why, build nothing and try again on the next tick (#266).
+    if [ "$(git -C "$repo" rev-parse --abbrev-ref HEAD 9>&-)" = main ]; then
+      why=$(git -C "$repo" merge -q --ff-only origin/main 2>&1 9>&-) || true
+    else
+      why=$(git -C "$repo" branch -f main origin/main 2>&1 9>&-) || true
+    fi
+    if [ "$(git -C "$repo" rev-parse main 2>/dev/null 9>&-)" != "$head" ]; then
+      why=$(printf '%s' "$why" | grep -v '^[[:space:]]*$' | head -n 1 | sed 's/^error: //; s/^fatal: //')
+      echo "== $(date '+%H:%M:%S') main is behind origin/main (${why:-main could not be moved}); not building"
+    else
+      echo "== $(date '+%H:%M:%S') building app from main ${head%${head#???????}}"
+      # app-master.js builds /Applications/Schemata.app (SCHEMATA_REAL) through app-quick.js and appinstall.js
+      ( cd "$repo" && SCHEMATA_FROM="$repo" SCHEMATA_MASTER_BRANCHES=main node "$tools/app-master.js" --no-open --when-closed ) 9>&- && last=$head
+    fi
   fi
   # in the background and waited for, so a TERM is handled at once rather than after the sleep
   sleep 120 9>&- & nap=$!

@@ -3335,15 +3335,49 @@
 
     // inspector
     els.popType.addEventListener('change', function () { var c = state.sel && findComp(state.sel.id); if (c) { c.type = els.popType.value; changed(); } });
+    // Enter in the Value, Id or Text field commits and gives focus back to the drawing (the selected part, or the
+    // drawing itself), so R, Delete and the arrows act on the part again; Escape in Value or Id puts back what the
+    // field had when it got focus, with no undo entry left by the typing (#139). public/editkeys.js: fieldKeyFor.
+    var FIELD = null;   // { el, value, unclear, id, histAt, histSnap } when a field got focus
+    [els.popValue, els.popId, els.popText].forEach(function (el) {
+      el.addEventListener('focus', function () {
+        var c = state.sel && state.sel.kind === 'comp' ? findComp(state.sel.id) : null;
+        FIELD = { el: el, value: el.value, unclear: c ? c.unclear : '', id: c ? c.id : null, histAt: HIST.i, histSnap: HIST.stack[HIST.i] };
+      });
+      el.addEventListener('keydown', function (e) {
+        var act = EditKeys.fieldKeyFor(e); if (!act) return;
+        if (act === 'cancel' && el === els.popText) return;   // a label's text has no "before" to go back to: Esc does nothing here
+        e.preventDefault(); e.stopPropagation();
+        if (act === 'cancel') fieldCancel(el);
+        el.blur();   // commits: Id's rename runs on change, an emptied label goes on blur (#137)
+        fieldFocusBack();
+        setTimeout(fieldFocusBack, 0);   // a redraw (a rename, a value put back) makes its parts focusable just after this
+      });
+    });
+    function fieldCancel(el) {
+      var f = FIELD; if (!f || f.el !== el) return;
+      el.value = f.value;   // for Id, the rename on change then sees no change
+      if (el !== els.popValue) return;
+      var c = f.id != null ? findComp(f.id) : null; if (!c || (c.value || '') === f.value) return;
+      c.value = f.value; c.unclear = f.unclear;
+      // the entries the typing made go, so undo goes to what was there before the field was used
+      if (HIST.i > f.histAt && HIST.stack[f.histAt] === f.histSnap) { HIST.stack.length = f.histAt + 1; HIST.i = f.histAt; HIST.key = ''; }
+      recheckNotes(); renderPaper(); renderMeta(); renderInspector(); saveRecentSoon();
+      histPush();   // adds nothing when the circuit is back to the entry it had
+    }
+    function fieldFocusBack() {
+      var s = state.sel, at = document.activeElement;
+      if (at && at !== els.paper && at !== document.body && !(at.closest && at.closest('g.comp'))) return;   // focus has gone elsewhere since: leave it
+      if (s && s.kind === 'comp') { focusPart(s.id); if (document.activeElement && document.activeElement.closest && document.activeElement.closest('g.comp')) return; }
+      els.paper.focus({ preventScroll: true });
+    }
     els.popValue.addEventListener('input', function () { var c = state.sel && findComp(state.sel.id); if (c) { var had = c.unclear; c.value = els.popValue.value; if (c.unclear && !ScanMath.isOurNote(c)) c.unclear = ''; changed('value:' + c.id); if (had || c.unclear) renderInspector(); } });   // a value typed in is checked
     els.popSure.addEventListener('click', function () { var c = state.sel && findComp(state.sel.id); if (c) { c.unclear = ''; delete c.unclearBy; c.sureValue = c.value || ''; renderInspector(); changed(); toast(c.id + ' checked'); } });
     els.popId.addEventListener('change', function () { var c = state.sel && findComp(state.sel.id); if (c) renameComp(c, els.popId.value); });
-    els.popId.addEventListener('keydown', function (e) { if (e.key === 'Enter') { e.preventDefault(); els.popId.blur(); } });
     els.popRotate.addEventListener('click', rotateSelected);
     els.popDelete.addEventListener('click', deleteSelection);
     els.wireDelete.addEventListener('click', deleteSelection);
     els.popText.addEventListener('input', function () { var l = state.sel && state.sel.kind === 'label' && labels()[state.sel.i]; if (l) { l.text = els.popText.value; changed('label:' + state.sel.i); } });
-    els.popText.addEventListener('keydown', function (e) { if (e.key === 'Enter') { e.preventDefault(); els.popText.blur(); } });
     els.popSize.addEventListener('change', function () { var l = state.sel && state.sel.kind === 'label' && labels()[state.sel.i]; if (l) { l.size = Number(els.popSize.value) || 1; changed(); } });
     els.labelDelete.addEventListener('click', deleteSelection);
 

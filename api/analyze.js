@@ -152,6 +152,47 @@ class JsonStringTap {
   }
 }
 
+const IMAGE_TOO_LARGE = 'The image is too large: keep the photo under 5 MB.';
+// The API's own words for a failure: the inner error.message, whether the SDK parsed the body (err.error) or only kept
+// the text ("500 {"type":"error","error":{...}}"); never the JSON around it or the status number in front.
+function innerMessage(err) {
+  const body = err && err.error;
+  if (body && typeof body === 'object') {
+    const m = body.error && typeof body.error === 'object' ? body.error.message : body.message;
+    if (typeof m === 'string' && m.trim()) return m.trim();
+  }
+  let text = String((err && err.message) || '').replace(/^\s*\d{3}\s+/, '').trim();
+  const j = text.indexOf('{');
+  if (j >= 0) {
+    try {
+      const o = JSON.parse(text.slice(j));
+      const m = o && (o.error && typeof o.error === 'object' ? o.error.message : o.message);
+      if (typeof m === 'string') text = m.trim();
+    } catch {}
+  }
+  return text.replace(/[{}\n]+/g, ' ').trim();
+}
+const sentence = (m) => (m ? m.replace(/[.\s]+$/, '') + '.' : '');
+// A failed API call -> { status, error, code }: one plain sentence for the page, and a snake_case code the page acts on.
+// Only a 401 is a key problem (bad_key): the app opens Settings on that code alone.
+function apiFailure(err) {
+  const inner = innerMessage(err);
+  const type = err.error && err.error.error && err.error.error.type || err.type || '';
+  if (err instanceof Anthropic.APIConnectionTimeoutError) return { status: 504, code: 'timeout', error: 'The request timed out: the read took too long. Try again.' };
+  if (err instanceof Anthropic.APIConnectionError) return { status: 502, code: 'network', error: 'Could not reach the Anthropic API. Check the network and try again.' };
+  const status = err.status;
+  if (status === 401) return { status: 401, code: 'bad_key', error: 'The API key was rejected. Check it in Settings.' };
+  if (status === 403) return { status: 403, code: 'forbidden', error: 'This account does not have permission to use this model.' };
+  if (status === 404) return { status: 404, code: 'model_not_found', error: 'The model was not found. Check the model name in Settings.' };
+  if (status === 413) return { status: 413, code: 'request_too_large', error: 'The request is too large. Try a smaller photo.' };
+  if (status === 429) return { status: 429, code: 'rate_limited', error: 'Rate limited: too many reads at once. Wait a moment and try again.' };
+  if (status === 529 || type === 'overloaded_error') return { status: 529, code: 'overloaded', error: 'Claude is busy right now. Try again in a moment.' };
+  if (/credit balance/i.test(inner)) return { status: 402, code: 'no_credit', error: 'The account is out of credit. Add credit under Plans & Billing in the Anthropic Console.' };
+  if (/\bimage\b.*(exceeds|too large|maximum)/i.test(inner)) return { status: 413, code: 'image_too_large', error: IMAGE_TOO_LARGE };
+  if (status === 400) return { status: 400, code: 'bad_request', error: sentence('The request was refused: ' + (inner || 'no reason given')) };
+  return { status: 502, code: 'api_error', error: sentence('The Anthropic service had a problem: ' + (inner || 'no reason given')) + ' Try again.' };
+}
+
 function send(res, status, body) {
   res.statusCode = status;
   res.setHeader('Content-Type', 'application/json');
@@ -166,7 +207,8 @@ module.exports = async (req, res) => {
 
   const img = parseImage(body.image);
   if (!img) return send(res, 400, { error: 'image must be a data URL (jpeg, png, webp or gif).' });
-  if (img.data.length * 0.75 > MAX_IMAGE_BYTES) return send(res, 413, { error: 'Image is too large. Keep it under 5 MB.' });
+  // The API's 5 MB image limit counts the base64 text, not the decoded bytes.
+  if (img.data.length > MAX_IMAGE_BYTES) return send(res, 413, { error: IMAGE_TOO_LARGE, code: 'image_too_large' });
   const mode = MODES.has(body.mode) ? body.mode : 'auto';
   const hint = typeof body.hint === 'string' ? body.hint.trim().slice(0, 500) : '';
   const instruction = typeof body.instruction === 'string' ? body.instruction.trim().slice(0, 600) : '';
@@ -215,7 +257,7 @@ module.exports = async (req, res) => {
     return send(res, 200, { result: mock, model: 'mock', mock: true, ms: 1500 });
   }
   if (!process.env.ANTHROPIC_API_KEY) {
-    return send(res, 500, { error: 'ANTHROPIC_API_KEY is not set. Add it to .env.local for local use, or to the Vercel project environment variables.' });
+    return send(res, 500, { error: 'ANTHROPIC_API_KEY is not set. Add it to .env.local for local use, or to the Vercel project environment variables.', code: 'no_key' });
   }
 
   const client = new Anthropic();
@@ -225,7 +267,7 @@ module.exports = async (req, res) => {
   // Replies either as one JSON body or, when streaming, as the final event of the stream.
   const finish = (status, out) => {
     if (!streaming) return send(res, status, out);
-    emit(status === 200 ? { type: 'done', ...out } : { type: 'error', status, error: out.error });
+    emit(status === 200 ? { type: 'done', ...out } : { type: 'error', status, error: out.error, code: out.code });
     res.end();
   };
   if (streaming) {
@@ -313,14 +355,14 @@ module.exports = async (req, res) => {
 
     if (message.stop_reason === 'refusal') {
       const detail = message.stop_details && message.stop_details.explanation;
-      return finish(422, { error: `The model declined to analyze this image.${detail ? ' ' + detail : ''}` });
+      return finish(422, { error: `The model declined to analyze this image.${detail ? ' ' + detail : ''}`, code: 'refused' });
     }
     if (message.stop_reason === 'max_tokens') {
-      return finish(502, { error: 'The analysis was cut off before it finished. Try a closer shot of a smaller part of the circuit.' });
+      return finish(502, { error: 'The analysis was cut off before it finished. Try a closer shot of a smaller part of the circuit.', code: 'cut_off' });
     }
     const text = message.content.filter((b) => b.type === 'text').map((b) => b.text).join('').trim();
     const result = extractJson(text);
-    if (!result) return finish(502, { error: 'The model returned something that was not valid JSON. Try again.' });
+    if (!result) return finish(502, { error: 'The model returned something that was not valid JSON. Try again.', code: 'bad_json' });
     const iterations = (message.usage && message.usage.iterations) || [];
     const usage = message.usage && {
       input: message.usage.input_tokens,
@@ -346,13 +388,9 @@ module.exports = async (req, res) => {
       usage,
     });
   } catch (err) {
-    if (err instanceof Anthropic.AuthenticationError) return finish(401, { error: 'The Anthropic API key was rejected. Check ANTHROPIC_API_KEY.' });
-    if (err instanceof Anthropic.RateLimitError) return finish(429, { error: 'Rate limited by the Anthropic API. Wait a moment and try again.' });
-    if (err instanceof Anthropic.BadRequestError) return finish(400, { error: `The API rejected the request: ${err.message}` });
-    if (err instanceof Anthropic.APIConnectionError) return finish(502, { error: 'Could not reach the Anthropic API. Check the network and try again.' });
-    if (err instanceof Anthropic.APIError) return finish(502, { error: `Anthropic API error (${err.status}): ${err.message}` });
+    if (err instanceof Anthropic.APIError) { const e = apiFailure(err); return finish(e.status, { error: e.error, code: e.code }); }
     console.error(err);
-    return finish(500, { error: 'Unexpected server error.' });
+    return finish(500, { error: 'Unexpected server error.', code: 'server_error' });
   }
 };
 

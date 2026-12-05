@@ -73,7 +73,7 @@
     }
   }
 
-  // A MOSFET's W/L as written: "W/L = 20/2" (a ratio or a fraction), or "W=30u L=2u" in either order, with the same
+  // A MOSFET's W/L as written: "W/L = 20/2" (a ratio or a fraction), or "W=30u L=2u" ("W 30u L 2u") in either order, with the same
   // prefix (or metres) on each. null when there is none to read, or it is not a positive number.
   var NUM = '(\\d*\\.?\\d+(?:e[+-]?\\d+)?)';
   function mosRatio(value) {
@@ -82,7 +82,8 @@
     if (m) r = m[2] != null ? +m[1] / +m[2] : +m[1];
     else {
       var len = function (name) {
-        var x = new RegExp('(?:^|[^a-z/])' + name + '\\s*[=:]\\s*' + NUM + '\\s*([a-zµμ]{0,2})(?![a-z])(?!\\s*[=:])', 'i').exec(t);
+        // "W=30u", "W: 30u" or "W 30u"; not after a letter, digit or "/" ("10W" is a rating, "W/L" is above)
+        var x = new RegExp('(?:^|[^a-z0-9/.])' + name + '\\s*[=:]?\\s*' + NUM + '\\s*([a-zµμ]{0,2})(?![a-z])(?!\\s*[=:\\d.])', 'i').exec(t);
         if (!x) return null;
         var u = x[2].replace(/m$/i, '') || '', scale = u === '' ? 1 : PREFIX[u] != null ? PREFIX[u] : PREFIX[u.toLowerCase()];
         return scale == null ? null : +x[1] * scale;
@@ -92,8 +93,6 @@
     }
     return r != null && isFinite(r) && r > 0 ? r : null;
   }
-
-  // Is a switch drawn open? Its value or notes say "open", "off" or "drawn open" (any case), and not also "closed" or
 
   var NUM_AC = '(\\d*\\.?\\d+(?:e[+-]?\\d+)?)';
   // Is a switch drawn open? Its value or notes say "open", "off" or "drawn open" (any case), and not also "closed" or
@@ -278,10 +277,11 @@
     function acSource(p) {
       var text = String(p.value == null ? '' : p.value).trim(), amp = 1, freq = 1e3;
       var f = new RegExp(NUM_AC + '\\s*(meg|[kKMG])?\\s*hz\\b', 'i').exec(text);
-      var fv = f && +f[1] * (f[2] ? (/^meg$/i.test(f[2]) ? 1e6 : PREFIX[f[2]] != null ? PREFIX[f[2]] : PREFIX[f[2].toLowerCase()]) : 1);
+      // any m before Hz is mega ("2 mhz" is 2 MHz): a millihertz source is not plausible
+      var fv = f && +f[1] * (f[2] ? (/^(meg|m)$/i.test(f[2]) ? 1e6 : PREFIX[f[2]] != null ? PREFIX[f[2]] : PREFIX[f[2].toLowerCase()]) : 1);
       var hasF = fv > 0 && isFinite(fv);
       if (hasF) freq = fv;
-      var v = new RegExp(NUM_AC + '\\s*([mkKuµμ])?\\s*v(?:\\s*(pp|p-p|rms|pk|peak|p|ac))?(?![a-z])', 'i').exec(text);
+      var v = new RegExp(NUM_AC + '\\s*([mkKuµμ])?\\s*v(?:\\s*(pp|p-p|rms|pk|peak|p|ac|dc))?(?![a-z])', 'i').exec(text);
       var vv = v && +v[1] * (v[2] ? PREFIX[v[2]] != null ? PREFIX[v[2]] : PREFIX[v[2].toLowerCase()] : 1), kind = v && (v[3] || '').toLowerCase();
       var hasV = vv > 0 && isFinite(vv), at = format(1, 'V') + ' at ' + format(1e3, 'Hz');
       // one note for what is missing: both together, or each on its own
@@ -292,6 +292,7 @@
       if (kind === 'rms' || kind === 'ac') { amp = vv * Math.SQRT2;   // "230 VAC" is a mains rating: rms
         assumptions.push(p.id + ': ' + format(vv, 'V') + ' rms is a ' + format(amp, 'V') + ' peak'); }
       else if (kind === 'pp' || kind === 'p-p') { amp = vv / 2; assumptions.push(p.id + ': ' + format(vv, 'V') + ' peak-to-peak is a ' + format(amp, 'V') + ' amplitude'); }
+      else if (kind === 'dc') { amp = vv; assumptions.push(p.id + ': “DC” on an AC source is ignored: ' + format(vv, 'V') + ' is read as its amplitude'); }
       else amp = vv;
       return { amp: amp, freq: freq, freqGiven: hasF };
     }
@@ -417,7 +418,14 @@
           var wl = mosRatio(p.value);
           if (wl == null) {
             wl = 10;
-            if (/\b[wl]\s*(?:=|:|\/\s*[wl])/i.test(String(p.value || ''))) assumptions.push(p.id + ': W/L “' + String(p.value).trim() + '” could not be read, assumed 10');
+            // W or L is mentioned ("W=wide", "W/L = ?", "W 10" with no L): say it was not read
+            if (/\b[wl]\s*(?:=|:|\/\s*[wl])|(?:^|[^a-z0-9/.])[wl]\s+\d/i.test(String(p.value || ''))) assumptions.push(p.id + ': W/L “' + String(p.value).trim() + '” could not be read, assumed 10');
+          }
+          // a ratio past what a real device has would leave the solver with no operating point: held to 1e-3…1e5
+          if (wl < 1e-3 || wl > 1e5) {
+            var held = wl < 1e-3 ? 1e-3 : 1e5;
+            assumptions.push(p.id + ': W/L ' + Number(wl.toPrecision(3)) + ' is outside 0.001…100000, held at ' + held);
+            wl = held;
           }
           els.push({ kind: 'M', id: p.id, pmos: t === 'pmos', nodes: [pin(p, 'd'), pin(p, 'g'), pin(p, 's')], pins: ['d', 'g', 's'], k: 2e-4 * wl, vt: 1, wl: wl });
           break;
@@ -905,7 +913,11 @@
       lines.push('.subckt ' + k + ' inp inn out' + (r.vp ? ' vp' : '') + (r.vn ? ' vn' : ''), 'B1 out 0 V=' + v, '.ends ' + k);
     });
     lines.push('', '.op');
-    if (net.els.some(function (e) { return e.ac != null; })) lines.push('.ac dec 20 10 1Meg');
+    var acs = net.els.filter(function (e) { return e.ac != null; });
+    if (acs.length) {
+      var top = Math.max(1e6, 10 * Math.max.apply(null, acs.map(function (e) { return e.freq || 1e3; })));
+      lines.push('.ac dec 20 10 ' + spiceNum(top));
+    }
     lines.push('.end', '');
     // a line break inside a value, an id or a note must not start a line of its own (ngspice reads it as a card): every
     // line is flattened, CR and LF to a space, so a comment stays one comment

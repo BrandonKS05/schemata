@@ -31,11 +31,13 @@ test('the same data renders byte for byte the same, with no times in it', () => 
   assert.ok(!/\d{2}:\d{2}/.test(a), 'no time of day');
 });
 
-test('the workflow compares with team-stats, passes BRANCH_SAME, and ignores unsuccessful Automerge runs', () => {
+test('the workflow compares with team-stats, passes BRANCH_SAME, and is started by Automerge only after a merge (#307)', () => {
   const yml = fs.readFileSync(path.join(__dirname, '..', '.github', 'workflows', 'team-stats.yml'), 'utf8');
   assert.ok(/BRANCH_SAME=/.test(yml));
   assert.ok(/cmp -s/.test(yml));
-  assert.ok(/workflow_run\.conclusion == 'success'/.test(yml));
+  // #307: no longer a workflow_run of every Automerge run; Automerge dispatches it after each merge
+  assert.ok(!/workflow_run/.test(yml.split('\npermissions:')[0]));
+  assert.ok(/"Team stats"/.test(fs.readFileSync(path.join(__dirname, '..', '.github', 'workflows', 'automerge.yml'), 'utf8')));
   assert.ok(/cancel-in-progress: false/.test(yml));
   const dispatch = yml.indexOf('gh workflow run'), none = yml.indexOf('[ "$action" = none ] && exit 0');
   assert.ok(none > 0 && dispatch > none, 'the dispatch comes after the "none" exit');

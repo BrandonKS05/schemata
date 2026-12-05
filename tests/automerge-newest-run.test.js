@@ -61,11 +61,14 @@ test('the CLI reads runs as JSON on stdin and writes the newest per workflow as 
 
 test('the gate passes its runs through it before judging them (#289)', () => {
   const src = am();
-  const gate = src.slice(src.indexOf('runs=$(gh api --paginate'), src.indexOf('the last look before merging'));
-  assert.match(gate, /mine=\$\(.*automerge-plan\.js newest/, 'mine is the newest run per workflow');
-  const iMine = gate.indexOf('mine=$('), iGreen = gate.indexOf('notgreen=$(');
-  assert.ok(iMine >= 0 && iGreen > iMine, 'judged after the newest-run filter');
-  // the paging check still compares every fetched run with the count GitHub lists
-  assert.match(gate, /jq length <<<"\$runs"\)" -lt "\$listed"/);
+  // since #307 the runs go to automerge-plan.js judge, which keeps the newest of each workflow (newestRuns) and
+  // compares the runs fetched with the count GitHub lists
+  const gate = src.slice(src.indexOf('runs=$(gh api --paginate'), src.indexOf('# 2. merge'));
+  assert.match(gate, /automerge-plan\.js judge/);
+  assert.match(gate, /listed: \$listed/);
+  const { judge } = plan();
+  assert.equal(judge({ files: ['README.md'], runs: [{ id: 2, name: 'Tests', status: 'completed', conclusion: 'success' },
+    { id: 1, name: 'Tests', status: 'completed', conclusion: 'action_required' }], listed: 2 }).checks, 'green');
+  assert.equal(judge({ files: ['README.md'], runs: [{ id: 2, name: 'Tests', status: 'completed', conclusion: 'success' }], listed: 2 }).checks, 'unreadable');
   assert.match(src.split('\non:')[0], /newest run of each/i, 'the header says so');
 });

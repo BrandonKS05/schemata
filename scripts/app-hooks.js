@@ -9,7 +9,7 @@
 // The main-branch poller (scripts/app-from-main.sh) is copied there too; it runs from that copy.
 //   npm run app:hooks          install          npm run app:hooks -- --remove     take it out again
 //   npm run app:poller         install, then start the poller in the background (nohup) unless one is running
-// --remove keeps .git/schemata-apps/ while the poller runs (its pid is in app-from-main.pid): stop it first.
+// --remove keeps .git/schemata-apps/ while the poller runs (it holds app-from-main.lock): stop it first.
 const { execFileSync } = require('child_process');
 const fs = require('fs');
 const path = require('path');
@@ -46,18 +46,33 @@ if (i >= 0 && j > i) text = text.slice(0, i).replace(/\n+$/, '\n') + text.slice(
 const SCRIPTS = ['app-quick.js', 'app-master.js', 'appinstall.js', 'app-from-main.sh'];
 const PIDFILE = path.join(tools, 'app-from-main.pid');
 // the live poller's pid, or 0
-// The pid file's process: { pid, poller } when it is alive (poller: it is app-from-main, checked with ps), else null.
-// Only a verified poller is ever named in a kill command; a pid reused by another program is a stale file.
-function pidFileProcess() {
-  let pid = 0;
-  try { pid = parseInt(fs.readFileSync(PIDFILE, 'utf8'), 10) || 0; } catch (e) { return null; }
-  if (!pid) return null;
-  try { process.kill(pid, 0); } catch (e) { if (e.code !== 'EPERM') return null; }
-  let poller = false;
-  try { poller = /app-from-main/.test(require('child_process').execFileSync('ps', ['-p', String(pid), '-o', 'command='], { encoding: 'utf8' })); } catch (e) {}
-  return { pid, poller };
+// Whether a poller runs is decided by its lock, the same flock app-from-main.sh holds for its whole life (perl, since
+// macOS has no flock(1)): taken = running. The pid file is only information. A pid is named in a kill command only when
+// the lock is held and that process's command is exactly `/bin/sh <tools>/app-from-main.sh` (not an editor or a tail
+// that has the script open).
+const LOCK = path.join(tools, 'app-from-main.lock');
+const { spawnSync } = require('child_process');
+function lockHeld() {
+  if (!fs.existsSync(LOCK)) return false;
+  const r = spawnSync('perl', ['-MFcntl=:flock', '-e', 'open(my $f, ">>", shift) or exit 2; exit(flock($f, LOCK_EX | LOCK_NB) ? 0 : 1)', LOCK]);
+  return r.status === 1;
 }
-const pollerPid = () => { const p = pidFileProcess(); return p && p.poller ? p.pid : 0; };
+function pidFilePid() {
+  try { return parseInt(fs.readFileSync(PIDFILE, 'utf8'), 10) || 0; } catch (e) { return 0; }
+}
+function isPollerProcess(pid) {
+  if (!pid) return false;
+  const r = spawnSync('ps', ['-p', String(pid), '-o', 'command='], { encoding: 'utf8' });
+  const cmd = (r.stdout || '').trim();
+  const dirs = [tools]; try { dirs.push(fs.realpathSync(tools)); } catch (e) {}
+  return dirs.some((d) => cmd === `/bin/sh ${path.join(d, 'app-from-main.sh')}` || cmd.startsWith(`/bin/sh ${path.join(d, 'app-from-main.sh')} `));
+}
+const alive = (pid) => { if (!pid) return false; try { process.kill(pid, 0); return true; } catch (e) { return e.code === 'EPERM'; } };
+// { running, pid }: pid only when it is verified as the poller
+function poller() {
+  const running = lockHeld(), pid = pidFilePid();
+  return { running, pid: running && isPollerProcess(pid) ? pid : 0 };
+}
 // a new file renamed into place: a running poller keeps reading the copy it started with
 function install(f) {
   const to = path.join(tools, f), tmp = `${to}.${process.pid}.tmp`;
@@ -68,14 +83,15 @@ function install(f) {
 
 if (process.argv.includes('--remove')) {
   fs.writeFileSync(file, text);
-  const live = pidFileProcess();
-  if (live && live.poller) {
-    console.log(`app:hooks: removed from ${file}; the main-branch poller is running (pid ${live.pid}), so ${tools} stays.`
-      + `\n  stop it with: kill ${live.pid}   then run npm run app:hooks -- --remove again`);
-  } else if (live) {
-    // a live process that is not a poller: most likely a reused pid, but not certain, so keep the scripts and name no kill
-    console.log(`app:hooks: removed from ${file}; ${tools} stays: its app-from-main.pid names pid ${live.pid}, which is running but is not`
-      + ` the poller (a reused pid?). If no poller runs (pgrep -fl app-from-main), delete ${PIDFILE} and run this again.`);
+  const pl = poller(), other = pidFilePid();
+  if (pl.running) {
+    console.log(`app:hooks: removed from ${file}; the main-branch poller is running, so ${tools} stays.`
+      + (pl.pid ? `\n  stop it with: kill ${pl.pid}   then run npm run app:hooks -- --remove again`
+        : `\n  find it with: pgrep -fl app-from-main.sh   stop it, then run npm run app:hooks -- --remove again`));
+  } else if (alive(other)) {
+    // no poller holds the lock, but the pid file names a live process: keep the scripts rather than guess, and name no kill
+    console.log(`app:hooks: removed from ${file}; ${tools} stays: no poller holds its lock, but app-from-main.pid names pid ${other},`
+      + ` which is running. If no poller runs (pgrep -fl app-from-main.sh), delete ${PIDFILE} and run this again.`);
   } else {
     fs.rmSync(tools, { recursive: true, force: true });
     console.log(`app:hooks: removed from ${file}`);
@@ -88,8 +104,8 @@ if (process.argv.includes('--remove')) {
   fs.chmodSync(file, 0o755);
   console.log(`app:hooks: installed in ${file}, scripts in ${tools}; log: .git/schemata-apps.log`);
   if (process.argv.includes('--poller')) {
-    const pid = pollerPid();
-    if (pid) console.log(`app:poller: already running (pid ${pid}); stop it with: kill ${pid}`);
+    const pl = poller();
+    if (pl.running) console.log(`app:poller: already running${pl.pid ? ` (pid ${pl.pid}); stop it with: kill ${pl.pid}` : '; find it with: pgrep -fl app-from-main.sh'}`);
     else {
       const log = fs.openSync(path.join(path.dirname(tools), 'schemata-apps.log'), 'a');
       const child = require('child_process').spawn('nohup', ['sh', path.join(tools, 'app-from-main.sh')], { cwd: path.dirname(path.dirname(tools)), detached: true, stdio: ['ignore', log, log] });

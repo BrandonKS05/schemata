@@ -9,38 +9,48 @@
 # Start:  npm run app:poller   (app:hooks, then this script in the background with nohup, unless one is running).
 #         It is not a launchd job or a login item: start it again after a reboot.
 # Stop:   kill "$(cat .git/schemata-apps/app-from-main.pid)"
-# Only one runs at a time: it claims .git/schemata-apps/app-from-main.pid atomically (noclobber) and exits if another
-# poller holds it. A pid file whose process is gone, or is some other program (a reused pid), is stale and replaced.
-tools=$(cd "$(dirname "$0")" && pwd)
-repo=$(cd "$tools/../.." && pwd)
+# Only one runs at a time: it holds an exclusive flock on .git/schemata-apps/app-from-main.lock for its whole life
+# (perl, as macOS has no flock(1)); a second one finds the lock taken and exits. The kernel drops the lock when the
+# poller dies, so there is no stale state and no pid to reuse. The lock is on fd 9, which no child inherits.
+# app-from-main.pid is information only (for the kill above), written once the lock is held, never used to decide.
+tools=$(cd "$(dirname "$0")" && pwd -P)
+lock="$tools/app-from-main.lock"
 pidfile="$tools/app-from-main.pid"
-# true when $1 is a live app-from-main poller (not just any process with that pid)
-is_poller() { [ -n "$1" ] && ps -p "$1" -o command= 2>/dev/null | grep -q 'app-from-main'; }
-claim() { ( set -C; echo $$ > "$pidfile" ) 2>/dev/null; }
-if ! claim; then
-  other=$(cat "$pidfile" 2>/dev/null)
-  if is_poller "$other"; then
-    echo "app-from-main: already running (pid $other); stop it with: kill $other" >&2
-    exit 0
-  fi
-  rm -f "$pidfile"                    # stale: its process is gone or is not a poller
-  if ! claim; then echo "app-from-main: another poller started at the same moment; leaving it to run" >&2; exit 0; fi
+if [ -z "$SCHEMATA_POLLER_LOCKED" ]; then
+  exec env SCHEMATA_POLLER_LOCKED=1 perl -MFcntl=:flock -MPOSIX=dup2 -e '
+    my ($lock, $pidfile, $script) = (shift, shift, shift);
+    open(my $f, ">>", $lock) or die "app-from-main: cannot open $lock: $!\n";
+    unless (flock($f, LOCK_EX | LOCK_NB)) {
+      # name the pid only when it is the poller itself: /bin/sh <this script>, not an editor that has the file open
+      my $pid = "";
+      if (open(my $p, "<", $pidfile)) { $pid = <$p> // ""; chomp $pid; }
+      my $cmd = $pid =~ /^\d+$/ ? `ps -p $pid -o command= 2>/dev/null` : ""; chomp $cmd;
+      my $ok = $cmd eq "/bin/sh $script" || index($cmd, "/bin/sh $script ") == 0;
+      print STDERR "app-from-main: already running" . ($ok ? " (pid $pid); stop it with: kill $pid" : "; find it with: pgrep -fl app-from-main.sh") . "\n";
+      exit 0;
+    }
+    dup2(fileno($f), 9) or die "app-from-main: dup2: $!\n";   # fd 9 has no close-on-exec: the shell below keeps the lock
+    exec @ARGV or die "app-from-main: exec: $!\n";
+  ' "$lock" "$pidfile" "$tools/app-from-main.sh" /bin/sh "$tools/app-from-main.sh" "$@"
 fi
+unset SCHEMATA_POLLER_LOCKED
+repo=$(cd "$tools/../.." && pwd)
+echo $$ > "$pidfile.$$" && mv -f "$pidfile.$$" "$pidfile"
 nap=""
 trap '[ "$(cat "$pidfile" 2>/dev/null)" = "$$" ] && rm -f "$pidfile"' EXIT
 trap '[ -n "$nap" ] && kill "$nap" 2>/dev/null; exit 0' INT TERM
 last=""
 while :; do
-  git -C "$repo" fetch -q origin main 2>/dev/null
-  head=$(git -C "$repo" rev-parse origin/main 2>/dev/null)
+  git -C "$repo" fetch -q origin main 2>/dev/null 9>&-
+  head=$(git -C "$repo" rev-parse origin/main 2>/dev/null 9>&-)
   if [ -n "$head" ] && [ "$head" != "$last" ]; then
-    [ "$(git -C "$repo" rev-parse --abbrev-ref HEAD)" = main ] && git -C "$repo" merge -q --ff-only origin/main 2>/dev/null \
-      || git -C "$repo" branch -f main origin/main 2>/dev/null
+    [ "$(git -C "$repo" rev-parse --abbrev-ref HEAD 9>&-)" = main ] && git -C "$repo" merge -q --ff-only origin/main 2>/dev/null 9>&- \
+      || git -C "$repo" branch -f main origin/main 2>/dev/null 9>&-
     echo "== $(date '+%H:%M:%S') building app from main ${head%${head#???????}}"
     # app-master.js builds /Applications/Schemata.app (SCHEMATA_REAL) through app-quick.js and appinstall.js
-    ( cd "$repo" && SCHEMATA_FROM="$repo" SCHEMATA_MASTER_BRANCHES=main node "$tools/app-master.js" --no-open --when-closed ) && last=$head
+    ( cd "$repo" && SCHEMATA_FROM="$repo" SCHEMATA_MASTER_BRANCHES=main node "$tools/app-master.js" --no-open --when-closed ) 9>&- && last=$head
   fi
   # in the background and waited for, so a TERM is handled at once rather than after the sleep
-  sleep 120 & nap=$!
+  sleep 120 9>&- & nap=$!
   wait "$nap"; nap=""
 done

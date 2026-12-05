@@ -82,7 +82,7 @@
       'settingsBtn', 'liveControls', 'frozenControls', 'shutterBtn', 'retakeBtn',
       'resultCard', 'title', 'meta', 'clearBtn', 'undoBtn', 'pngBtn', 'svgBtn', 'pdfBtn', 'steadyMark', 'recentBtn', 'recentStartBtn', 'recentDialog', 'recentClose', 'recentList', 'recentEmpty', 'latexBtn', 'latexDialog', 'latexClose', 'latexAnnotations', 'latexCode', 'latexWarnings', 'latexStatus', 'latexCopy', 'simBtn', 'spiceBtn', 'simPanel', 'simControls', 'simError', 'simWarn', 'simTable', 'simAssumeBox', 'simAssume', 'editbar', 'addType', 'addBtn', 'paper', 'errorBox', 'errRetry',
       'inspector', 'inspHint', 'inspComp', 'inspWire', 'popType', 'popId', 'popValue', 'popRole', 'popRotate', 'popDelete', 'wireLabel', 'wireDelete',
-      'chat', 'chatLog', 'askbar', 'askInput', 'askBtn', 'problems', 'toast', 'inspLabel', 'popText', 'popSize', 'labelDelete', 'descBox', 'descText', 'descRefresh', 'descInPng', 'descQa', 'descQ', 'descA'].forEach(function (id) { els[id] = document.getElementById(id); });
+      'chat', 'chatLog', 'askbar', 'askInput', 'askBtn', 'askReason', 'problems', 'toast', 'inspLabel', 'popText', 'popSize', 'labelDelete', 'descBox', 'descText', 'descRefresh', 'descInPng', 'descQa', 'descQ', 'descA'].forEach(function (id) { els[id] = document.getElementById(id); });
   }
 
   // ---------- small helpers
@@ -2766,7 +2766,13 @@
       clearTimeout(freshTimer); freshTimer = setTimeout(function () { $$('g.comp.fresh', els.paper).forEach(function (g) { g.classList.remove('fresh'); }); }, 2500);
     }
   }
+  function renderAskBar() {   // no photo (a reopened drawing): the bar is off, with the reason under it (#228)
+    var v = States.askBar({ hasPhoto: !state.frozen || !!state.capture });
+    els.askbar.hidden = v.hidden; els.askInput.disabled = v.disabled; els.askBtn.disabled = v.disabled;
+    els.askReason.textContent = v.reason; els.askReason.hidden = !v.reason;
+  }
   function renderMeta() {
+    renderAskBar();
     if (desktop && !state.frozen) els.chat.hidden = !comps().length;   // the ask bar sits under the schematic once there is one
     if (!state.circuit || !comps().length) { els.meta.textContent = state.live ? 'Nothing read yet' : 'Live reading is paused'; return; }
     var n = comps().filter(function (c) { return !isNet(c); }).length;
@@ -2834,6 +2840,7 @@
   function setEditable(on) {
     els.paper.classList.toggle('editable', on);
     els.editbar.hidden = !on; els.inspector.hidden = !on; els.chat.hidden = !on && !(desktop && comps().length);
+    renderAskBar();
     els.undoBtn.hidden = !on;
     if (on) renderInspector();
   }
@@ -3176,15 +3183,61 @@
     var e = TYPES.find(function (x) { return x.type === type; });
     return PartId.nextId(state.circuit, e ? e.id : 'X');   // public/partid.js: not an id another part has in any case
   }
-  function freeSpot() {   // an empty place near the drawing for a new part
-    var list = comps(); if (!list.length) return { x: 20, y: 20 };
-    var minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
-    list.forEach(function (c) { minX = Math.min(minX, c.x); maxX = Math.max(maxX, c.x); minY = Math.min(minY, c.y); maxY = Math.max(maxY, c.y); });
-    for (var y = Math.max(8, snap(minY)); y <= maxY + 40; y += 16) for (var x = Math.max(8, snap(minX)); x <= maxX + 40; x += 16) {
-      var ok = list.every(function (c) { return Math.hypot(c.x - x, c.y - y) >= 14; });
-      if (ok) return { x: x, y: y };
-    }
-    return { x: snap(maxX) + 20, y: snap(minY) };
+  // Boxes in drawing units, measured from a rendered schematic: each part's symbol together with its name and value text
+  // (g.comp and its g.lbl), and each line of words (g.free). The SVG draws 10 units to one drawing unit.
+  function svgBoxes(svg) {
+    var out = { parts: {}, words: {} }, screen = svg && svg.getScreenCTM && svg.getScreenCTM();
+    if (!screen) return out;
+    var inv = screen.inverse();
+    $$('g.comp, g.lbl, g.free', svg).forEach(function (g) {
+      var b, m; try { b = g.getBBox(); m = inv.multiply(g.getScreenCTM()); } catch (e) { return; }
+      if (!b || !(b.width || b.height)) return;
+      var xs = [], ys = [];
+      [[b.x, b.y], [b.x + b.width, b.y], [b.x, b.y + b.height], [b.x + b.width, b.y + b.height]].forEach(function (c) {
+        var q = svg.createSVGPoint(); q.x = c[0]; q.y = c[1]; q = q.matrixTransform(m); xs.push(q.x / 10); ys.push(q.y / 10);
+      });
+      var r = { x0: Math.min.apply(null, xs), y0: Math.min.apply(null, ys), x1: Math.max.apply(null, xs), y1: Math.max.apply(null, ys) };
+      var bag = g.classList.contains('free') ? out.words : out.parts, key = g.getAttribute(g.classList.contains('free') ? 'data-l' : 'data-id');
+      var o = bag[key];
+      bag[key] = o ? { x0: Math.min(o.x0, r.x0), y0: Math.min(o.y0, r.y0), x1: Math.max(o.x1, r.x1), y1: Math.max(o.y1, r.y1) } : r;
+    });
+    return out;
+  }
+  // The box a new part of this type takes with its labels, relative to its centre: drawn once off-screen, then kept.
+  var OWN_BOX = {};
+  function newPartBox(type, value, id) {
+    var key = type + '|' + value + '|' + String(id).length;
+    if (OWN_BOX[key]) return OWN_BOX[key];
+    var holder = document.createElement('div'), box = null;
+    holder.style.cssText = 'position:fixed;left:-10000px;top:0;visibility:hidden;pointer-events:none';
+    try {
+      holder.innerHTML = Schematic.render({ components: [{ id: id, type: type, value: value, x: 50, y: 50, rotation: 0, notes: '' }], wires: [], labels: [] }).svg;
+      document.body.appendChild(holder);
+      var r = svgBoxes($('svg', holder)).parts[id];
+      if (r) box = { x0: r.x0 - 50, y0: r.y0 - 50, x1: r.x1 - 50, y1: r.y1 - 50 };
+    } catch (e) { box = null; }
+    holder.remove();
+    if (box) OWN_BOX[key] = box;
+    return box;
+  }
+  // An empty place in or under the drawing for a new part, clear of the parts with their labels, the writing and the
+  // wires; the rows grow toward the paper's shape (public/freespot.js, #224). own: { type, value, id } of the new part.
+  function freeSpot(own) {
+    var list = comps(); if (!list.length && !labels().length) return { x: 20, y: 20 };
+    var seen = svgBoxes($('svg', els.paper)), segs = [];
+    var pts = list.map(function (c) { return { x: c.x, y: c.y, box: seen.parts[c.id] }; })
+      .concat(labels().map(function (l, i) { return { x: +l.x, y: +l.y, box: seen.words[i] }; }));
+    try {
+      (Schematic.exportGeometry(state.circuit).wires || []).forEach(function (w) {
+        for (var i = 1; i < (w.points || []).length; i++) segs.push({ x1: w.points[i - 1].x, y1: w.points[i - 1].y, x2: w.points[i].x, y2: w.points[i].y });
+      });
+    } catch (e) { segs = []; }   // a drawing the renderer refuses: keep clear of the parts at least
+    var pw = els.paper.clientWidth, ph = els.paper.clientHeight;
+    return FreeSpot.find(pts, segs, {
+      width: 16,
+      box: own ? newPartBox(own.type, own.value, own.id) : null,
+      aspect: pw > 0 && ph > 0 ? Math.max(1, Math.min(3, pw / ph)) : undefined,
+    });
   }
   function normRot(r) { var n = Math.round((Number(r) || 0) / 90) * 90; return ((n % 360) + 360) % 360; }
   function rotPt(p, r) {
@@ -3320,7 +3373,13 @@
   // What each field shows. A field being typed in is not rewritten, unless the selection has moved to another part or
   // label meanwhile (a click on the drawing can leave the focus in the field): then it shows that one's text (#200).
   var FIELD_FOR = { id: null, value: null, text: null };
+  var INSP_SHOWN = '';   // the selection the inspector was last scrolled to
   function renderInspector() {
+    var selKey = state.sel ? JSON.stringify(state.sel) : '';
+    if (selKey !== INSP_SHOWN) {   // a new selection: bring its inspector into view (a short window cuts it off) (#228)
+      INSP_SHOWN = selKey;
+      if (selKey && !els.inspector.hidden && els.inspector.scrollIntoView) requestAnimationFrame(function () { els.inspector.scrollIntoView({ block: 'nearest' }); });
+    }
     var s = state.sel, comp = s && s.kind === 'comp' ? findComp(s.id) : null, wire = s && s.kind === 'wire' ? wires()[s.i] : null, label = s && s.kind === 'label' ? labels()[s.i] : null;
     els.inspLabel.hidden = !label;
     if (state.wiring) {
@@ -3357,7 +3416,7 @@
   }
   // key: the kind of edit, for undo ("value:R1" typing a value, "label:2" typing a label, "move:R1" an arrow-key nudge):
   // a run of the same kind of edit, each at most a second after the last, undoes in one step. Other edits pass none.
-  function changed(key) { recheckNotes(); renderPaper(); renderMeta(); histPush(key); saveRecentSoon(); }
+  function changed(key) { state.readCut = '';   /* an edit: the read's cut-off note no longer describes the drawing */ recheckNotes(); renderPaper(); renderMeta(); histPush(key); saveRecentSoon(); }
 
   // ---------- edit history: every hand edit (and every change the conversation makes) can be stepped back and forward
   // (public/history.js: at most 200 entries; same-key edits a second apart merge)
@@ -3387,8 +3446,9 @@
     if (!state.circuit) state.circuit = { components: [], wires: [], labels: [] };
     if (type === 'wire') { state.wiring = { first: null }; state.sel = null; renderPaper(); return; }
     if (type === 'text') { var sp = freeSpot(); labels().push({ text: 'Text', x: sp.x, y: sp.y, size: 1 }); state.sel = { kind: 'label', i: labels().length - 1 }; changed(); els.popText.focus(); els.popText.select(); return; }
-    var e = TYPES.find(function (x) { return x.type === type; }), spot = freeSpot(), id = nextId(type);
-    comps().push({ id: id, type: type, value: e ? e.value : '', x: spot.x, y: spot.y, rotation: 0, notes: '' });
+    var e = TYPES.find(function (x) { return x.type === type; }), id = nextId(type), value = e ? e.value : '';
+    var spot = freeSpot({ type: type, value: value, id: id });
+    comps().push({ id: id, type: type, value: value, x: spot.x, y: spot.y, rotation: 0, notes: '' });
     state.sel = { kind: 'comp', id: id };
     changed();
   }
@@ -3592,9 +3652,18 @@
     return el;
   }
   function renderSim(d, shown) {
-    var on = state.sim && d && !state.incoming && typeof Simulate !== 'undefined';
+    var can = state.sim && !state.incoming && typeof Simulate !== 'undefined';
+    // nothing worth a table: an emptied drawing, or parts with no source (not a table of zeros) (#228)
+    var note = can && (d || state.circuit) ? SimRows.emptyNote(d ? shown.components || [] : [], null) : null;
+    var on = can && d && !note;
     els.paper.classList.toggle('simulating', !!on);
-    els.simPanel.hidden = !on;
+    els.simPanel.hidden = !on && !note;
+    if (note) {
+      els.simError.hidden = true; els.simWarn.hidden = true; els.simAssumeBox.hidden = true;
+      els.simControls.hidden = true; els.simControls.removeAttribute('data-sig'); els.simControls.innerHTML = '';
+      els.simTable.innerHTML = '<tr class="sim-empty"><td colspan="4">' + escapeHtml(note) + '</td></tr>';
+      return;
+    }
     if (!on) return;
     // a transistor or op-amp with a pin no wire reaches has no defined state: say so plainly instead of showing voltages
     var open = ScanMath.openPins(d.parts, d.connections, Schematic.PINS), pre = ScanMath.simNotes(shown.components || [], open);

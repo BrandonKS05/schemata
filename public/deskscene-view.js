@@ -8,7 +8,17 @@
    cm: a 30 x 21 cm base, 19.5 cm from the hinge to the camera (as distanceCm in #148). Nothing here reads the camera.
    The scene's wire() gives points along its lines in canvas pixels, for the morph from the scan to land on.
    AlignView.morph(fromPts, toPts, k): each point on the straight line to its target, k clamped to 0..1; points past the
-   end of toPts go to the nearest target. AlignView.mixColor(k): the scan's cyan at 0 to the app's amber at 1. */
+   end of toPts go to the nearest target. AlignView.mixColor(k): the scan's cyan at 0 to the app's amber at 1.
+   AlignView.morphFrame(k, from, to, { reducedMotion, center }) (#202): one frame of the morph in three phases, from the
+   scan's mesh ({ points, edges: [[i, j]] }) to the desk's wireframe (the scene's wireframe(), same shape).
+     0 - 0.35   the mesh collapses: every point is pulled (eased) straight toward the centre while its edges fade out;
+     0.35-0.75  the points travel (easeInOutCubic) to their places on the wireframe (point i to to.points[i]); the points
+                with no place fade out;
+     0.75-1     the wireframe draws itself in (wireReveal, a fraction of each segment).
+   The colour goes round the hue circle from cyan to amber at full strength, so it never passes through grey, with a
+   glow throughout. At most 150 segments are drawn at once. Reduced motion: nothing moves, the mesh fades as the
+   wireframe appears. Returns { points: [{ x, y, alpha }], edges: [{ a, b }], wire: [{ a, b }], color, glow, edgeAlpha,
+   wireReveal }. */
 (function (global) {
   'use strict';
   function clamp(v, a, b) { return Math.max(a, Math.min(b, v)); }
@@ -142,17 +152,25 @@
         if (o.locked != null) want.locked = !!o.locked;
         kick();
       },
-      wire: function () {   // points along the scene's lines, in canvas pixels (CSS), at the angle drawn now
-        var W = canvas.clientWidth || canvas.width, H = canvas.clientHeight || canvas.height, g = geometry(shown), out = [];
+      wire: function () { return this.wireframe().points; },
+      wireframe: function () {   // the scene's lines as points and the segments between them, in canvas pixels (CSS), at the angle drawn now
+        var W = canvas.clientWidth || canvas.width, H = canvas.clientHeight || canvas.height, g = geometry(shown), out = [], segs = [];
         var top = [g.u[0] * LID_H, g.u[1] * LID_H, g.u[2] * LID_H];
         var base = [[-BASE_W / 2, 0, 0], [BASE_W / 2, 0, 0], [BASE_W / 2, 0, BASE_D], [-BASE_W / 2, 0, BASE_D]];
         var lid = [[-BASE_W / 2, 0, 0], [BASE_W / 2, 0, 0], [BASE_W / 2, top[1], top[2]], [-BASE_W / 2, top[1], top[2]]];
-        function loop(q, n) { q.forEach(function (a, i) { var b = q[(i + 1) % q.length]; for (var j = 0; j < n; j++) out.push(lerp(a, b, j / n)); }); }
         function lerp(a, b, t) { return [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t]; }
+        function loop(q, n) {   // a closed outline, each side in n pieces
+          var s = out.length;
+          q.forEach(function (a, i) { var b = q[(i + 1) % q.length]; for (var j = 0; j < n; j++) out.push(lerp(a, b, j / n)); });
+          var m = out.length - s; for (var j = 0; j < m; j++) segs.push([s + j, s + (j + 1) % m]);
+        }
         loop(base, 8); loop(lid, 8); loop(g.zone, 6); loop(g.patch, 6);
-        g.patch.forEach(function (p) { for (var j = 1; j < 6; j++) out.push(lerp(g.cam, p, j / 6)); });
-        out.push(g.cam);
-        return out.map(function (p) { var q = project(p, W, H); return { x: q[0], y: q[1] }; });
+        var cam = out.length; out.push(g.cam);
+        g.patch.forEach(function (p) {   // the camera's rays to the patch corners
+          var prev = cam;
+          for (var j = 1; j <= 6; j++) { out.push(lerp(g.cam, p, j / 6)); segs.push([prev, out.length - 1]); prev = out.length - 1; }
+        });
+        return { points: out.map(function (p) { var q = project(p, W, H); return { x: q[0], y: q[1] }; }), edges: segs };
       },
       destroy: function () { dead = true; if (raf) global.cancelAnimationFrame(raf); raf = 0; },
     };
@@ -177,7 +195,63 @@
     return 'rgb(' + CYAN.map(function (c, i) { return Math.round(c + (AMBER[i] - c) * k); }).join(', ') + ')';
   }
 
-  var AlignView = { model: model, createScene: createScene, geometry: geometry, morph: morph, mixColor: mixColor };
+  // ---- the morph in three phases (#202)
+  var P1 = 0.35, P2 = 0.75, PULL = 0.85, MAX_SEGS = 150;
+  function easeInOutCubic(u) { u = clamp(u, 0, 1); return u < 0.5 ? 4 * u * u * u : 1 - Math.pow(-2 * u + 2, 3) / 2; }
+  function rgbToHsl(c) {
+    var r = c[0] / 255, g = c[1] / 255, b = c[2] / 255, mx = Math.max(r, g, b), mn = Math.min(r, g, b), l = (mx + mn) / 2, dd = mx - mn, h = 0;
+    if (dd) h = mx === r ? ((g - b) / dd + 6) % 6 : mx === g ? (b - r) / dd + 2 : (r - g) / dd + 4;
+    return [h * 60, dd ? dd / (1 - Math.abs(2 * l - 1)) : 0, l];
+  }
+  function hslToRgb(h, s, l) {
+    var ch = (1 - Math.abs(2 * l - 1)) * s, hp = ((h % 360) + 360) % 360 / 60, x = ch * (1 - Math.abs(hp % 2 - 1)), m = l - ch / 2;
+    var c = [[ch, x, 0], [x, ch, 0], [0, ch, x], [0, x, ch], [x, 0, ch], [ch, 0, x]][Math.floor(hp) % 6];
+    return c.map(function (v) { return Math.round((v + m) * 255); });
+  }
+  var CYAN_HSL = rgbToHsl(CYAN), AMBER_HSL = rgbToHsl(AMBER);
+  function morphColor(k) {   // cyan -> green-gold -> amber, at the ends' own strength and lightness
+    if (k <= 0) return 'rgb(' + CYAN.join(', ') + ')';
+    if (k >= 1) return 'rgb(' + AMBER.join(', ') + ')';
+    var h = CYAN_HSL[0] + (AMBER_HSL[0] - CYAN_HSL[0]) * k, s = CYAN_HSL[1] + (AMBER_HSL[1] - CYAN_HSL[1]) * k, l = CYAN_HSL[2] + (AMBER_HSL[2] - CYAN_HSL[2]) * k;
+    return 'rgb(' + hslToRgb(h, s, l).join(', ') + ')';
+  }
+  function centroid(pts) {
+    if (!pts || !pts.length) return null;
+    var x = 0, y = 0; pts.forEach(function (p) { x += p.x; y += p.y; }); return { x: x / pts.length, y: y / pts.length };
+  }
+  function thin(list, budget) {   // an even spread of at most `budget` entries
+    if (list.length <= budget) return list;
+    var out = []; for (var j = 0; j < budget; j++) out.push(list[Math.floor(j * list.length / budget)]); return out;
+  }
+  function morphFrame(k, from, to, opts) {
+    k = clamp(+k || 0, 0, 1); opts = opts || {};
+    var fp = (from && from.points) || [], fe = (from && from.edges) || [], tp = (to && to.points) || [], te = (to && to.edges) || [];
+    var c = opts.center || centroid(tp) || centroid(fp) || { x: 0, y: 0 }, n = tp.length, reduced = !!opts.reducedMotion;
+    var edgeAlpha, wireReveal, points;
+    if (reduced) {
+      edgeAlpha = 1 - k; wireReveal = k;
+      points = fp.map(function (p, i) {
+        if (k >= 1) return i < n ? { x: tp[i].x, y: tp[i].y, alpha: 1 } : { x: p.x, y: p.y, alpha: 0 };
+        return { x: p.x, y: p.y, alpha: 1 - k };
+      });
+    } else {
+      edgeAlpha = k >= P1 ? 0 : 1 - k / P1;
+      wireReveal = k <= P2 ? 0 : (k - P2) / (1 - P2);
+      var pull = PULL * easeInOutCubic(Math.min(k, P1) / P1), travel = k <= P1 ? 0 : easeInOutCubic((k - P1) / (P2 - P1));
+      var fade = k <= P1 ? 1 : Math.max(0, 1 - (k - P1) / (P2 - P1));
+      points = fp.map(function (p, i) {
+        var q = { x: c.x + (p.x - c.x) * (1 - pull), y: c.y + (p.y - c.y) * (1 - pull) };
+        if (i < n) return { x: q.x + (tp[i].x - q.x) * travel, y: q.y + (tp[i].y - q.y) * travel, alpha: 1 };
+        return { x: q.x, y: q.y, alpha: fade };
+      });
+    }
+    var wire = wireReveal > 0 ? thin(te.filter(function (e) { return tp[e[0]] && tp[e[1]]; }), MAX_SEGS).map(function (e) { return { a: tp[e[0]], b: tp[e[1]] }; }) : [];
+    var edges = edgeAlpha > 0.02 ? thin(fe.filter(function (e) { return points[e[0]] && points[e[1]]; }), MAX_SEGS - wire.length)
+      .map(function (e) { return { a: points[e[0]], b: points[e[1]] }; }) : [];
+    return { points: points, edges: edges, wire: wire, color: morphColor(k), glow: 6 + 6 * Math.sin(Math.PI * k), edgeAlpha: edgeAlpha, wireReveal: wireReveal };
+  }
+
+  var AlignView = { model: model, createScene: createScene, geometry: geometry, morph: morph, mixColor: mixColor, morphFrame: morphFrame };
   if (typeof module !== 'undefined' && module.exports) module.exports = AlignView;
   else global.AlignView = AlignView;
 })(typeof window !== 'undefined' ? window : globalThis);

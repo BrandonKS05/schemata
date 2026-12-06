@@ -65,11 +65,16 @@
     if (has(PINS, type)) return { type: type, value: '' };
     var name = type.trim(), value = '', m = /^(.*?)\s*[([]\s*([^()[\]]*?)\s*[)\]]\s*$/.exec(name);
     if (m && m[1]) { name = m[1]; value = m[2]; } else if ((m = /^(.*\S)\s+(\S*\d\S*)$/.exec(name))) { name = m[1]; value = m[2]; }
+    // a reference designator beside the type ("Resistor R1", "LED D1", "Q1 NPN") names the part, it is not its value:
+    // dropped. Value forms start with a digit ("4R7", "10k"), so they are kept (review of #374)
+    var DESIGNATOR = /^[A-Za-z]{1,3}\d+$/;
+    if (DESIGNATOR.test(value)) value = '';
     var words = name.split(/\s+/);
     for (var i = 0; i < words.length; i++) {
       var k = knownType(words.slice(i).join(' '));
       if (k) return { type: k, value: value };
-      if (/\d/.test(words[i])) break;   // "555 timer" is not a timer part: no dropping a word with a number
+      // "555 timer" is not a timer part: no dropping a word with a number, unless it is a designator
+      if (/\d/.test(words[i]) && !DESIGNATOR.test(words[i])) break;
     }
     return { type: null, value: '' };
   }

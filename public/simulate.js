@@ -186,6 +186,31 @@
     opts.switches = ownMap(opts.switches); opts.wipers = ownMap(opts.wipers);
     var parts = drawn.parts || [], conns = drawn.connections || [];
     var assumptions = [], skipped = [];
+    // Parts left out (a box with no model) can strand others: for each box, the parts whose every wired pin is on a net
+    // with nothing but that part and the box. Named in one warning per box, since they take no part in the result.
+    function onlyThrough(boxes) {
+      var members = Object.create(null), ends = Object.create(null);   // net root -> part ids; part id -> its pin keys
+      conns.forEach(function (c) {
+        [[c.from, c.fromPart], [c.to, c.toPart]].forEach(function (e) {
+          if (e[1] == null) return;
+          (members[find(e[0])] = members[find(e[0])] || Object.create(null))[e[1]] = true;
+          (ends[e[1]] = ends[e[1]] || []).push(e[0]);
+        });
+      });
+      return boxes.map(function (box) {
+        var stranded = parts.filter(function (p) {
+          if (p.id === box || boxes.indexOf(p.id) >= 0 || !ends[p.id]) return false;
+          return ends[p.id].every(function (k) {
+            var on = Object.keys(members[find(k)]);
+            return on.indexOf(box) >= 0 && on.every(function (id) { return id === box || id === p.id; });
+          });
+        }).map(function (p) { return p.id; });
+        if (!stranded.length) return null;
+        var names = stranded.length === 1 ? stranded[0] : stranded.slice(0, -1).join(', ') + ' and ' + stranded[stranded.length - 1];
+        return names + (stranded.length === 1 ? ' connects' : ' connect') + ' only through ' + box + ', which isn’t simulated, so ' +
+          (stranded.length === 1 ? 'it reads' : 'they read') + ' nothing';
+      }).filter(Boolean);
+    }
     // union-find over the pins the wires join
     var parent = Object.create(null);
     function find(k) { if (parent[k] == null) parent[k] = k; while (parent[k] !== k) { parent[k] = parent[parent[k]]; k = parent[k]; } return k; }
@@ -448,6 +473,7 @@
       for (var k = first; k < els.length; k++) els[k].type = t;
     });
     if (skipped.length) assumptions.push(skipped.join(', ') + ': unknown part' + (skipped.length > 1 ? 's' : '') + ', left out');
+    var boxWarnings = onlyThrough(skipped);
 
     // Names: a drawn name (node, terminal, rail) when the net has one, else N1, N2...
     var count = 0;
@@ -463,7 +489,7 @@
     // a GND, COM or VSS rail is a ground drawn, like the symbol (#212)
     var grounds = parts.filter(isGroundPart), hasGround = grounds.length > 0, refNet = 0;
     var src = els.filter(function (e) { return e.kind === 'V' && e.source && !e.rail; })[0] || els.filter(function (e) { return e.kind === 'I'; })[0];
-    var warnings = [];
+    var warnings = boxWarnings;
     // A ground drawn but with no DC path to any source (wired to nothing, or only to parts off the circuit) would
     // leave every net floating on the GMIN leak: measure from the - side of the first source instead, and say so.
     if (hasGround && src) {

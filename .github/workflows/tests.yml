@@ -2,7 +2,8 @@ name: Tests
 
 # npm test on Linux: the JavaScript tests (node --test tests/*.test.js). The camera helper's selftest and seentest
 # need macOS (Vision, Core Image) and are skipped here with a message; run npm test on a Mac for those.
-# The LaTeX exporter has its own job (latex-export.yml).
+# The browser tests (tests/helpers/browser.js) run here in one headless Chromium. The LaTeX exporter has its own job
+# (latex-export.yml).
 
 on:
   push:
@@ -33,5 +34,18 @@ jobs:
         env:
           ELECTRON_SKIP_BINARY_DOWNLOAD: '1'   # the tests never start Electron; skip its ~100 MB download
         run: npm ci
+      # The browser tests (#351): one headless Chromium for the pinned playwright-core, headless shell only, cached by
+      # that version; the install is a no-op when the cache already holds it.
+      - name: playwright-core version
+        id: pw
+        run: echo "version=$(node -p "require('playwright-core/package.json').version")" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache@v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: ms-playwright-${{ runner.os }}-${{ steps.pw.outputs.version }}-shell
+      - name: Headless Chromium
+        run: npx playwright-core install --only-shell chromium
       - name: npm test
+        env:
+          SCHEMATA_BROWSER_REQUIRED: '1'   # here a missing browser fails the browser tests rather than skipping them
         run: npm test

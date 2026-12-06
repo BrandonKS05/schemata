@@ -1,0 +1,87 @@
+'use strict';
+// prs[n]: { labels, green (its Tests run passed), behind (commits behind main) }.
+// Runs Automerge's real merge step under bash with a stub `gh` on PATH (#339, #346), so a test can see what the whole
+// queue run does when one call fails. Pull requests #1 and #2, in o/r, each changing lib/x.js (whose check is "Tests").
+//   runStep({ prs: { 1: { labels, green } }, fail: [{ call: /regex on the call/, nth: 1 }] })
+// A failing call prints GitHub's error JSON on stdout (as gh does) and exits 1. Returns { code, log, calls }.
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const { spawnSync } = require('node:child_process');
+const yaml = require('js-yaml');
+
+const ROOT = path.join(__dirname, '..', '..');
+const SHA = { 1: 'a'.repeat(40), 2: 'b'.repeat(40) };
+const step = () => yaml.load(fs.readFileSync(path.join(ROOT, '.github', 'workflows', 'automerge.yml'), 'utf8')).jobs.merge.steps
+  .find((s) => /look at every labelled pull request/.test(s.run || '')).run;
+
+function stubSource(dir, prs, fail) {
+  const pr = (n) => ({ number: n, state: 'open', draft: false, changed_files: 1,
+    head: { sha: SHA[n], ref: 'issue-' + n, repo: { full_name: 'o/r' } }, labels: prs[n].labels.map((name) => ({ name })) });
+  const conf = { SHA, PRS: Object.fromEntries(Object.keys(prs).map((n) => [n, { pr: pr(n), green: !!prs[n].green, behind: prs[n].behind || 0 }])),
+    FAIL: fail.map((f) => ({ call: f.call.source, nth: f.nth || 1 })) };
+  return `#!/usr/bin/env node
+const { execFileSync } = require('node:child_process');
+const fs = require('node:fs');
+const a = process.argv.slice(2), line = a.join(' ');
+const LOG = ${JSON.stringify(path.join(dir, 'calls.log'))};
+const before = fs.existsSync(LOG) ? fs.readFileSync(LOG, 'utf8').split('\\n').filter(Boolean) : [];
+fs.appendFileSync(LOG, line + '\\n');
+const { SHA, PRS, FAIL } = ${JSON.stringify(conf)};
+for (const f of FAIL) {
+  const re = new RegExp(f.call);
+  if (re.test(line) && before.filter((l) => re.test(l)).length + 1 === f.nth) {
+    process.stdout.write('{"message":"Server Error","documentation_url":"https://docs.github.com/rest","status":"502"}\\n');
+    process.exit(1);
+  }
+}
+const jqAt = a.indexOf('--jq'), jq = jqAt >= 0 ? a[jqAt + 1] : null;
+const out = (v) => {
+  let s = typeof v === 'string' ? v : JSON.stringify(v);
+  if (jq) s = execFileSync('jq', ['-r', jq], { input: s }).toString();
+  process.stdout.write(s.endsWith('\\n') || s === '' ? s : s + '\\n');
+  process.exit(0);
+};
+const shaPr = (sha) => Object.keys(PRS).find((n) => SHA[n] === sha);
+if (a[0] === 'pr' && a[1] === 'list') out(Object.keys(PRS).map((n) => ({ number: Number(n) })));
+if (a[0] === 'pr' && a[1] === 'view') out({ mergeable: 'MERGEABLE' });
+if (a[0] === 'pr' && a[1] === 'merge') out('');
+if (a[0] === 'workflow' || a[0] === 'issue') out('');
+if (a[0] === 'api') {
+  if (a.includes('graphql')) out({ data: { repository: { pullRequest: { closingIssuesReferences: { nodes: [] } } } } });
+  const skip = new Set(['--jq', '-f', '-F', '-X']);
+  const p = a.find((x, i) => i > 0 && !x.startsWith('-') && !skip.has(a[i - 1])).replace(/^repos\\/o\\/r\\//, '');
+  let m;
+  // after an update-branch call, the pull request has a new head (ccc...), which main is not ahead of
+  const updated = (n) => before.some((l) => l.includes('pulls/' + n + '/update-branch'));
+  if ((m = /^pulls\\/(\\d+)$/.exec(p))) out(updated(m[1]) ? { ...PRS[m[1]].pr, head: { ...PRS[m[1]].pr.head, sha: 'c'.repeat(40) } } : PRS[m[1]].pr);
+  if (/^pulls\\/\\d+\\/files/.test(p)) out([{ filename: 'lib/x.js' }]);
+  if (/^pulls\\/\\d+\\/reviews/.test(p)) out([]);
+  if (/^pulls\\/\\d+\\/update-branch/.test(p)) out('{}');
+  if ((m = /^compare\\/main\\.\\.\\.(\\w+)$/.exec(p))) out({ behind_by: (PRS[shaPr(m[1])] || {}).behind || 0, total_commits: 1, commits: [{ sha: m[1] }] });
+  if (/event=workflow_dispatch/.test(p)) out({ total_count: 1 });
+  if ((m = /^actions\\/runs\\?head_sha=(\\w+).*per_page=1$/.exec(p))) out({ total_count: PRS[shaPr(m[1])] && PRS[shaPr(m[1])].green ? 1 : 0 });
+  if ((m = /^actions\\/runs\\?head_sha=(\\w+)/.exec(p))) {
+    const n = shaPr(m[1]);
+    out({ workflow_runs: n && PRS[n].green ? [{ id: 70 + Number(n), name: 'Tests', status: 'completed', conclusion: 'success' }] : [] });
+  }
+  if (/^commits\\/.*\\/status$/.test(p)) out({ state: 'pending', total_count: 0 });
+}
+out('{}');
+`;
+}
+
+function runStep({ prs, fail = [] }) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'automerge-stub-'));
+  try {
+    fs.writeFileSync(path.join(dir, 'gh'), stubSource(dir, prs, fail), { mode: 0o755 });
+    // `sleep` is stubbed too: the step waits between polls, and a test must not
+    fs.writeFileSync(path.join(dir, 'sleep'), '#!/bin/sh\nexit 0\n', { mode: 0o755 });
+    const r = spawnSync('bash', ['-c', step()], { cwd: ROOT, encoding: 'utf8', timeout: 120000,
+      env: { ...process.env, PATH: dir + path.delimiter + process.env.PATH, GH_REPO: 'o/r', SELF: 'Automerge', GH_TOKEN: 'stub' } });
+    const calls = fs.existsSync(path.join(dir, 'calls.log')) ? fs.readFileSync(path.join(dir, 'calls.log'), 'utf8') : '';
+    return { code: r.status, log: (r.stdout || '') + (r.stderr || ''), calls };
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+}
+
+module.exports = { runStep, SHA };

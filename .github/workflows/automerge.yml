@@ -113,7 +113,7 @@ jobs:
           mergeable() {
             local m=UNKNOWN
             for _ in 1 2 3 4 5 6; do
-              m=$(gh pr view "$1" --json mergeable --jq .mergeable)
+              m=$(gh pr view "$1" --json mergeable --jq .mergeable 2>/dev/null) || m=UNKNOWN   # an API error: ask again (#346)
               [ "$m" != UNKNOWN ] && break
               sleep 10
             done
@@ -128,22 +128,30 @@ jobs:
           }
 
           # 1. look at every labelled pull request: eligible, fresh, and how its checks stand
+          # Every read here is checked: on an API error (gh prints its error JSON on stdout too, so the output is not used)
+          # this one pull request is skipped with the reason, and the run goes on to the next (#346).
           for n in $prs; do
-            pr=$(gh api "repos/$GH_REPO/pulls/$n")
+            if ! pr=$(gh api "repos/$GH_REPO/pulls/$n" 2>/dev/null) || ! jq -e '.head.sha | type == "string"' >/dev/null 2>&1 <<<"$pr"; then
+              echo "#$n: could not read the pull request, skipped"; continue
+            fi
             sha=$(jq -r .head.sha <<<"$pr")
             if [ "$(jq -r .head.repo.full_name <<<"$pr")" != "$GH_REPO" ]; then echo "#$n: branch is not in this repository, skipped"; continue; fi
             if [ "$(jq -r .draft <<<"$pr")" = true ]; then echo "#$n: draft, skipped"; continue; fi
             if ! jq -e '[.labels[].name] | index("automerge")' <<<"$pr" >/dev/null; then echo "#$n: no automerge label, skipped"; continue; fi
-            # the whole list first (a failed call stops the job: set -e), then look in it; a list shorter than the pull
-            # request's own count (the files API stops at 3000) is not trusted
-            files=$(gh api --paginate "repos/$GH_REPO/pulls/$n/files?per_page=100" --jq '.[].filename')
+            # the whole list first, then look in it; a list shorter than the pull request's own count (the files API
+            # stops at 3000) is not trusted
+            if ! files=$(gh api --paginate "repos/$GH_REPO/pulls/$n/files?per_page=100" --jq '.[].filename' 2>/dev/null); then
+              echo "#$n: could not read its changed files, skipped"; continue
+            fi
             if [ "$(grep -c . <<<"$files" || true)" -ne "$(jq -r .changed_files <<<"$pr")" ]; then
               echo "#$n: could not read every changed file, skipped"; continue
             fi
             if grep -q '^\.github/workflows/' <<<"$files"; then
               echo "#$n: workflow changes: merge by hand (GITHUB_TOKEN cannot, and the gate must not judge itself), skipped"; continue
             fi
-            m=$(gh pr view "$n" --json mergeable --jq .mergeable)   # no waiting here: the one picked is asked again
+            if ! m=$(gh pr view "$n" --json mergeable --jq .mergeable 2>/dev/null); then   # no waiting here: the one picked is asked again
+              echo "#$n: could not read whether it can be merged, skipped"; continue
+            fi
             if [ "$m" = CONFLICTING ]; then echo "#$n: conflicts with main, skipped"; continue; fi
             # one freshness compare: how far behind main it is, and which of its commits main lacks (the review gate's
             # check that every merge brought in only main's commits, #337)
@@ -156,18 +164,24 @@ jobs:
             behind=$(jq -r '.behind_by // empty' <<<"$fc")
             unmerged=$(jq -c 'if .commits then {total: .total_commits, shas: [.commits[].sha]} else null end' <<<"$fc")
             fresh=$(node scripts/automerge-plan.js fresh "$behind")
-            runs=$(gh api --paginate "repos/$GH_REPO/actions/runs?head_sha=$sha&per_page=100" \
-              --jq '.workflow_runs[] | {id, name, status, conclusion}' | jq -s 'unique_by(.id)')
-            listed=$(gh api "repos/$GH_REPO/actions/runs?head_sha=$sha&per_page=1" --jq .total_count)
+            if ! runs=$(gh api --paginate "repos/$GH_REPO/actions/runs?head_sha=$sha&per_page=100" \
+                  --jq '.workflow_runs[] | {id, name, status, conclusion}' 2>/dev/null | jq -s 'unique_by(.id)' 2>/dev/null) ||
+               ! listed=$(gh api "repos/$GH_REPO/actions/runs?head_sha=$sha&per_page=1" --jq .total_count 2>/dev/null) ||
+               ! [[ "$listed" =~ ^[0-9]+$ ]]; then
+              echo "#$n: could not read its check runs, skipped"; continue
+            fi
             listed=$(( listed - $(jq --arg self "$SELF" '[.[] | select(.name == $self)] | length' <<<"$runs") ))
             mine=$(jq --arg self "$SELF" '[.[] | select(.name != $self) | if .conclusion == "startup_failure" then .never_started = true else . end]' <<<"$runs")
             # a newest run that failed without any job getting a runner never ran (e.g. Actions refused to start it)
             for id in $(node scripts/automerge-plan.js newest <<<"$mine" | jq -r '.[] | select(.status == "completed" and .conclusion == "failure") | .id'); do
-              if [ "$(gh api "repos/$GH_REPO/actions/runs/$id/jobs" --jq '(.jobs | length) > 0 and all(.jobs[]; (.runner_id // 0) == 0 and ((.steps // []) | length) == 0)')" = true ]; then
+              if [ "$(gh api "repos/$GH_REPO/actions/runs/$id/jobs" 2>/dev/null --jq '(.jobs | length) > 0 and all(.jobs[]; (.runner_id // 0) == 0 and ((.steps // []) | length) == 0)')" = true ]; then
                 mine=$(jq --argjson id "$id" 'map(if .id == $id then .never_started = true else . end)' <<<"$mine")
               fi
             done
-            status=$(gh api "repos/$GH_REPO/commits/$sha/status" --jq '{state, total: .total_count}')
+            if ! status=$(gh api "repos/$GH_REPO/commits/$sha/status" --jq '{state, total: .total_count}' 2>/dev/null) ||
+               ! jq -e '.state | type == "string"' >/dev/null 2>&1 <<<"$status"; then
+              echo "#$n: could not read its commit status, skipped"; continue
+            fi
             flist=$(jq -R . <<<"$files" | jq -s 'map(select(. != ""))')
             judged=$(jq -n --argjson files "$flist" --argjson runs "$mine" --argjson listed "$listed" --argjson status "$status" \
               '{files: $files, runs: $runs, listed: $listed, status: $status}' | node scripts/automerge-plan.js judge)
@@ -177,7 +191,10 @@ jobs:
             # saw but this workflow's own update-branch merges (#320). Two calls: the reviews, and one compare.
             rv='{"review":"ok"}'
             if jq -e '[.labels[].name] | index("risk:high")' <<<"$pr" >/dev/null; then
-              reviews=$(gh api --paginate "repos/$GH_REPO/pulls/$n/reviews?per_page=100" | jq -s 'add // []')   # every page: the newest is last
+              # every page: the newest is last
+              if ! reviews=$(gh api --paginate "repos/$GH_REPO/pulls/$n/reviews?per_page=100" | jq -s 'add // []' 2>/dev/null); then
+                echo "#$n: could not read its reviews, skipped"; continue
+              fi
               rc=$(node scripts/automerge-plan.js review-commit <<<"$reviews")
               cmp=null
               if [ -n "$rc" ]; then
@@ -203,7 +220,9 @@ jobs:
             m=$(mergeable "$n")
             if [ "$m" != MERGEABLE ]; then echo "#$n: mergeable is $m, skipped"; setf "$n" mergeable "was-$m"; continue; fi
             # the last look before merging: still labelled, still not a draft, still the same commit, still fresh
-            now=$(gh api "repos/$GH_REPO/pulls/$n" --jq '"\(.head.sha) \(.draft) \([.labels[].name] | index("automerge") != null) \(.state)"')
+            if ! now=$(gh api "repos/$GH_REPO/pulls/$n" --jq '"\(.head.sha) \(.draft) \([.labels[].name] | index("automerge") != null) \(.state)"' 2>/dev/null); then
+              echo "#$n: could not read it again before merging, skipped"; setf "$n" fresh wait; continue
+            fi
             if [ "$now" != "$sha false true open" ]; then echo "#$n: changed while being checked ($now), skipped"; setf "$n" fresh wait; continue; fi
             behind=$(gh api "repos/$GH_REPO/compare/main...$sha" --jq .behind_by || true)
             if [ "$(node scripts/automerge-plan.js fresh "$behind")" != merge ]; then echo "#$n: main moved while it was being checked"; setf "$n" fresh update; continue; fi
@@ -258,7 +277,7 @@ jobs:
                 # the update is asynchronous: wait for the new head before starting its checks
                 new=$sha
                 for _ in 1 2 3 4 5 6 7 8 9 10 11 12; do
-                  new=$(gh api "repos/$GH_REPO/pulls/$n" --jq .head.sha)
+                  new=$(gh api "repos/$GH_REPO/pulls/$n" --jq .head.sha 2>/dev/null) || new=$sha   # an API error: poll again
                   [ "$new" != "$sha" ] && break
                   sleep 5
                 done
@@ -269,7 +288,8 @@ jobs:
                 start "$n" "$ref" "${ws[@]}"
                 # wait until the dispatched runs exist, so the next run sees them going rather than "never ran"
                 for _ in 1 2 3 4 5 6 7 8 9 10 11 12; do
-                  c=$(gh api "repos/$GH_REPO/actions/runs?head_sha=$new&event=workflow_dispatch&per_page=1" --jq .total_count)
+                  c=$(gh api "repos/$GH_REPO/actions/runs?head_sha=$new&event=workflow_dispatch&per_page=1" --jq .total_count 2>/dev/null) || c=0
+                  [[ "$c" =~ ^[0-9]+$ ]] || c=0
                   [ "$c" -ge "${#ws[@]}" ] && break
                   sleep 5
                 done

@@ -16,6 +16,8 @@
 <body>
   <header class="topbar">
     <div class="brand"><svg viewBox="0 0 28 28" width="20" height="20" aria-hidden="true"><symbol id="logoMark" viewBox="0 0 28 28"><g fill="none" stroke="currentColor" stroke-linecap="round"><rect x="1" y="1" width="26" height="26" rx="3.5" stroke-width="2"/><path d="M14 21L8.5 14M14 21L19.5 14M8.5 14L5.5 7M8.5 14L11.5 7M19.5 14L16.5 7M19.5 14L22.5 7" stroke-width="1.5"/></g><g fill="currentColor"><circle cx="5.5" cy="7" r="1.9"/><circle cx="8.5" cy="14" r="1.9"/><circle cx="11.5" cy="7" r="1.9"/><circle cx="14" cy="21" r="1.9"/><circle cx="16.5" cy="7" r="1.9"/><circle cx="19.5" cy="14" r="1.9"/><circle cx="22.5" cy="7" r="1.9"/></g></symbol><use href="#logoMark"/></svg>Schemata</div>
+    <!-- the camera below 1280px (#316): the frozen frame as a chip -->
+    <button class="cam-chip" id="camChip" type="button" title="Back to live (space)" hidden><span class="thumb" aria-hidden="true"><img id="camChipImg" alt=""></span><span class="lamp still" aria-hidden="true"></span><span id="camChipState">Frozen</span><span class="chip-act">Back to live</span></button>
     <span class="spacer"></span>
     <button class="btn quiet" id="recentStartBtn" title="Drawings from before: reopen one (⌘O)">Recent</button>
     <!-- the command bar (#314): the result card's tools, shown once a drawing is read -->
@@ -56,7 +58,7 @@
   </header>
 
   <main>
-    <section class="panel camera">
+    <section class="panel camera" id="rail" aria-label="Camera and notes">
       <div class="viewfinder theme-dark" id="viewfinder">
         <canvas id="frame"></canvas>
         <canvas id="overlay" class="overlay" aria-hidden="true"></canvas>
@@ -155,9 +157,20 @@
         <p class="help">Hold the paper still under the camera. Parts are read as they come into view and the schematic grows on the right; zoom in on anything that was read wrong. Press the shutter to freeze and edit.</p>
         <button class="shutter" id="shutterBtn" aria-label="Freeze and edit" title="Freeze and edit (space)"><span></span></button>
       </div>
+      <!-- no live camera (#316): one row, a lamp, the state and Back to live -->
       <div class="controls" id="frozenControls" hidden>
-        <p class="help">Frozen. Edit the schematic on the right, ask the AI about the picture under it, or go back to live to keep scanning.</p>
-        <button class="btn" id="retakeBtn">Back to live</button>
+        <span class="cam-state"><span class="lamp still" aria-hidden="true"></span><span id="camState"><b>Frozen</b></span></span>
+        <button class="btn sm" id="retakeBtn" title="Back to live (space)">Back to live</button>
+        <span class="cam-why" id="camWhy" hidden>Live camera needs the desktop app</span>
+      </div>
+      <div class="desc" id="descBox" hidden>
+        <div class="desc-h"><span class="desc-title">Notes</span><span class="desc-stale" id="descStale" hidden>The schematic changed since these were written</span><label class="check"><input type="checkbox" id="descInPng" checked> Include in PNG</label><button class="btn small quiet" id="descRefresh" title="Write the notes again for the current schematic">Refresh</button></div>
+        <div class="desc-text" id="descText"></div>
+        <div class="desc-qa" id="descQa" hidden>
+          <div><span class="desc-k">Question on the page</span><div class="desc-q" id="descQ"></div></div>
+          <div><span class="desc-k">Answer</span><div class="desc-a" id="descA"></div></div>
+        </div>
+        <p class="cut-note" id="descCut" hidden></p>
       </div>
     </section>
 
@@ -167,6 +180,7 @@
         <button class="btn small" id="addBtn">Add part</button>
         <span class="editbar-hint">Click a part to change it, drag to move. R rotates, ⌫ deletes.</span>
       </div>
+      <div class="error" id="errorBox" role="alert" hidden><span class="err-ic" aria-hidden="true"></span><span class="err-body"><b class="err-h"></b><span class="err-text"></span><span class="err-help" hidden></span></span><span class="err-acts"><button class="btn small" id="errSettings" type="button" hidden>Open settings</button><button class="btn small" id="errRetry">Try again</button></span></div>
       <!-- the sheet (#315): the drawing, and the title strip along its foot, never over it -->
       <div class="paper-wrap">
         <div class="paper" id="paper"><div class="empty">Waiting for the first scan.</div></div>
@@ -178,15 +192,19 @@
           <div><small>Sheet</small><span class="v">1 / 1</span></div>
         </div>
       </div>
-      <div class="sim" id="simPanel" hidden>
-        <div class="sim-h"><span class="sim-title">DC operating point</span><span class="sim-legend"><i class="neg"></i>− <i class="zero"></i>0 V <i class="pos"></i>+</span></div>
-        <div class="sim-controls" id="simControls" hidden></div>
-        <div class="sim-error" id="simError" hidden></div>
-        <ul class="sim-warn" id="simWarn" hidden></ul>
-        <table class="sim-table" id="simTable"></table>
-        <details class="sim-assume" id="simAssumeBox" hidden><summary>Assumed</summary><ul id="simAssume"></ul></details>
+      <div class="chat" id="chat" hidden>
+        <div class="chat-log" id="chatLog" role="log" aria-label="Conversation about the drawing" hidden></div>
+        <form class="askbar" id="askbar">
+          <input id="askInput" autocomplete="off" placeholder="Ask about the picture (“what is the gain?”) or change the schematic (“R2 is 30 kΩ”)">
+          <button class="btn small" id="askBtn" type="submit">Send</button>
+        </form>
+        <p class="ask-reason" id="askReason" hidden></p>
       </div>
-      <div class="error" id="errorBox" role="alert" hidden><span class="err-ic" aria-hidden="true"></span><span class="err-body"><b class="err-h"></b><span class="err-text"></span><span class="err-help" hidden></span></span><span class="err-acts"><button class="btn small" id="errSettings" type="button" hidden>Open settings</button><button class="btn small" id="errRetry">Try again</button></span></div>
+      <div class="problems" id="problems" hidden></div>
+    </section>
+
+    <!-- the instruments (#316): the inspector, then the sim table -->
+    <aside class="instruments" id="instruments" aria-label="Instruments">
       <div class="inspector" id="inspector" hidden>
         <span class="insp-hint" id="inspHint" role="status"></span>
         <div class="insp-tools" id="inspComp" hidden>
@@ -208,25 +226,15 @@
           <button class="btn small danger" id="labelDelete" title="Delete (⌫)">Delete</button>
         </div>
       </div>
-      <div class="chat" id="chat" hidden>
-        <div class="chat-log" id="chatLog" role="log" aria-label="Conversation about the drawing" hidden></div>
-        <form class="askbar" id="askbar">
-          <input id="askInput" autocomplete="off" placeholder="Ask about the picture (“what is the gain?”) or change the schematic (“R2 is 30 kΩ”)">
-          <button class="btn small" id="askBtn" type="submit">Send</button>
-        </form>
-        <p class="ask-reason" id="askReason" hidden></p>
+      <div class="sim" id="simPanel" hidden>
+        <div class="sim-h"><span class="sim-title">DC operating point</span><span class="sim-legend"><i class="neg"></i>− <i class="zero"></i>0 V <i class="pos"></i>+</span></div>
+        <div class="sim-controls" id="simControls" hidden></div>
+        <div class="sim-error" id="simError" hidden></div>
+        <ul class="sim-warn" id="simWarn" hidden></ul>
+        <table class="sim-table" id="simTable"></table>
+        <details class="sim-assume" id="simAssumeBox" hidden><summary>Assumed</summary><ul id="simAssume"></ul></details>
       </div>
-      <div class="problems" id="problems" hidden></div>
-      <div class="desc" id="descBox" hidden>
-        <div class="desc-h"><span class="desc-title">Notes</span><span class="desc-stale" id="descStale" hidden>The schematic changed since these were written</span><label class="check"><input type="checkbox" id="descInPng" checked> Include in PNG</label><button class="btn small quiet" id="descRefresh" title="Write the notes again for the current schematic">Refresh</button></div>
-        <div class="desc-text" id="descText"></div>
-        <div class="desc-qa" id="descQa" hidden>
-          <div><span class="desc-k">Question on the page</span><div class="desc-q" id="descQ"></div></div>
-          <div><span class="desc-k">Answer</span><div class="desc-a" id="descA"></div></div>
-        </div>
-        <p class="cut-note" id="descCut" hidden></p>
-      </div>
-    </section>
+    </aside>
   </main>
 
   <canvas class="fly" id="fly" aria-hidden="true"></canvas>

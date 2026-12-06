@@ -8,6 +8,8 @@
 //   node scripts/automerge-plan.js newest < runs.json -> the newest run of each workflow, as JSON
 //   node scripts/automerge-plan.js judge < head.json  -> {"checks": green|pending|red|unrun|unreadable, "kick": [...]}
 //   MERGED=<n> node scripts/automerge-plan.js pick merge|update < prs.json -> {"action": merge|update|wait|kick|none, "n"}
+//   node scripts/automerge-plan.js review-commit < reviews.json -> the commit the newest automated CLEAN review saw, or ''
+//   node scripts/automerge-plan.js review < {labels, reviews, compare} -> {"review": ok|none|stale, "why", "commit"}
 //   node scripts/automerge-plan.js required < files    -> the names of the checks that must have run on its head
 //   node scripts/automerge-plan.js all-checks          -> every check's workflow file, one a line
 //   RUN_NAME= RUN_SHA= RUN_URL= RUN_EVENT= node scripts/automerge-plan.js red  -> {"title", "body", "labels"}
@@ -122,6 +124,56 @@ function judge({ files = [], runs = [], listed, status } = {}) {
   return { checks, kick: checks === 'unrun' ? kick : [] };
 }
 
+// The review gate for risk:high (#320). The reviewer agents post as schemata-red[bot], and a review's body has a line
+// "Verdict: CLEAN" or "Verdict: ISSUES". Only that account's reviews count (the repository is public: anyone can post
+// a review), and only its newest verdict: ISSUES after a CLEAN is not clean.
+const REVIEWER = 'schemata-red[bot]';
+const verdictOf = (body) => (/^Verdict:\s*(CLEAN|ISSUES)\b/m.exec(body || '') || [])[1] || null;
+//   reviewCommit(reviews) -> the commit the newest automated review saw, when its verdict is CLEAN; otherwise ''
+function reviewCommit(reviews) {
+  const auto = (reviews || []).filter((r) => r && r.user && r.user.login === REVIEWER && verdictOf(r.body));
+  auto.sort((a, b) => String(a.submitted_at || '').localeCompare(String(b.submitted_at || '')) || Number(a.id) - Number(b.id));
+  const last = auto[auto.length - 1];
+  return last && verdictOf(last.body) === 'CLEAN' ? String(last.commit_id || '') : '';
+}
+// A commit GitHub made for the gate's update-branch call: authored by github-actions[bot], committed by web-flow, a
+// merge, and signed by GitHub (verified). The logins alone prove nothing: GitHub reads them from the commit's emails,
+// which a push can set to anything, and such a commit's second parent could bring in an owner's side branch that the
+// first-parent walk never visits. GitHub signs the merges its API makes; a push it did not make is unsigned (#332).
+const gateMerge = (c) => c && c.verified === true && c.author && c.author.login === 'github-actions[bot]' &&
+  c.committer && c.committer.login === 'web-flow' && Array.isArray(c.parents) && c.parents.length === 2;
+//   reviewGate({labels, head, reviews, compare}) -> {review: ok|none|stale, why, commit}
+//   compare: the compare API from the reviewed commit to the head ({status, total_commits, commits}), or null
+// risk:low (or no risk label) is always ok. risk:high needs a CLEAN review, a head that contains the reviewed commit,
+// and nothing after it on the branch's own line but the gate's own merges of main. The branch's own line is the
+// first-parent chain from the head back to the reviewed commit: the compare API also lists main's commits, which come
+// in through every merge of main (second parents), and those are not the pull request's.
+function reviewGate({ labels = [], head = '', reviews = [], compare = null } = {}) {
+  if (!labels.includes('risk:high')) return { review: 'ok' };
+  const rc = reviewCommit(reviews);
+  if (!rc) return { review: 'none', why: `no CLEAN review from ${REVIEWER} as its newest verdict` };
+  const short = rc.slice(0, 7);
+  if (!compare || !['identical', 'ahead'].includes(compare.status)) {
+    return { review: 'stale', why: `the head does not contain ${short}, the commit the CLEAN review saw (${compare ? compare.status : 'compare unreadable'})` };
+  }
+  const commits = compare.commits || [];
+  if (Number(compare.total_commits || 0) > commits.length) return { review: 'stale', why: `too many commits since the CLEAN review of ${short} to check` };
+  if (compare.status === 'identical') return { review: 'ok' };
+  const bySha = new Map(commits.map((c) => [c.sha, c]));
+  let cur = head;
+  for (let i = 0; cur !== rc; i++) {
+    const c = bySha.get(cur);
+    if (!c || i > commits.length) return { review: 'stale', why: `the branch's history does not lead back to ${short}, the commit the CLEAN review saw` };
+    if (!gateMerge(c)) {
+      const who = (c.author && c.author.login) || 'an unknown author';
+      const unsigned = c.verified !== true && c.author && c.author.login === 'github-actions[bot]' ? ', not signed by GitHub' : '';
+      return { review: 'stale', commit: c.sha, why: `commit ${String(c.sha).slice(0, 7)} by ${who}${unsigned} came after the CLEAN review of ${short}` };
+    }
+    cur = c.parents[0] && c.parents[0].sha;
+  }
+  return { review: 'ok' };
+}
+
 // What one Automerge run does (#307): a merge queue of length 1. Each pull request: {n, fresh (merge|update|wait),
 // checks (from judge), mergeable, kick}. Oldest (lowest number) first; conflicting ones and ones it cannot judge are
 // left out.
@@ -132,6 +184,7 @@ function judge({ files = [], runs = [], listed, status } = {}) {
 //        the oldest behind one whose checks are green or never ran is updated. At most one update a run.
 function pick(prs, kind, { merged } = {}) {
   const ok = (prs || []).filter((p) => (p.fresh === 'merge' || p.fresh === 'update') && ['green', 'pending', 'red', 'unrun'].includes(p.checks) &&
+    (p.review === undefined || p.review === 'ok') &&   // #320: a risk:high one without a current CLEAN review waits
     (p.mergeable === undefined || p.mergeable === null || p.mergeable === 'MERGEABLE' || p.mergeable === 'UNKNOWN'))
     .sort((a, b) => Number(a.n) - Number(b.n));
   const ready = (p) => p.checks === 'green' || p.checks === 'unrun';
@@ -162,7 +215,7 @@ function redIssue({ name, sha, url, event }) {
   };
 }
 
-module.exports = { freshness, matchPaths, prPaths, checksFor, requiredChecks, newestRuns, judge, pick, redIssue, CHECKS };
+module.exports = { freshness, matchPaths, prPaths, checksFor, requiredChecks, newestRuns, judge, pick, reviewCommit, reviewGate, redIssue, CHECKS };
 
 if (require.main === module) {
   const [cmd, arg] = process.argv.slice(2);
@@ -176,6 +229,10 @@ if (require.main === module) {
     console.log(JSON.stringify(judge(JSON.parse(fs.readFileSync(0, 'utf8') || '{}'))));
   } else if (cmd === 'pick') {
     console.log(JSON.stringify(pick(JSON.parse(fs.readFileSync(0, 'utf8') || '[]'), arg, { merged: process.env.MERGED })));
+  } else if (cmd === 'review-commit') {
+    console.log(reviewCommit(JSON.parse(fs.readFileSync(0, 'utf8') || '[]')));
+  } else if (cmd === 'review') {
+    console.log(JSON.stringify(reviewGate(JSON.parse(fs.readFileSync(0, 'utf8') || '{}'))));
   } else if (cmd === 'required') {
     const files = fs.readFileSync(0, 'utf8').split('\n').map((s) => s.trim()).filter(Boolean);
     for (const n of requiredChecks(files)) console.log(n);

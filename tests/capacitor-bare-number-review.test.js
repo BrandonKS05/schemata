@@ -118,6 +118,25 @@ test('no written form without the word or unit farad ever reads as 1 F or more',
   for (const v of forms) assert.ok(cap(v).v < 1, v + ' read as ' + cap(v).v + ' F');
 });
 
+// ---- round 3 (#336): long values. Each is read from its first 200 characters, with a note, and the rating regex is linear.
+test('a 10,000-character value reads quickly, the same as its 200-character prefix, with a note that it was cut', () => {
+  const timed = (v) => {
+    const d = render({ components: [c('V1', 'battery', 10, 30, '5V'), c('C1', 'capacitor', 30, 10, v), c('G', 'ground', 10, 50)], wires: [w('V1.1', 'C1.1'), w('C1.2', 'G.1'), w('V1.2', 'G.1')] });
+    const ts = [];
+    for (let i = 0; i < 3; i++) { const t = process.hrtime.bigint(); toSpice(d); solve(d); ts.push(Number(process.hrtime.bigint() - t) / 1e6); }
+    return ts.sort((a, b) => a - b)[1];
+  };
+  for (const v of ['0'.repeat(10000) + 'uF', '1'.repeat(10000), ' '.repeat(10000) + '16V', '1'.repeat(9990) + ' 16VAC']) {
+    const fast = timed(v) < 50;
+    const same = cap(v).v === cap(v.slice(0, 200)).v;
+    assert.ok(fast || same, `${v.length} characters: slow and not read as its 200-character prefix`);
+    assert.ok(same, `${v.length} characters: read as ${cap(v).v}, its prefix as ${cap(v.slice(0, 200)).v}`);
+    assert.ok(cap(v).notes.some((n) => /only the first 200 are read/.test(n)), JSON.stringify(cap(v).notes));
+    assert.ok(cap(v).v < 1, `${v.length} characters read as ${cap(v).v} F`);
+  }
+  assert.ok(!cap('100n').notes.some((n) => /only the first/.test(n)), 'short values get no such note');
+});
+
 test('no bare form is ever 1 F or more', () => {
   for (const v of ['1E3', '1e6', '10,000', '999,999', '0.1 50V', '1000 / 16V', '5V', '22', '4700']) assert.ok(cap(v).v < 1, v + ' read as ' + cap(v).v + ' F');
 });

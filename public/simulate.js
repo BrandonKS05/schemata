@@ -145,7 +145,7 @@
   var CAP_CODE = /^\s*(?:\d+(?:\.\d+)?\s*V(?:DC)?[\s,/]+)?(\d\d)(\d)\s*([BCDFGJKMZ])?(?:[\s,/]+\d+(?:\.\d+)?\s*V(?:DC)?)?\s*$/i;
   // a voltage rating written beside a capacitance ("16V", "16 VDC", "250VAC", "25 WV", "50WVDC", "16 volts", "/ 16V",
   // "@ 25V"): not the value, so it is taken out before the value is read
-  var CAP_RATING = /[\s,;\/@]*\b\d*\.?\d+\s*(?:WV|k?V(?:olts?)?)(?:\s*(?:AC|DC))?(?![a-z0-9])/gi;
+  var CAP_RATING = /(?<![\s,;\/@])[\s,;\/@]*(?<![\d.])\b(?:\d+(?:\.\d*)?|\.\d+)\s*(?:WV|k?V(?:olts?)?)(?:\s*(?:AC|DC))?(?![a-z0-9])/gi;
   // a farad or more is written as one ("1 F", "2.2mF", "0.5 farad"): any other reading that large is not what was meant
   var CAP_SAYS_FARADS = /\d\s*(?:[kmuµμ]\s*)?(?:F|farads?)(?![a-z])/i;
   function capText(text) {
@@ -161,13 +161,15 @@
     var rest = all;
     // a rating and nothing else ("5V", "16 WV"): no capacitance is written, so the 1 µF default, said once
     if (!rest && s.trim()) return { text: '1 µF', note: '“' + s.trim() + '” is a voltage rating, not a capacitance: assumed 1.00 µF' };
-    var bare = /^\s*((?:[1-9]\d{0,2}(?:,\d{3})+)|\d*\.?\d+(?:e[+-]?\d+)?)\s*$/i.exec(rest);
+    var bare = /^\s*((?:[1-9]\d{0,2}(?:,\d{3})+)|(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?)\s*$/i.exec(rest);
     if (bare) {
       var n = Number(bare[1].replace(/,/g, ''));
       if (n === 0) return { text: s, note: '' };
       // exponent form for a tiny value ("4.7e-9", as SPICE writes it) is already farads: well under 1 F, kept as written
       if (/e/i.test(bare[1]) && n < 1e-3) return { text: bare[1] + ' F', note: '' };
       // a million or more as µF would be a farad: no drawing means that, so such a number is picofarads (#326)
+      // and one a farad or more even in picofarads is no capacitance at all
+      if (n >= 1e12) return { text: '1 µF', note: '“' + s.trim().slice(0, 40) + (s.trim().length > 40 ? '…' : '') + '” would read as ' + format(n * 1e-12, 'F') + ', which no capacitor on a drawing means: assumed 1.00 µF' };
       if (n >= 1e6) return { text: n + ' pF', note: '“' + s.trim() + '” has no unit and is too large for microfarads, read as ' + format(n * 1e-12, 'F') };
       return { text: n + ' µF', note: '“' + s.trim() + '” has no unit, read as ' + n + ' µF' + (/,/.test(bare[1]) ? ' (comma as thousands)' : '') };
     }
@@ -215,6 +217,15 @@
     opts.switches = ownMap(opts.switches); opts.wipers = ownMap(opts.wipers);
     var parts = drawn.parts || [], conns = drawn.connections || [];
     var assumptions = [], skipped = [];
+    // Every value is read from at most its first 200 characters, with a note when it is cut: no label is longer, and
+    // no value regex can then run long on a pasted paragraph or a run of digits or spaces (#336, #343). One place, before
+    // anything reads a value, for every part type.
+    var VALUE_CAP = 200;
+    parts = parts.map(function (p) {
+      if (!p || p.value == null || String(p.value).length <= VALUE_CAP) return p;
+      assumptions.push(p.id + ': its value is ' + String(p.value).length + ' characters long; only the first ' + VALUE_CAP + ' are read');
+      return Object.assign({}, p, { value: String(p.value).slice(0, VALUE_CAP) });
+    });
     // union-find over the pins the wires join
     var parent = Object.create(null);
     function find(k) { if (parent[k] == null) parent[k] = k; while (parent[k] !== k) { parent[k] = parent[parent[k]]; k = parent[k]; } return k; }

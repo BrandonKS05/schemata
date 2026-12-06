@@ -32,15 +32,18 @@ test('the helper refuses anything but headless, before any browser starts (#351)
   await assert.rejects(() => launch({ channel: 'chrome' }), /headless shell|channel/);
 });
 
-test('without a browser the test skips with one line; with SCHEMATA_BROWSER_REQUIRED=1 it fails instead (#351)', () => {
+test('without a browser the test skips with one line; with SCHEMATA_BROWSER_REQUIRED=1 it fails instead (#351)', (t) => {
   const probe = `const { test } = require('node:test'); const { withBrowser } = require(${JSON.stringify(path.join(__dirname, 'helpers', 'browser'))});
     test('probe', (t) => withBrowser(t, async () => { throw new Error('should not run'); }));`;
-  const env = { ...process.env, PLAYWRIGHT_BROWSERS_PATH: path.join(require('node:os').tmpdir(), 'no-browsers-here-351') };
-  delete env.CHROME;
-  const skipped = spawnSync(process.execPath, ['--test', '-e', probe], { encoding: 'utf8', env: { ...env, SCHEMATA_BROWSER_REQUIRED: '' } });
+  const os = require('node:os'), dir = fs.mkdtempSync(path.join(os.tmpdir(), 'browser-probe-')), file = path.join(dir, 'probe.test.js');
+  fs.writeFileSync(file, probe);
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const env = { ...process.env, PLAYWRIGHT_BROWSERS_PATH: path.join(dir, 'no-browsers-here') };
+  delete env.CHROME; delete env.NODE_TEST_CONTEXT;   // a test run's child would report to the parent, not to stdout
+  const skipped = spawnSync(process.execPath, ['--test', '--test-reporter=tap', file], { encoding: 'utf8', env: { ...env, SCHEMATA_BROWSER_REQUIRED: '' } });
   assert.equal(skipped.status, 0, skipped.stdout + skipped.stderr);
   assert.match(skipped.stdout, /# SKIP .*(no headless Chromium|playwright-core)/);
-  const required = spawnSync(process.execPath, ['--test', '-e', probe], { encoding: 'utf8', env: { ...env, SCHEMATA_BROWSER_REQUIRED: '1' } });
+  const required = spawnSync(process.execPath, ['--test', '--test-reporter=tap', file], { encoding: 'utf8', env: { ...env, SCHEMATA_BROWSER_REQUIRED: '1' } });
   assert.notEqual(required.status, 0, 'a required browser that is missing fails');
   assert.match(required.stdout + required.stderr, /SCHEMATA_BROWSER_REQUIRED/);
 });

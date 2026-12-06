@@ -78,14 +78,14 @@ test('the sheet: --paper, --r-sheet, --shadow-sheet; the drawing above, the stri
   const p = rule('.paper');
   assert.doesNotMatch(p, /max-height:\s*64vh/, 'no 64vh cap');
   assert.match(rule('.paper svg') || '', /height:\s*100%/);
-  const wrap = /<div class="paper-wrap"[^>]*>([\s\S]*?)<div class="sim" id="simPanel"/.exec(html);
-  assert.ok(wrap, 'the sheet, then the sim panel');
+  const wrap = /<div class="paper-wrap"[^>]*>([\s\S]*?)<div class="chat" id="chat"/.exec(html);
+  assert.ok(wrap, 'the sheet, then the ask bar (#316 moved the sim panel to the instruments)');
   assert.ok(wrap[1].indexOf('id="paper"') < wrap[1].indexOf('class="titleblock"'), 'the drawing, then the strip');
   assert.doesNotMatch(html, /class="result-h"/, 'the result header is gone');
 });
 
 test('the title strip: Title (with #meta), Parts, Wires, Read, Sheet; a group, not an image (ceo note a)', () => {
-  const tb = /<div class="titleblock" id="titleBlock"([^>]*)>([\s\S]*?)<\/div>\s*<\/div>\s*<div class="sim"/.exec(html);
+  const tb = /<div class="titleblock" id="titleBlock"([^>]*)>([\s\S]*?)<\/div>\s*<\/div>\s*<div class="chat"/.exec(html);
   assert.ok(tb, '.titleblock#titleBlock inside the sheet');
   assert.match(tb[1], /role="group"/); assert.doesNotMatch(tb[1], /role="img"|aria-hidden/);
   const body = tb[2];

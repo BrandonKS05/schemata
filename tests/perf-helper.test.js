@@ -1,6 +1,6 @@
 'use strict';
 // #340: the shared timing helper. Under load a function within its limit still passes, and a function 10x over still
-// fails; growth tells linear from quadratic; the timing tests use the helper instead of their own wall-clock copies.
+// fails; the timing tests use the helper instead of their own wall-clock copies.
 const assert = require('node:assert/strict');
 const { test } = require('node:test');
 const fs = require('node:fs');
@@ -42,14 +42,6 @@ test('a real limit: delaunay 10x slower than it is fails its 40 ms, as it is it 
   const pts = Array.from({ length: 600 }, () => ({ x: r() * 320, y: r() * 240 }));
   budget(() => DV.delaunay(pts), 40, { what: 'delaunay' });
   assert.throws(() => budget(() => { for (let i = 0; i < 10; i++) DV.delaunay(pts); }, 40, { what: 'delaunay x10' }), /delaunay x10/);
-});
-
-test('growth tells linear work (about 4x) from quadratic (about 16x) (#340)', () => {
-  const { growth } = perf();
-  const lin = growth((n) => () => { let h = 0; for (let i = 0; i < n * 2000; i++) h = (h * 31 + i) | 0; return h; }, 50);
-  const quad = growth((n) => () => { let h = 0; for (let i = 0; i < n * 40; i++) for (let j = 0; j < n * 40; j++) h = (h + j) | 0; return h; }, 50);
-  assert.ok(lin < 8, 'linear ' + lin.toFixed(2));
-  assert.ok(quad > 8, 'quadratic ' + quad.toFixed(2));
 });
 
 test('the timing tests use the shared helper, not their own wall-clock copies (#340)', () => {

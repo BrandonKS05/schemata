@@ -2,10 +2,14 @@
 // Timing checks that survive a busy machine (#340, after #166).
 //
 // A wall-clock time on a shared machine measures the machine as much as the code: when several `npm test` runs share
-// the CPUs, every sample is slow, and a median of slow samples is still slow. So `budget` times the code against a fixed
-// reference workload run in between its samples. Load slows both, and their ratio stays about the same. The ratio times
-// REF_MS (what the reference takes on the machine the limits were set on) is the code's time on that machine, and that
-// is what is compared with the limit. A machine that is simply slower (a CI runner) is slower at both, too.
+// the CPUs, every sample is slow, and a median of slow samples is still slow (#166's median of 9 read 10x the limit
+// with 4 npm test runs in parallel). So `budget` times the code against a fixed reference workload run in between its
+// samples. Load slows both, and their ratio stays about the same. The ratio times REF_MS (what the reference takes on
+// the machine the limits were set on) is the code's time on that machine, and that is what is compared with the limit.
+// A machine that is simply slower (a CI runner) is slower at both, too.
+// Each run of the code is paired with the reference runs just before and just after it, which see the same moment's
+// load; the median of those per-run ratios is used. (Medians or minimums of each side taken separately come from
+// different moments, and under heavy load they can be far apart.)
 //
 // SCHEMATA_PERF=1: the old strict check, the plain median wall-clock time against the limit itself.
 // SCHEMATA_PERF_LOG=1: print each measurement to stderr.
@@ -46,20 +50,24 @@ function ref() {
   refSink ^= h;
 }
 
-// Runs fn and the reference in turn, after a warm-up, so both see the same load. The reference is repeated to take about
-// as long as fn, so a slow second for one is a slow second for the other.
+// Runs the reference, fn, the reference, fn, ... after a warm-up, so each fn run sits between two reference runs. The
+// reference is repeated to take about as long as fn, so a slow moment for one is a slow moment for the other.
 function measure(fn, { runs = 9, warm = 2 } = {}) {
   for (let i = 0; i < warm; i++) { fn(); ref(); }
   let t0 = now(); fn(); const guess = ms(t0);
   t0 = now(); ref(); const refGuess = Math.max(ms(t0), 0.01);
   const reps = Math.max(1, Math.min(200, Math.round(guess / refGuess)));
-  const fnTimes = [], refTimes = [];
+  const refRun = () => { const t = now(); for (let k = 0; k < reps; k++) ref(); return ms(t) / reps; };
+  const fnTimes = [], refTimes = [], ratios = [];
+  let before = refRun();
   for (let i = 0; i < runs; i++) {
-    t0 = now(); fn(); fnTimes.push(ms(t0));
-    t0 = now(); for (let k = 0; k < reps; k++) ref(); refTimes.push(ms(t0) / reps);
+    t0 = now(); fn(); const f = ms(t0);
+    const after = refRun();
+    fnTimes.push(f); refTimes.push(after); ratios.push(f / ((before + after) / 2));
+    before = after;
   }
   const fnMs = median(fnTimes), refMs = median(refTimes);
-  return { fnMs, refMs, scaledMs: (fnMs / refMs) * REF_MS };
+  return { fnMs, refMs, fnMedian: fnMs, refMedian: refMs, ratio: median(ratios), scaledMs: median(ratios) * REF_MS };
 }
 
 // Asserts that fn takes at most limitMs on the reference machine (with SLACK by default; the plain wall-clock median
@@ -67,23 +75,17 @@ function measure(fn, { runs = 9, warm = 2 } = {}) {
 function budget(fn, limitMs, { runs = 9, warm = 2, what = 'it' } = {}) {
   const m = measure(fn, { runs, warm });
   const allowed = STRICT ? limitMs : limitMs * SLACK;
-  const got = STRICT ? m.fnMs : m.scaledMs;
-  if (LOG) process.stderr.write(`perf ${what}: ${m.fnMs.toFixed(2)} ms wall, reference ${m.refMs.toFixed(2)} ms -> ${m.scaledMs.toFixed(2)} ms on the reference machine (limit ${limitMs}, allowed ${allowed})\n`);
-  assert.ok(got <= allowed, `${what}: ${got.toFixed(1)} ms > ${allowed} ms (${STRICT ? 'strict: wall clock' :
-    `${m.fnMs.toFixed(1)} ms wall against a reference of ${m.refMs.toFixed(2)} ms, ${REF_MS} ms on the reference machine; limit ${limitMs} ms x ${SLACK}`})`);
+  const got = STRICT ? m.fnMs : m.scaledMs;   // strict: #166's plain wall-clock median
+  if (LOG) process.stderr.write(`perf ${what}: ${m.fnMs.toFixed(2)} ms wall, reference ${m.refMs.toFixed(2)} ms -> ${m.scaledMs.toFixed(2)} ms on the reference machine (limit ${limitMs}, allowed ${allowed}; median ratio ${m.ratio.toFixed(3)})\n`);
+  assert.ok(got <= allowed, `${what}: ${got.toFixed(1)} ms > ${allowed} ms (${STRICT ? 'strict: wall-clock median' :
+    `median ${m.fnMs.toFixed(1)} ms wall against a reference of ${m.refMs.toFixed(2)} ms, ${REF_MS} ms on the reference machine; limit ${limitMs} ms x ${SLACK}`})`);
   return m;
 }
 
-// How the time grows: median time of make(n * factor) over median time of make(n), each timed by `measure` so load
-// cancels. Linear work gives about `factor`; quadratic about factor squared.
-function growth(make, n, { factor = 4, runs = 5, warm = 1 } = {}) {
-  const small = measure(make(n), { runs, warm }), big = measure(make(n * factor), { runs, warm });
-  const g = big.scaledMs / small.scaledMs;
-  if (LOG) process.stderr.write(`perf growth x${factor}: ${small.scaledMs.toFixed(2)} -> ${big.scaledMs.toFixed(2)} ms, ${g.toFixed(2)}x\n`);
-  return g;
-}
+// A stopwatch for a hard stop (not a measurement): elapsed() returns a function giving the ms since it was called.
+const elapsed = () => { const t0 = now(); return () => ms(t0); };
 
-module.exports = { budget, growth, measure, median, ref, REF_MS, SLACK, STRICT };
+module.exports = { budget, elapsed, measure, median, ref, REF_MS, SLACK, STRICT };
 
 if (require.main === module && process.argv[2] === 'calibrate') {
   for (let i = 0; i < 20; i++) ref();

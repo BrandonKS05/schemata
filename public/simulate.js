@@ -820,6 +820,26 @@
       if (p <= limit * (1 + 1e-9)) return;   // a part at exactly its rating (a 12 V 5 W lamp on 12 V) is fine
       warnings.push(e.id + ' dissipates ' + format(p, 'W') + ', ' + (e.rating ? 'more than its ' + Number(e.rating.toPrecision(3)) + ' W rating' : plain));
     }
+    // LEDs directly in parallel (same anode net, same cathode net) share one resistor: the lowest Vf takes nearly all the
+    // current. One warning per such group names the ones carrying under 1% of the rest's current (#331).
+    var ledGroups = Object.create(null), ledOrder = [];
+    net.els.forEach(function (e) {
+      if (e.kind !== 'D' || !e.led || !parts[e.id]) return;
+      var k = e.nodes[0] + '|' + e.nodes[1];
+      if (!ledGroups[k]) { ledGroups[k] = []; ledOrder.push(k); }
+      ledGroups[k].push(e.id);
+    });
+    ledOrder.forEach(function (k) {
+      var ids = ledGroups[k];
+      if (ids.length < 2) return;
+      var cur = ids.map(function (id) { return Math.abs(parts[id].i || 0); }), total = cur.reduce(function (a, b) { return a + b; }, 0);
+      var dark = ids.filter(function (id, i) { return cur[i] < 0.01 * (total - cur[i]); });
+      var lit = ids.filter(function (id) { return dark.indexOf(id) < 0; });
+      if (!dark.length || !lit.length) return;
+      var list = function (xs) { return xs.length === 1 ? xs[0] : xs.slice(0, -1).join(', ') + ' and ' + xs[xs.length - 1]; };
+      warnings.push(list(dark) + (dark.length > 1 ? ' are' : ' is') + ' in parallel with ' + list(lit) + ' but stay' + (dark.length > 1 ? '' : 's') +
+        ' dark: ' + (lit.length > 1 ? 'they take' : list(lit) + ' takes') + ' nearly all the current. LEDs in parallel need a resistor each');
+    });
     net.els.forEach(function (e) {
       var r = parts[e.id];
       if (e.kind === 'R' && e.lamp) { if (e.rating) overRating(e, r); }   // a lamp with no wattage written: no limit to check

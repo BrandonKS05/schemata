@@ -244,23 +244,42 @@
     // ("1.5"). Digits glued to letters are a model number ("LM358", "XY44"), never volts: the fallback, with a note.
     function sourceVolts(p, fallback) {
       var text = String(p.value == null ? '' : p.value).trim();
+      // a count times a written voltage ("3 x 1.5V", "4×1.2 V", "2 * 3.7V"): the count multiplies, it is never the volts
+      var times = /^(\d+)\s*[x×*]\s*(\d*\.?\d+\s*[mk]?\s*V)$/i.exec(text.replace(TRAILING_WORD, '').trim());
+      if (times && +times[1] >= 1) {
+        var each = parseValue(times[2], 'V');
+        if (each != null && isFinite(each)) {
+          assumptions.push(p.id + ': “' + text + '” read as ' + times[1] + ' × ' + format(each, 'V') + ' (count multiplied): ' + format(+times[1] * each, 'V'));
+          return +times[1] * each;
+        }
+      }
       var v = parseValue(text, 'V');
       if (v != null && isFinite(v)) return v;
-      // a count is "2x", "2 ×" or "2 " before a cell that starts with a letter ("2 AA"), so "18650" alone is one cell
-      var m = /^(?:(\d+)\s*[x×]\s*|(\d+)\s+(?=[a-z]))?([a-z0-9]+)$/i.exec(text), cell = m && cellVolts(m[3]);
+      var m = cellCount(text), cell = m && cellVolts(m.cell);
       if (cell != null) {
-        var count = m[1] || m[2], n = count ? parseInt(count, 10) : 1, total = n * cell;
+        var n = m.count, total = n * cell;
         if (!(n >= 1)) {   // "0xAA": no cells is no battery, not 0 V
           assumptions.push(p.id + ': “' + text + '” counts no cells, assumed ' + format(fallback, 'V'));
           return fallback;
         }
-        assumptions.push(p.id + ': “' + text + '” read as ' + (n > 1 ? n + ' × ' : '') + m[3].toUpperCase() + ' cell' + (n > 1 ? 's' : '') + ' at ' + format(cell, 'V') +
+        assumptions.push(p.id + ': “' + text + '” read as ' + (n > 1 ? n + ' × ' : '') + m.cell.toUpperCase() + ' cell' + (n > 1 ? 's' : '') + ' at ' + format(cell, 'V') +
           (n > 1 ? ' each: ' + format(total, 'V') : ''));
         return total;
       }
       if (!/[a-z]\d|\d[a-z]/i.test(text)) return val(p, null, fallback, 'V');   // a bare number, or nothing usable
       assumptions.push(p.id + ': “' + text + '” looks like a part number, not volts, assumed ' + format(fallback, 'V'));
       return fallback;
+    }
+    // A cell label with its count: { count, cell } or null. The count may come before the cell ("2xAA", "2 x AA", "2 AA",
+    // "2AA") or after it ("AA x2", "AAx2", "AA*2", "AA × 2"); a trailing "batteries" or "cells" is only a word. A count
+    // in front needs a cell starting with a letter, so "18650" alone is one cell. No count is one cell.
+    var TRAILING_WORD = /\s+(batter(?:y|ies)|cells?)$/i;
+    function cellCount(text) {
+      var t = text.replace(TRAILING_WORD, '').trim(), m;
+      if ((m = /^(\d+)\s*(?:[x×*]\s*)?([a-z][a-z0-9]*)$/i.exec(t)) && cellVolts(m[2]) != null) return { count: parseInt(m[1], 10), cell: m[2] };
+      if ((m = /^([a-z][a-z0-9]*?)\s*[x×*]\s*(\d+)$/i.exec(t)) && cellVolts(m[1]) != null) return { count: parseInt(m[2], 10), cell: m[1] };
+      if ((m = /^([a-z0-9]+)$/i.exec(t))) return { count: 1, cell: m[1] };
+      return null;
     }
     // nominal cell voltages by type
     function cellVolts(name) {
@@ -754,6 +773,26 @@
       if (p <= limit * (1 + 1e-9)) return;   // a part at exactly its rating (a 12 V 5 W lamp on 12 V) is fine
       warnings.push(e.id + ' dissipates ' + format(p, 'W') + ', ' + (e.rating ? 'more than its ' + Number(e.rating.toPrecision(3)) + ' W rating' : plain));
     }
+    // LEDs directly in parallel (same anode net, same cathode net) share one resistor: the lowest Vf takes nearly all the
+    // current. One warning per such group names the ones carrying under 1% of the rest's current (#331).
+    var ledGroups = Object.create(null), ledOrder = [];
+    net.els.forEach(function (e) {
+      if (e.kind !== 'D' || !e.led || !parts[e.id]) return;
+      var k = e.nodes[0] + '|' + e.nodes[1];
+      if (!ledGroups[k]) { ledGroups[k] = []; ledOrder.push(k); }
+      ledGroups[k].push(e.id);
+    });
+    ledOrder.forEach(function (k) {
+      var ids = ledGroups[k];
+      if (ids.length < 2) return;
+      var cur = ids.map(function (id) { return Math.abs(parts[id].i || 0); }), total = cur.reduce(function (a, b) { return a + b; }, 0);
+      var dark = ids.filter(function (id, i) { return cur[i] < 0.01 * (total - cur[i]); });
+      var lit = ids.filter(function (id) { return dark.indexOf(id) < 0; });
+      if (!dark.length || !lit.length) return;
+      var list = function (xs) { return xs.length === 1 ? xs[0] : xs.slice(0, -1).join(', ') + ' and ' + xs[xs.length - 1]; };
+      warnings.push(list(dark) + (dark.length > 1 ? ' are' : ' is') + ' in parallel with ' + list(lit) + ' but stay' + (dark.length > 1 ? '' : 's') +
+        ' dark: ' + (lit.length > 1 ? 'they take' : list(lit) + ' takes') + ' nearly all the current. LEDs in parallel need a resistor each');
+    });
     net.els.forEach(function (e) {
       var r = parts[e.id];
       if (e.kind === 'R' && e.lamp) { if (e.rating) overRating(e, r); }   // a lamp with no wattage written: no limit to check

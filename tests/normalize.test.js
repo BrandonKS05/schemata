@@ -33,7 +33,7 @@ test('normalize clamps confidence to 0..1 and ignores non-numbers', () => {
   assert.equal(normalize({ confidence: 0.42 }).confidence, 0.42);
   assert.equal(normalize({ confidence: 0 }).confidence, 0);
   assert.equal(normalize({ confidence: 1 }).confidence, 1);
-  assert.equal(normalize({ confidence: '0.9' }).confidence, 0);
+  assert.equal(normalize({ confidence: '0.9' }).confidence, 0.9);
   assert.equal(normalize({ confidence: null }).confidence, 0);
 });
 

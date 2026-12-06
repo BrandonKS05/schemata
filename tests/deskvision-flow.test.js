@@ -35,18 +35,11 @@ const texture = (w, h, seed, ox = 0, oy = 0) => {
 
 const near = (a, b, tol, msg) => assert.ok(Math.abs(a - b) <= tol, `${msg}: ${a} is not within ${tol} of ${b}`);
 const median = (xs) => { const s = xs.slice().sort((a, b) => a - b), n = s.length; return n % 2 ? s[(n - 1) / 2] : (s[n / 2 - 1] + s[n / 2]) / 2; };
-// Timing: one wall-clock sample is meaningless on a shared machine, so warm up, take the median of 9 runs, and compare
-// it with the budget: 4x the real limit by default (still catches an O(n^2) or a per-pixel allocation storm), the real
-// limit itself with SCHEMATA_PERF=1.
-const STRICT = process.env.SCHEMATA_PERF === '1';
-const within = (fn, limitMs) => {
-  fn(); fn();   // warm-up
-  const times = [];
-  for (let i = 0; i < 9; i++) { const t0 = process.hrtime.bigint(); fn(); times.push(Number(process.hrtime.bigint() - t0) / 1e6); }
-  times.sort((a, b) => a - b);
-  const median = times[4], budget = STRICT ? limitMs : limitMs * 4;
-  assert.ok(median <= budget, `median ${median.toFixed(1)} ms > ${budget} ms (${STRICT ? 'strict' : 'default'})`);
-};
+// Timing: the shared load-corrected check (tests/helpers/perf.js, #340, after #166). Each limit is what the call may take
+// on the machine it was set on; the call is timed against a fixed reference workload, so a busy machine (several npm
+// test runs at once) slows both and does not fail it. 2x the limit by default; with SCHEMATA_PERF=1, the plain
+// wall-clock median against the limit itself.
+const { budget } = require('./helpers/perf');
 
 // ---- features ----
 test('features finds nothing on a flat frame', () => {
@@ -194,7 +187,7 @@ test('features, track and motion read a real shift: (+3, -2) is left, a shift of
   assert.equal(still.dir, null);
 });
 
-test('features + track + motion run within 50 ms (4x by default) on 320x240 with 300 points', () => {
+test('features + track + motion run within 50 ms (load-corrected, 2x by default) on 320x240 with 300 points', () => {
   const prev = texture(320, 240, 41), next = texture(320, 240, 41, 2, -1);
-  within(() => DV().motion(DV().track(prev, next, DV().features(prev, { max: 300 }))), 50);
+  budget(() => DV().motion(DV().track(prev, next, DV().features(prev, { max: 300 }))), 50);
 });

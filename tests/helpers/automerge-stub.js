@@ -11,7 +11,9 @@ const { spawnSync } = require('node:child_process');
 const yaml = require('js-yaml');
 
 const ROOT = path.join(__dirname, '..', '..');
+// #1 aaa..., #2 bbb..., #3 to #9 333... to 999... (ccc... is the head after a branch update)
 const SHA = { 1: 'a'.repeat(40), 2: 'b'.repeat(40) };
+for (let n = 3; n <= 9; n++) SHA[n] = String(n).repeat(40);
 const step = () => yaml.load(fs.readFileSync(path.join(ROOT, '.github', 'workflows', 'automerge.yml'), 'utf8')).jobs.merge.steps
   .find((s) => /look at every labelled pull request/.test(s.run || '')).run;
 
@@ -75,8 +77,8 @@ function runStep({ prs, fail = [] }) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'automerge-stub-'));
   try {
     fs.writeFileSync(path.join(dir, 'gh'), stubSource(dir, prs, fail), { mode: 0o755 });
-    // `sleep` is stubbed too: the step waits between polls, and a test must not
-    fs.writeFileSync(path.join(dir, 'sleep'), '#!/bin/sh\nexit 0\n', { mode: 0o755 });
+    // `sleep` is stubbed too: the step waits between polls, and a test must not; each one is logged as "sleep <s>"
+    fs.writeFileSync(path.join(dir, 'sleep'), `#!/bin/sh\necho "sleep $*" >> '${path.join(dir, 'calls.log')}'\nexit 0\n`, { mode: 0o755 });
     const r = spawnSync('bash', ['-c', step()], { cwd: ROOT, encoding: 'utf8', timeout: 120000,
       env: { ...process.env, PATH: dir + path.delimiter + process.env.PATH, GH_REPO: 'o/r', SELF: 'Automerge', GH_TOKEN: 'stub' } });
     const calls = fs.existsSync(path.join(dir, 'calls.log')) ? fs.readFileSync(path.join(dir, 'calls.log'), 'utf8') : '';

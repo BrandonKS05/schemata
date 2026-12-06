@@ -72,7 +72,8 @@ test('values: right-aligned mono, the unit in its own span, U+2212 for minus', (
   const f = body('simCell');
   assert.match(f, /<td class="num">/);
   assert.match(f, /<u>/);
-  assert.match(f, /\\u2212|−/);
+  assert.match(f, /splitUnit\(/);
+  assert.match(body('splitUnit'), /\\u2212|−/, 'the number and unit come apart in one place, with U+2212 for minus');
   assert.match(rule('.sim-table td.num') || '', /text-align:\s*right/);
   assert.match(rule('.sim-table td.num u') || '', /min-width:\s*2\.2em/);
   assert.match(rule('.sim-table td.num u') || '', /text-decoration:\s*none/);

@@ -164,7 +164,7 @@
         <span class="cam-why" id="camWhy" hidden>Live camera needs the desktop app</span>
       </div>
       <div class="desc" id="descBox" hidden>
-        <div class="desc-h"><span class="desc-title">Notes</span><span class="desc-stale" id="descStale" hidden>The schematic changed since these were written</span><label class="check"><input type="checkbox" id="descInPng" checked> Include in PNG</label><button class="btn small quiet" id="descRefresh" title="Write the notes again for the current schematic">Refresh</button></div>
+        <div class="desc-h"><span class="desc-title">Notes</span><span class="desc-stale" id="descStale" hidden>The schematic changed since these were written</span><button class="btn small quiet" id="descRefresh" title="Write the notes again for the current schematic">Refresh</button><label class="check"><input type="checkbox" id="descInPng" checked> Include in PNG</label></div>
         <div class="desc-text" id="descText"></div>
         <div class="desc-qa" id="descQa" hidden>
           <div><span class="desc-k">Question on the page</span><div class="desc-q" id="descQ"></div></div>
@@ -207,14 +207,24 @@
     <aside class="instruments" id="instruments" aria-label="Instruments">
       <div class="inspector" id="inspector" hidden>
         <span class="insp-hint" id="inspHint" role="status"></span>
-        <div class="insp-tools" id="inspComp" hidden>
-          <label>Type <select id="popType"></select></label>
-          <label>ID <input id="popId" autocomplete="off" spellcheck="false"></label>
-          <label>Value <input id="popValue" autocomplete="off" placeholder="e.g. 220 Ω"></label>
+        <!-- the selected part (#317, spec §2 Inspector): a header line, Check, the fields, and the readout while simulating -->
+        <div class="insp-tools insp-comp" id="inspComp" hidden>
+          <div class="insp-head">
+            <span class="insp-ref" id="popRef"></span><span class="insp-kind" id="popKind"></span>
+            <span class="insp-acts"><button class="btn quiet sm" id="popRotate" title="Rotate 90° (R)">Rotate</button><button class="btn quiet sm danger" id="popDelete" title="Delete (⌫)">Delete</button></span>
+          </div>
           <span class="insp-role" id="popRole" hidden></span>
           <span class="insp-unsure" id="popUnsure" hidden><span id="popUnsureText"></span><button class="btn small" id="popSure" title="The value on the paper matches">Looks right</button></span>
-          <button class="btn small" id="popRotate" title="Rotate 90° (R)">Rotate</button>
-          <button class="btn small danger" id="popDelete" title="Delete (⌫)">Delete</button>
+          <div class="insp-grid">
+            <label for="popType">Type</label><select id="popType"></select>
+            <label for="popId">ID</label><input id="popId" class="mono" autocomplete="off" spellcheck="false">
+            <label for="popValue">Value</label><input id="popValue" class="mono" autocomplete="off" placeholder="e.g. 220 Ω">
+          </div>
+          <div class="insp-read" id="popRead" hidden>
+            <div><span class="k">Across</span><span class="v" id="readV"></span></div>
+            <div><span class="k">Through</span><span class="v" id="readI"></span></div>
+            <div><span class="k">Power</span><span class="v" id="readP"></span></div>
+          </div>
         </div>
         <div class="insp-tools" id="inspWire" hidden>
           <span class="mono" id="wireLabel"></span>
@@ -227,7 +237,7 @@
         </div>
       </div>
       <div class="sim" id="simPanel" hidden>
-        <div class="sim-h"><span class="sim-title">DC operating point</span><span class="sim-legend"><i class="neg"></i>− <i class="zero"></i>0 V <i class="pos"></i>+</span></div>
+        <div class="sim-h"><span class="sim-title">DC operating point</span><span class="sim-ramp" title="Wire colour: the voltage, from the most negative to the most positive"><span id="simVmin">−</span><i aria-hidden="true"></i><span id="simVmax">+</span></span></div>
         <div class="sim-controls" id="simControls" hidden></div>
         <div class="sim-error" id="simError" hidden></div>
         <ul class="sim-warn" id="simWarn" hidden></ul>

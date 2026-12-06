@@ -4,12 +4,13 @@
    replaced by a new visible one, which the reader hears once, whole.
    - render(log, list, fmt): list is state.chat ({ q, a, pending, error, changed, cut }); fmt.esc escapes text, fmt.rich formats
      a reply.
+   - a transcript, not bubbles (#317): each node is a "You" / "Claude" label (.who) and the text (.said).
    - atBottom(el): the log is scrolled to within 24 px of its end (or has nothing to scroll). */
 (function (global) {
   'use strict';
   function answerHtml(t, fmt) {
     var body = t.a ? (t.error ? fmt.esc(t.a) : fmt.rich(t.a)) : t.pending ? '<span class="spin"></span>Thinking…' : '';
-    return body + (t.changed ? '<span class="chg">schematic changed</span>' : '') + (t.cut ? '<p class="cut-note">' + fmt.esc(t.cut) + '</p>' : '');
+    return body + (t.changed ? '<span class="chg">Schematic changed</span>' : '') + (t.cut ? '<p class="cut-note">' + fmt.esc(t.cut) + '</p>' : '');
   }
   function render(log, list, fmt) {
     list = list || [];
@@ -19,10 +20,10 @@
       var q = log.children[2 * i], a = log.children[2 * i + 1];
       if (!q || q.__q !== t.q) {   // a new turn (or a different chat in its place): its question, then its answer
         while (log.children.length > 2 * i) log.removeChild(log.children[log.children.length - 1]);
-        q = doc.createElement('div'); q.className = 'msg user'; q.innerHTML = fmt.esc(t.q); q.__q = t.q; log.appendChild(q);
+        q = doc.createElement('div'); q.className = 'msg user'; q.innerHTML = '<span class="who">You</span><div class="said">' + fmt.esc(t.q) + '</div>'; q.__q = t.q; log.appendChild(q);
         a = null;
       }
-      var busy = !!t.pending, html = answerHtml(t, fmt), cls = 'msg ai' + (t.error ? ' bad' : '') + (busy && !t.a ? ' busy' : '');
+      var busy = !!t.pending, html = '<span class="who">Claude</span><div class="said">' + answerHtml(t, fmt) + '</div>', cls = 'msg ai' + (t.error ? ' bad' : '') + (busy && !t.a ? ' busy' : '');
       if (a && a.__html === html && a.className === cls && a.__busy === busy) return;
       var n = a && busy && a.__busy ? a : doc.createElement('div');   // streaming: change the hidden node in place; ending: a new node
       n.className = cls; n.innerHTML = html; n.__html = html; n.__busy = busy;

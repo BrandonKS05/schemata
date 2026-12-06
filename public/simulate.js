@@ -323,7 +323,9 @@
       var RATING = /^(?:[\d.]+(?:\/[\d.]+)?\s*(?:w|watts?|v|volts?)|[\d.]+\s*%|±[\d.]+%?)$/i;
       var found = null, what = '';
       if (m) {
-        var words = m[3].split(/[\s,;]+/);
+        // a rating written with a space before its unit ("0.25 W", "5 %", "16 V") is one word, so its number is not taken
+        // for the value (review of #381)
+        var words = m[3].replace(/([\d.]+(?:\/[\d.]+)?)\s+(%|w|watts?|v|volts?|k|meg)(?![a-z])/gi, '$1$2').split(/[\s,;]+/);
         for (var i = 0; i < words.length && found == null; i++) {
           var word = words[i].replace(/\/[\d.]+\s*%$/, '');
           if (VALUE.test(word)) { found = word; what = m[1] + m[2]; }

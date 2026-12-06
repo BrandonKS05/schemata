@@ -19,12 +19,18 @@
   // A fraction ("1/2 W") is the value only when the unit asked for follows it; otherwise it is a rating written beside
   // the value ("1/4W 10k" is a 10 kΩ quarter-watt resistor) and is passed over, not read as its 1 or its 4.
   var THOUSANDS_COMMA = /(^|[^\d.,])([1-9]\d{0,2}),(\d{3})(?![\d.,])/g;
+  var MIXED_COMMA_POINT = /(^|[^\d.,])([1-9]\d{0,2}(?:,\d{3})+)\.(\d+)(?![\d.,])/g;
+  var MIXED_POINT_COMMA = /(^|[^\d.,])([1-9]\d{0,2}(?:\.\d{3})+),(\d+)(?![\d.,])/g;
   function parseValue(text, unit) {
     if (text == null) return null;
     var s = String(text).replace(/[−–]/g, '-')
       // thousands grouped by a space, no-break space or thin space ("1 000 Ω", "2 200 000"); not after a letter, so a
       // name such as "R1 220" stays apart
       .replace(/(^|[^\dA-Za-z.,])(\d{1,3})((?:[    ]\d{3})+)(?![\d.,])/g, function (all, pre, head, groups) { return pre + head + groups.replace(/[    ]/g, ''); })
+      // thousands and a decimal in the two conventions (#334): "1,000.5" / "12,345.6" (comma groups, point decimal) and
+      // "1.000,5" / "12.345,6" (point groups, comma decimal) are 1000.5 and 12345.6
+      .replace(MIXED_COMMA_POINT, function (all, pre, head, frac) { return pre + head.replace(/,/g, '') + '.' + frac; })
+      .replace(MIXED_POINT_COMMA, function (all, pre, head, frac) { return pre + head.replace(/\./g, '') + '.' + frac; })
       // thousands written with dots or commas in two or more groups ("1.000.000", "1,000,000"); one group stays a decimal
       .replace(/(^|[^\d.,])(\d{1,3})((?:([.,])\d{3})(?:\4\d{3})+)(?![\d.,])/g, function (all, pre, head, groups) { return pre + head + groups.replace(/[.,]/g, ''); })
       // one comma group of exactly three digits that ends the number is thousands too ("10,000", "4,700uF"): a head of
@@ -39,6 +45,9 @@
       .replace(/(^|[^\d\p{L}.])(\d+)([VvAW])(\d+)(?![\d.\p{L}°])/gu, '$1$2.$4$3');
     // RKM with a leading R: "R47" is 0.47, "R022" 0.022 (an optional ohm after it). Only when that is the whole value,
     // so a part name beside the value ("R1 220") is not read as a fraction.
+    // a number with two or more decimal points left ("1.2.3.4", "1,2,3,4,5", "1.000.000,5,3") has no one reading: it is
+    // not taken as its first digits (#334)
+    if (/\d\.\d*\.\d/.test(s)) return null;
     var lead = /^\s*([+-]?)\s*[Rr](\d+)\s*(?:Ω|Ω|ohms?)?\s*$/i.exec(s);
     if (lead) s = lead[1] + '0.' + lead[2];
     // sign; a fraction (numerator, denominator) or a number with an optional exponent; prefix; RKM digits; unit
@@ -265,10 +274,23 @@
     function pin(p, name) { var k = p.id + '.' + name, n = net(k); pinNet[k] = n; nets[n].pins.push(k); return n; }
 
     var els = [];
+    // a value that starts with the part's own id ("R1 10,000", "C2: 100n"): the id is not part of the value (#334).
+    // Names on nodes, terminals and rails are left alone, as is a value that is only the id.
+    function withoutOwnId(p) {
+      if (/^(node|terminal|supply|supply_bar|supply_circle|supply_arrow|ground|junction|label)$/.test(p.type) || p.value == null) return p;
+      var text = String(p.value), id = String(p.id).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      var m = new RegExp('^\\s*' + id + '(?![\\w.])\\s*[:=]?\\s*(\\S.*)$', 'i').exec(text);
+      if (!m || !/\d/.test(m[1])) return p;
+      assumptions.push(p.id + ': “' + text.trim() + '” starts with its own id, which is ignored: read as “' + m[1].trim() + '”');
+      return Object.assign({}, p, { value: m[1] });
+    }
     function val(p, unit, fallback, what) {
       var v = unit ? parseValue(p.value, unit) : null;
       if (v == null) v = parseValue(p.value);
       if (v == null || !isFinite(v)) { assumptions.push(p.id + ': ' + (p.value ? '“' + p.value + '” is not a number, ' : 'no value, ') + 'assumed ' + format(fallback, what)); return fallback; }
+      MIXED_COMMA_POINT.lastIndex = 0; MIXED_POINT_COMMA.lastIndex = 0;
+      if (MIXED_COMMA_POINT.test(String(p.value)) || MIXED_POINT_COMMA.test(String(p.value))) assumptions.push(p.id + ': “' + String(p.value).trim() + '” read as ' + format(v, what) + ' (one separator for thousands, the other for the decimal)');
+      MIXED_COMMA_POINT.lastIndex = 0; MIXED_POINT_COMMA.lastIndex = 0;
       THOUSANDS_COMMA.lastIndex = 0;
       if (THOUSANDS_COMMA.test(String(p.value))) assumptions.push(p.id + ': “' + String(p.value).trim() + '” read as ' + format(v, what) + ' (comma as thousands)');
       THOUSANDS_COMMA.lastIndex = 0;
@@ -361,6 +383,7 @@
     // a power rating written with the value ("1W 10", "10 1/2W", "250mW 1k"): watts, or null when none is readable
     function rating(p) { var w = parseValue(p.value, 'W'); return w > 0 ? w : null; }
     parts.forEach(function (p) {
+      p = withoutOwnId(p);
       var t = p.type, a, b, first = els.length;
       switch (t) {
         case 'resistor':

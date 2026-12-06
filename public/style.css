@@ -115,7 +115,7 @@ button { cursor: pointer; }
 .topbar { position: sticky; top: 0; z-index: 20; display: flex; align-items: center; gap: var(--s2); height: calc(48px + var(--sat)); padding: var(--sat) var(--s4) 0 var(--s5); background: rgba(var(--bg-rgb),.88); backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px); border-bottom: 1px solid var(--line); }
 /* macOS: the title bar is gone and the traffic lights float over the top-left corner. The top strip drags the
    window; nothing that takes a click sits under the lights (--chrome-left x --chrome-h). */
-:root { --chrome-left: 0px; --chrome-h: 48px; }
+:root { --chrome-left: 0px; --chrome-h: 48px; --rail-w: 248px; --inst-w: 320px; }
 html.mac-chrome { --chrome-left: 80px; --chrome-h: 52px; }
 .topbar { -webkit-app-region: drag; -webkit-user-select: none; user-select: none; }
 .topbar button, .topbar a, .topbar input, .topbar select { -webkit-app-region: no-drag; }
@@ -128,6 +128,12 @@ html.mac-chrome .topbar { height: calc(var(--chrome-h) + var(--sat)); padding-le
 .hist { display: inline-flex; align-items: center; gap: 2px; }
 .topbar .sep { width: 1px; height: 20px; background: var(--rule); margin: 0 var(--s1); }
 #moreMenu { display: none; }
+/* the camera below 1280px (#316): the frozen frame as a chip in the bar */
+.cam-chip { display: none; align-items: center; gap: var(--s2); height: 30px; padding: 0 var(--s2) 0 3px; border: 1px solid var(--rule); border-radius: var(--r-btn); background: transparent; font: inherit; font-size: var(--fs-12); color: var(--ink-2); cursor: pointer; }
+.cam-chip:hover { background: var(--sunk); }
+.cam-chip .thumb { width: 32px; height: 24px; border-radius: 3px; overflow: hidden; background: rgb(var(--scrim-rgb)); }
+.cam-chip .thumb img { display: block; width: 100%; height: 100%; object-fit: cover; }
+.cam-chip .chip-act { color: var(--ink); }
 .icon-btn { background: transparent; border: 1px solid transparent; border-radius: var(--r-btn); width: 30px; height: 30px; display: grid; place-items: center; color: var(--ink-2); padding: 0; }
 .icon-btn:hover { color: var(--ink); background: var(--sunk); }
 #moreBtn[aria-expanded="true"] { color: var(--ink); background: var(--sunk); }
@@ -142,7 +148,7 @@ html.mac-chrome .topbar { height: calc(var(--chrome-h) + var(--sat)); padding-le
 /* layout */
 main { max-width: 1400px; margin: 0 auto; padding: 16px 18px 0; display: grid; gap: 16px; grid-template-columns: minmax(0, 1fr); align-items: start; }
 @media (min-width: 900px) { main { grid-template-columns: minmax(0, 11fr) minmax(0, 10fr); } }
-.panel { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); overflow: hidden; }
+.panel { background: transparent; border: 0; border-radius: 0; overflow: hidden; }   /* columns, not cards (#316) */
 
 /* camera */
 .viewfinder { position: relative; aspect-ratio: 4 / 3; background: rgb(var(--scrim-rgb)); overflow: hidden; }
@@ -292,7 +298,7 @@ main { max-width: 1400px; margin: 0 auto; padding: 16px 18px 0; display: grid; g
 #exportBtn.flash-ok .menu-caret, #exportBtn.flash-bad .menu-caret { display: none; }   /* keyboard: a ring, not only the tint */
 @media (prefers-reduced-motion: reduce) { .menu-caret { transition: none; } }
 .menu-item:disabled { opacity: .45; cursor: default; background: none; }
-.editbar { display: flex; align-items: center; gap: 8px; padding: 8px 14px; border-bottom: 1px solid var(--line); background: var(--panel2); font-size: 12.5px; }
+.editbar { display: flex; align-items: center; gap: 8px; min-height: 48px; padding: 0 var(--s3); font-size: var(--fs-12); color: var(--ink-2); }   /* a transparent strip above the sheet (§4) */
 .editbar label { display: flex; align-items: center; gap: 6px; color: var(--muted); }
 .editbar select, .insp-tools select, .insp-tools input { background: var(--bg); border: 1px solid var(--line2); border-radius: 7px; padding: 5px 8px; color: var(--text); font-size: 12.5px; }
 .editbar-hint { color: var(--muted); margin-left: auto; }
@@ -361,7 +367,7 @@ main { max-width: 1400px; margin: 0 auto; padding: 16px 18px 0; display: grid; g
 .paper .pins circle.at { stroke-width: 3; }   /* the keyboard's pin (#222) */
 .paper .pins circle:focus { outline: none; }
 .paper .pins circle:focus-visible { stroke: var(--accent-light); stroke-width: 4; fill: rgba(var(--accent-rgb),.95); }
-.inspector { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 10px 14px; min-height: 48px; border-top: 1px solid var(--line); scroll-margin: 16px 0; }   /* scrolled into view with room to spare (#228) */
+.inspector { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: var(--s4) var(--s5) var(--s4) var(--s4); min-height: 48px; border-bottom: 1px solid var(--rule); scroll-margin: 16px 0; }   /* scrolled into view with room to spare (#228) */
 .insp-hint { color: var(--muted); font-size: 12.5px; }
 .insp-tools { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .insp-tools label { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--muted); }
@@ -382,7 +388,7 @@ main { max-width: 1400px; margin: 0 auto; padding: 16px 18px 0; display: grid; g
 .askbar.busy input, .askbar.busy button { opacity: .6; }
 .ask-reason { margin: -4px 14px 10px; font-size: 12px; color: var(--muted); }
 .sim-table tr.sim-empty td { color: var(--muted); padding: 6px 0; font-style: italic; }
-.error { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 0 12px 12px; padding: 10px 12px; border-radius: 8px; background: rgba(var(--danger-rgb),.1); border: 1px solid rgba(var(--danger-rgb),.35); font-size: 13px; }
+.error { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 0 var(--s3) var(--s2); padding: 6px var(--s3); border: 0; border-left: 3px solid var(--danger); background: transparent; font-size: 13px; }   /* a line above the sheet (§4) */
 /* What went wrong, said plainly, with the action that helps: Open settings for a key or network trouble, Try again always. */
 .error .err-ic { flex: none; width: 22px; height: 22px; border-radius: 50%; display: grid; place-items: center; background: rgba(var(--danger-rgb),.18); color: var(--danger); font-weight: 700; font-size: 13px; line-height: 1; }
 .error .err-ic::before { content: '!'; }
@@ -401,7 +407,7 @@ main { max-width: 1400px; margin: 0 auto; padding: 16px 18px 0; display: grid; g
 @keyframes sim-flow { to { stroke-dashoffset: -28; } }
 @media (prefers-reduced-motion: reduce) { .paper .sim-flow { animation: none; } }
 .paper .sim-v { font: 600 22px var(--font-mono); paint-order: stroke; stroke: var(--paper); stroke-width: 5px; stroke-linejoin: round; pointer-events: none; }
-.sim { margin: 0 12px 12px; padding: 10px 12px; border: 1px solid var(--line2); border-radius: 8px; background: var(--panel2); font-size: 12.5px; }
+.sim { padding: var(--s4) var(--s5) var(--s5) var(--s4); border-bottom: 1px solid var(--rule); font-size: 12.5px; }   /* a section of the instruments, no box (#316) */
 .sim-h { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-bottom: 6px; }
 .sim-title { font-weight: 600; letter-spacing: .02em; }
 .sim-legend { color: var(--muted); display: flex; align-items: center; gap: 4px; font-size: 11.5px; }
@@ -528,19 +534,44 @@ main { max-width: 1400px; margin: 0 auto; padding: 16px 18px 0; display: grid; g
 /* ---- scan layout. Scanning: the camera fills the window and there is no schematic yet. Read: the schematic takes
    most of the window and the camera stays beside it, small. It only grows back with Start over. */
 main.phased { max-width: none; transition: grid-template-columns .9s cubic-bezier(.3,.8,.2,1), gap .9s; }
-main.phase-scan { grid-template-columns: minmax(0, 1fr) minmax(0, 0fr); gap: 0; }
+main.phase-scan { grid-template-columns: minmax(0, 1fr) 0 0; gap: 0; }
 main.phase-scan .result { opacity: 0; pointer-events: none; border-width: 0; visibility: hidden; }   /* hidden from Tab and screen readers too (#221) */
 main.phase-scan .viewfinder { aspect-ratio: auto; height: calc(100vh - var(--chrome-h) - var(--sat, 0px) - 16px - 86px); min-height: 320px; }
 main.phase-scan .controls .help { display: none; }
 main.phase-scan .controls { justify-content: center; }
-main.phase-locked { grid-template-columns: minmax(0, 26fr) minmax(0, 74fr); gap: 16px; }
+/* editing (#316, spec §3): three columns on the desk, the rail | the centre | the instruments, divided by hairlines; main fills
+   the window under the bar, and each column scrolls by itself */
+main.phase-locked { grid-template-columns: var(--rail-w) minmax(0, 1fr) var(--inst-w); gap: 0; padding: 0; align-items: stretch; height: calc(100dvh - var(--chrome-h) - var(--sat, 0px)); }
+main.phase-locked > * { min-height: 0; overflow: auto; }
+body:has(> main.phase-locked) { padding-bottom: 0; }   /* the columns fill the window: no page scroll under them */
+main.phase-locked .result { grid-column: 2; display: flex; flex-direction: column; padding: 0 var(--s2); }
+main.phase-locked .result .paper-wrap { flex: 1 0 380px; height: auto; }
+main.phase-locked .instruments { grid-column: 3; border-left: 1px solid var(--rule); }
+main.phase-locked .camera { grid-column: 1; border-right: 1px solid var(--rule); display: flex; flex-direction: column; gap: var(--s4); padding: var(--s4) var(--s4) var(--s4) var(--s5); }
+main.phase-locked .viewfinder { border-radius: var(--r-input); flex: none; }
+main.no-cam .viewfinder { display: none; }   /* no live camera: no dead black box (#302) */
+main.no-cam .dbg { display: none; }
+main.phase-locked #frozenControls { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; column-gap: var(--s1); row-gap: 2px; padding: 0; }
+main.phase-locked #frozenControls .btn { padding: 0 6px; }   /* "Frozen · from Recent" fits beside it in the 248px rail (round 1) */
+main.phase-locked #frozenControls[hidden] { display: none; }
+.cam-state { display: flex; align-items: center; gap: 6px; min-width: 0; font-size: var(--fs-12); color: var(--ink-2); }
+#camState { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }   /* the text itself ends in an ellipsis (a flex box can't), the whole in title */
+.cam-state b { color: var(--ink); font-weight: 600; }
+.cam-why { grid-column: 1 / -1; font-size: 11px; line-height: 14px; color: var(--ink-2); white-space: nowrap; }
+.lamp.still { background: var(--ink-2); box-shadow: none; }
+[aria-disabled="true"].btn, .cam-chip[aria-disabled="true"] .chip-act { opacity: .5; cursor: default; }
+.camera .desc { padding: 0; border: 0; }
+.camera .desc-h { flex-wrap: wrap; row-gap: 2px; }
+.desc-h label { white-space: nowrap; }
+.instruments .desc { padding: var(--s4) var(--s5) var(--s5) var(--s4); border-top: 0; }
+main.phase-scan .instruments, main.phase-trace .instruments { display: none; }
 main.phase-locked .result { animation: padIn .9s ease both; }
 main.phase-locked.after-trace .result { animation: none; }
 @keyframes padIn { from { opacity: 0; transform: translateX(24px); } }
 main.phase-locked .controls .help { display: none; }
 main.phase-locked .controls { padding: 10px 12px; justify-content: center; }
 main.phase-locked .vf-zoom #zoomLabel, main.phase-locked .vf-zoom input { display: none; }
-@media (max-width: 899px) { main.phase-locked { grid-template-columns: minmax(0, 1fr); } main.phase-scan { grid-template-columns: minmax(0, 1fr); } main.phase-scan .result { display: none; } }
+@media (max-width: 899px) { main.phase-scan { grid-template-columns: minmax(0, 1fr); } main.phase-scan .result { display: none; } }
 /* nothing moves on its own: no status readout, event log, badge or blinking */
 main.phased .hud, main.phased .hud-log { display: none !important; }
 .phase-badge { position: absolute; left: 50%; bottom: 54px; transform: translateX(-50%); z-index: 3; display: flex; align-items: center; gap: 9px; padding: 7px 14px 7px 12px; border-radius: 999px; background: rgba(var(--scrim-rgb),.8); border: 1px solid rgba(var(--glow-rgb),.45); color: var(--text); font-size: 13px; white-space: nowrap; backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px); font-variant-numeric: tabular-nums; }
@@ -560,7 +591,7 @@ main.phased .hud, main.phased .hud-log { display: none !important; }
 .paper svg .pop { animation: popIn .55s cubic-bezier(.2,.9,.3,1) both; }
 .paper svg polyline.wire.pop { animation: wireIn .5s ease both; }
 @keyframes popIn { from { opacity: 0; } 40% { opacity: 1; } }
-main.phase-trace { grid-template-columns: minmax(0, 38fr) minmax(0, 62fr); gap: 16px; }
+main.phase-trace { grid-template-columns: minmax(0, 38fr) minmax(0, 62fr); gap: 16px; }   /* the instruments are not shown: no third track, no empty gutter */
 main.phase-trace .result { animation: padIn .6s ease both; }
 /* Reduced motion: the scan and trace phases change without moving. The result card, the scan markers and the
    schematic fade in briefly (opacity only); the camera and result columns take their new widths at once. Unchanged
@@ -798,13 +829,26 @@ main.phase-trace .phase-badge, main.phase-trace .vf-zoom { display: none !import
 @media (max-width: 1279px) {
   .topbar .lbl-long { display: none; }   /* the history buttons go icon-only; each keeps its aria-label and title */
   .topbar .hist .btn.quiet { width: 30px; padding: 0; }
+  .titleblock .opt { display: none; }   /* the sheet's title strip keeps Title, Read and Sheet (#315) */
+  :root { --inst-w: 288px; }
+  main.phase-locked { grid-template-columns: 0 minmax(0, 1fr) var(--inst-w); }
+  main.phase-locked .camera { display: none; }   /* the rail goes; the camera is the bar's chip, the notes move to the instruments */
+  .topbar .cam-chip:not([hidden]) { display: inline-flex; }
 }
 @media (max-width: 800px) {
   .topbar .hist, .topbar .sep { display: none; }
   #moreMenu { display: inline-flex; }
   .topbar { padding-left: var(--s4); }
   .brand { margin-right: 0; }
+  main.phase-locked { grid-template-columns: minmax(0, 1fr); height: auto; }   /* one column: the page scrolls, not the columns */
+  main.phase-locked > * { overflow: visible; }
+  body:has(> main.phase-locked) { padding-bottom: calc(20px + var(--sab)); }
+  main.phase-locked .result, main.phase-locked .instruments { grid-column: 1; }
+  main.phase-locked .instruments { border-left: 0; border-top: 1px solid var(--rule); }
+  main.phase-locked .result .paper-wrap { flex: none; height: auto; }
+  .paper-wrap { min-height: 56vw; }
+  .topbar .cam-chip .chip-act { display: none; }
 }
-@media (max-width: 1279px) {
-  .titleblock .opt { display: none; }   /* the sheet's title strip keeps Title, Read and Sheet (#315) */
-}
+
+/* ---- the columns' breakpoints (#316, spec §3) */
+

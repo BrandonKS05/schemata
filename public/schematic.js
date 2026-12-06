@@ -482,7 +482,16 @@
     if (opts.caption) vh += u(6);
 
     var out = [];
-    out.push('<rect x="' + vx + '" y="' + vy + '" width="' + vw + '" height="' + vh + '" fill="#ffffff" stroke="none"/>');
+    if (opts.screen) {
+      // on screen (#315): no backing rect of its own, so the sheet's --paper shows through in both themes; the drafting grid
+      // under the drawing instead, 20 and 100 units from the origin (a pin on a multiple of 20 sits on a line), on a rect that
+      // reaches far past the viewBox so it fills the letterbox too. Exports never ask for this: white, black ink, no grid.
+      var G = 5000;
+      out.push('<defs><pattern id="gridMinor" x="0" y="0" width="20" height="20" patternUnits="userSpaceOnUse"><path class="paper-grid-minor" d="M20 0H0V20"/></pattern>' +
+        '<pattern id="gridMajor" x="0" y="0" width="100" height="100" patternUnits="userSpaceOnUse"><path class="paper-grid-major" d="M100 0H0V100"/></pattern></defs>' +
+        '<g class="grid" stroke="none"><rect x="' + (vx - G) + '" y="' + (vy - G) + '" width="' + (vw + 2 * G) + '" height="' + (vh + 2 * G) + '" fill="url(#gridMinor)"/>' +
+        '<rect x="' + (vx - G) + '" y="' + (vy - G) + '" width="' + (vw + 2 * G) + '" height="' + (vh + 2 * G) + '" fill="url(#gridMajor)"/></g>');
+    } else out.push('<rect x="' + vx + '" y="' + vy + '" width="' + vw + '" height="' + vh + '" fill="#ffffff" stroke="none"/>');
     // Each wire twice: the drawn line, and a wide transparent twin so it is easy to click in the editor.
     polylines.forEach(function (pl) {
       var p = pts(pl.pts.map(function (q) { return [q.x, q.y]; }));
@@ -514,7 +523,8 @@
     });
     if (opts.caption) out.push(text((vx + 2 * U) / U, (vy + vh - 2 * U) / U, String(opts.caption), { 'text-anchor': 'start', 'font-size': u(2.6), fill: MUTED }));
 
-    var svg = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="' + vx + ' ' + vy + ' ' + vw + ' ' + vh + '" width="' + vw + '" height="' + vh + '" font-family=\'' + FONT + '\'>' +
+    var svg = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="' + vx + ' ' + vy + ' ' + vw + ' ' + vh + '" width="' + vw + '" height="' + vh + '"' +
+      (opts.screen ? ' preserveAspectRatio="xMidYMid meet"' : '') + ' font-family=\'' + FONT + '\'>' +
       '<g fill="none" stroke="' + INK + '" stroke-width="' + STROKE + '" stroke-linecap="round" stroke-linejoin="round">' + out.join('') + '</g></svg>';
     var result = { svg: svg, width: vw, height: vh, problems: problems, nets: nets, componentCount: list.length, wireCount: polylines.length,
       // what the simulator and the SPICE export read: the parts as drawn, and each drawn wire with its two resolved pins

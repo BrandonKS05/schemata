@@ -25,12 +25,13 @@ const app = fs.readFileSync(path.join(root, 'public', 'app.js'), 'utf8');
 
 const header = /<header class="topbar">([\s\S]*?)<\/header>/.exec(html)[1];
 const resultCard = /<section class="panel result" id="resultCard">([\s\S]*?)<\/section>/.exec(html)[1];
-const resultH = /<div class="result-h">([\s\S]*?)<div class="editbar"/.exec(html)[1];
+// #315 moved #title and #meta into the sheet's title strip; the result header is gone
+const resultH = (/<div class="titleblock"[^>]*>([\s\S]*?)<\/div>\s*<\/div>\s*<div class="sim"/.exec(html) || [, ''])[1];
 const tag = (src, id) => { const m = new RegExp('<(\\w+)[^>]*\\bid="' + id + '"[^>]*>').exec(src); return m ? m[0] : null; };
 const cls = (t) => (/class="([^"]*)"/.exec(t || '') || [, ''])[1].split(/\s+/);
 const rule = (sel) => { const esc = sel.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'); const m = new RegExp('(?:^|[\\n}])\\s*' + esc + '\\s*\\{([^}]*)\\}').exec(css); return m ? m[1] : null; };
 
-test('the tools are in the command bar, in the spec order; the result header keeps only the title', () => {
+test('the tools are in the command bar, in the spec order; the title and meta stay out of it', () => {
   const ids = ['recentBtn', 'undoBtn', 'clearBtn', 'simBtn', 'pngBtn', 'exportBtn', 'moreBtn', 'settingsBtn'];
   const at = ids.map((id) => header.indexOf('id="' + id + '"'));
   ids.forEach((id, i) => assert.ok(at[i] >= 0, id + ' is in header.topbar'));

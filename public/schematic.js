@@ -368,7 +368,7 @@
   // drawing on that side, each on its own free slot of a 15-unit grid along that edge (further rows outward as the edge
   // fills), and a wire's `via` point that far out is dropped. pullIn(circuit, inPlace) -> { components, labels, wires,
   // moved, note }: copies unless inPlace (components only); note is one line naming what was changed, or ''.
-  var FAR_LO = -100, FAR_HI = 2000, FAR_STEP = 15;
+  var FAR_LO = -100, FAR_HI = 1000, FAR_STEP = 15;   // 1000: the LaTeX export refuses a drawing more than about 1100 units across
   function pullIn(circuit, inPlace) {
     var inRange = function (v) { return v >= FAR_LO && v <= FAR_HI; };
     var finite = function (o) { return o && isFinite(+o.x) && isFinite(+o.y) && o.x !== null && o.y !== null; };

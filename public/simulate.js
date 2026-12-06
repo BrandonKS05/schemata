@@ -19,12 +19,18 @@
   // A fraction ("1/2 W") is the value only when the unit asked for follows it; otherwise it is a rating written beside
   // the value ("1/4W 10k" is a 10 kΩ quarter-watt resistor) and is passed over, not read as its 1 or its 4.
   var THOUSANDS_COMMA = /(^|[^\d.,])([1-9]\d{0,2}),(\d{3})(?![\d.,])/g;
+  var MIXED_COMMA_POINT = /(^|[^\d.,])([1-9]\d{0,2}(?:,\d{3})+)\.(\d+)(?![\d.,])/g;
+  var MIXED_POINT_COMMA = /(^|[^\d.,])([1-9]\d{0,2}(?:\.\d{3})+),(\d+)(?![\d.,])/g;
   function parseValue(text, unit) {
     if (text == null) return null;
     var s = String(text).replace(/[−–]/g, '-')
       // thousands grouped by a space, no-break space or thin space ("1 000 Ω", "2 200 000"); not after a letter, so a
       // name such as "R1 220" stays apart
       .replace(/(^|[^\dA-Za-z.,])(\d{1,3})((?:[    ]\d{3})+)(?![\d.,])/g, function (all, pre, head, groups) { return pre + head + groups.replace(/[    ]/g, ''); })
+      // thousands and a decimal in the two conventions (#334): "1,000.5" / "12,345.6" (comma groups, point decimal) and
+      // "1.000,5" / "12.345,6" (point groups, comma decimal) are 1000.5 and 12345.6
+      .replace(MIXED_COMMA_POINT, function (all, pre, head, frac) { return pre + head.replace(/,/g, '') + '.' + frac; })
+      .replace(MIXED_POINT_COMMA, function (all, pre, head, frac) { return pre + head.replace(/\./g, '') + '.' + frac; })
       // thousands written with dots or commas in two or more groups ("1.000.000", "1,000,000"); one group stays a decimal
       .replace(/(^|[^\d.,])(\d{1,3})((?:([.,])\d{3})(?:\4\d{3})+)(?![\d.,])/g, function (all, pre, head, groups) { return pre + head + groups.replace(/[.,]/g, ''); })
       // one comma group of exactly three digits that ends the number is thousands too ("10,000", "4,700uF"): a head of
@@ -39,6 +45,9 @@
       .replace(/(^|[^\d\p{L}.])(\d+)([VvAW])(\d+)(?![\d.\p{L}°])/gu, '$1$2.$4$3');
     // RKM with a leading R: "R47" is 0.47, "R022" 0.022 (an optional ohm after it). Only when that is the whole value,
     // so a part name beside the value ("R1 220") is not read as a fraction.
+    // a number with two or more decimal points left ("1.2.3.4", "1,2,3,4,5", "1.000.000,5,3") has no one reading: it is
+    // not taken as its first digits (#334)
+    if (/\d\.\d*\.\d/.test(s)) return null;
     var lead = /^\s*([+-]?)\s*[Rr](\d+)\s*(?:Ω|Ω|ohms?)?\s*$/i.exec(s);
     if (lead) s = lead[1] + '0.' + lead[2];
     // sign; a fraction (numerator, denominator) or a number with an optional exponent; prefix; RKM digits; unit
@@ -226,6 +235,31 @@
       assumptions.push(p.id + ': its value is ' + String(p.value).length + ' characters long; only the first ' + VALUE_CAP + ' are read');
       return Object.assign({}, p, { value: String(p.value).slice(0, VALUE_CAP) });
     });
+    // Parts left out (a box with no model) can strand others: for each box, the parts whose every wired pin is on a net
+    // with nothing but that part and the box. Named in one warning per box, since they take no part in the result.
+    function onlyThrough(boxes) {
+      var members = Object.create(null), ends = Object.create(null);   // net root -> part ids; part id -> its pin keys
+      conns.forEach(function (c) {
+        [[c.from, c.fromPart], [c.to, c.toPart]].forEach(function (e) {
+          if (e[1] == null) return;
+          (members[find(e[0])] = members[find(e[0])] || Object.create(null))[e[1]] = true;
+          (ends[e[1]] = ends[e[1]] || []).push(e[0]);
+        });
+      });
+      return boxes.map(function (box) {
+        var stranded = parts.filter(function (p) {
+          if (p.id === box || boxes.indexOf(p.id) >= 0 || !ends[p.id]) return false;
+          return ends[p.id].every(function (k) {
+            var on = Object.keys(members[find(k)]);
+            return on.indexOf(box) >= 0 && on.every(function (id) { return id === box || id === p.id; });
+          });
+        }).map(function (p) { return p.id; });
+        if (!stranded.length) return null;
+        var names = stranded.length === 1 ? stranded[0] : stranded.slice(0, -1).join(', ') + ' and ' + stranded[stranded.length - 1];
+        return names + (stranded.length === 1 ? ' connects' : ' connect') + ' only through ' + box + ', which isn’t simulated, so ' +
+          (stranded.length === 1 ? 'it reads' : 'they read') + ' nothing';
+      }).filter(Boolean);
+    }
     // union-find over the pins the wires join
     var parent = Object.create(null);
     function find(k) { if (parent[k] == null) parent[k] = k; while (parent[k] !== k) { parent[k] = parent[parent[k]]; k = parent[k]; } return k; }
@@ -265,10 +299,23 @@
     function pin(p, name) { var k = p.id + '.' + name, n = net(k); pinNet[k] = n; nets[n].pins.push(k); return n; }
 
     var els = [];
+    // a value that starts with the part's own id ("R1 10,000", "C2: 100n"): the id is not part of the value (#334).
+    // Names on nodes, terminals and rails are left alone, as is a value that is only the id.
+    function withoutOwnId(p) {
+      if (/^(node|terminal|supply|supply_bar|supply_circle|supply_arrow|ground|junction|label)$/.test(p.type) || p.value == null) return p;
+      var text = String(p.value), id = String(p.id).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      var m = new RegExp('^\\s*' + id + '(?![\\w.])\\s*[:=]?\\s*(\\S.*)$', 'i').exec(text);
+      if (!m || !/\d/.test(m[1])) return p;
+      assumptions.push(p.id + ': “' + text.trim() + '” starts with its own id, which is ignored: read as “' + m[1].trim() + '”');
+      return Object.assign({}, p, { value: m[1] });
+    }
     function val(p, unit, fallback, what) {
       var v = unit ? parseValue(p.value, unit) : null;
       if (v == null) v = parseValue(p.value);
       if (v == null || !isFinite(v)) { assumptions.push(p.id + ': ' + (p.value ? '“' + p.value + '” is not a number, ' : 'no value, ') + 'assumed ' + format(fallback, what)); return fallback; }
+      MIXED_COMMA_POINT.lastIndex = 0; MIXED_POINT_COMMA.lastIndex = 0;
+      if (MIXED_COMMA_POINT.test(String(p.value)) || MIXED_POINT_COMMA.test(String(p.value))) assumptions.push(p.id + ': “' + String(p.value).trim() + '” read as ' + format(v, what) + ' (one separator for thousands, the other for the decimal)');
+      MIXED_COMMA_POINT.lastIndex = 0; MIXED_POINT_COMMA.lastIndex = 0;
       THOUSANDS_COMMA.lastIndex = 0;
       if (THOUSANDS_COMMA.test(String(p.value))) assumptions.push(p.id + ': “' + String(p.value).trim() + '” read as ' + format(v, what) + ' (comma as thousands)');
       THOUSANDS_COMMA.lastIndex = 0;
@@ -280,7 +327,19 @@
     function sourceVolts(p, fallback) {
       var text = String(p.value == null ? '' : p.value).trim();
       // a count times a written voltage ("3 x 1.5V", "4×1.2 V", "2 * 3.7V"): the count multiplies, it is never the volts
-      var times = /^(\d+)\s*[x×*]\s*(\d*\.?\d+\s*[mk]?\s*V)$/i.exec(text.replace(TRAILING_WORD, '').trim());
+      // or in the other order ("12V x2", "1.5V x 3", "9V battery x 2", #343)
+      var bare = text.replace(TRAILING_WORD, '').trim();
+      var times = /^(\d+)\s*[x×*]\s*(\d*\.?\d+\s*[mk]?\s*V)$/i.exec(bare);
+      var after = !times && /^(\d*\.?\d+\s*[mk]?\s*V)(?:\s+(?:batter(?:y|ies)|cells?))?\s*[x×*]\s*(\d+)$/i.exec(bare);
+      if (after) times = [after[0], after[2], after[1]];
+      // a count of 0 multiplies nothing: the voltage as written, said so
+      if (times && +times[1] === 0) {
+        var only = parseValue(times[2], 'V');
+        if (only != null && isFinite(only)) {
+          assumptions.push(p.id + ': “' + text + '” has a count of 0, which is not a multiplier: read as ' + format(only, 'V'));
+          return only;
+        }
+      }
       if (times && +times[1] >= 1) {
         var each = parseValue(times[2], 'V');
         if (each != null && isFinite(each)) {
@@ -310,7 +369,8 @@
     // in front needs a cell starting with a letter, so "18650" alone is one cell. No count is one cell.
     var TRAILING_WORD = /\s+(batter(?:y|ies)|cells?)$/i;
     function cellCount(text) {
-      var t = text.replace(TRAILING_WORD, '').trim(), m;
+      // a leading "x" before the count ("x 2 AA") is the same count (#343)
+      var t = text.replace(TRAILING_WORD, '').trim().replace(/^[x×*]\s*(?=\d)/i, ''), m;
       if ((m = /^(\d+)\s*(?:[x×*]\s*)?([a-z][a-z0-9]*)$/i.exec(t)) && cellVolts(m[2]) != null) return { count: parseInt(m[1], 10), cell: m[2] };
       if ((m = /^([a-z][a-z0-9]*?)\s*[x×*]\s*(\d+)$/i.exec(t)) && cellVolts(m[1]) != null) return { count: parseInt(m[2], 10), cell: m[1] };
       if ((m = /^([a-z0-9]+)$/i.exec(t))) return { count: 1, cell: m[1] };
@@ -361,6 +421,7 @@
     // a power rating written with the value ("1W 10", "10 1/2W", "250mW 1k"): watts, or null when none is readable
     function rating(p) { var w = parseValue(p.value, 'W'); return w > 0 ? w : null; }
     parts.forEach(function (p) {
+      p = withoutOwnId(p);
       var t = p.type, a, b, first = els.length;
       switch (t) {
         case 'resistor':
@@ -510,6 +571,7 @@
       for (var k = first; k < els.length; k++) els[k].type = t;
     });
     if (skipped.length) assumptions.push(skipped.join(', ') + ': unknown part' + (skipped.length > 1 ? 's' : '') + ', left out');
+    var boxWarnings = onlyThrough(skipped);
 
     // Names: a drawn name (node, terminal, rail) when the net has one, else N1, N2...
     var count = 0;
@@ -525,7 +587,7 @@
     // a GND, COM or VSS rail is a ground drawn, like the symbol (#212)
     var grounds = parts.filter(isGroundPart), hasGround = grounds.length > 0, refNet = 0;
     var src = els.filter(function (e) { return e.kind === 'V' && e.source && !e.rail; })[0] || els.filter(function (e) { return e.kind === 'I'; })[0];
-    var warnings = [];
+    var warnings = boxWarnings;
     // A ground drawn but with no DC path to any source (wired to nothing, or only to parts off the circuit) would
     // leave every net floating on the GMIN leak: measure from the - side of the first source instead, and say so.
     if (hasGround && src) {

@@ -56,7 +56,7 @@ test('checks to run: Tests always; SPICE, the macOS helper and LaTeX only when t
     assert.ok(am.includes(`'${name}'`), `automerge waits for ${name}`);
     assert.match(src, /^  workflow_dispatch:/m, `${w} can be dispatched`);
   }
-  assert.deepEqual(cli(['checks'], 'README.md\nnative/x.swift\n').stdout.trim().split('\n').sort(), ['deskview-macos.yml', 'tests.yml']);
+  assert.deepEqual(cli(['checks'], 'README.md\nnative/x.swift\n').stdout.trim().split('\n').sort(), ['app-build.yml', 'deskview-macos.yml', 'tests.yml']);   // + App build (#383)
 });
 
 test('a red run on main becomes one issue: a stable title per workflow and commit, labelled infra (#267)', () => {
@@ -102,7 +102,7 @@ test('after each merge the checks run on main, and a red one on main opens an in
   assert.match(job, /gh issue create/);
   assert.match(job, /--label infra/);
   assert.match(job, /gh issue list/, 'looks for the same open issue first');
-  assert.deepEqual(cli(['all-checks']).stdout.trim().split('\n').sort(), ['deskview-macos.yml', 'latex-export.yml', 'ngspice.yml', 'tests.yml', 'workflow-lint.yml']);   // + #299
+  assert.deepEqual(cli(['all-checks']).stdout.trim().split('\n').sort(), ['app-build.yml', 'deskview-macos.yml', 'latex-export.yml', 'ngspice.yml', 'tests.yml', 'workflow-lint.yml']);   // + #299, + #383
 });
 
 test('scripts run from a checkout of main, never the pull request\'s code (#267)', () => {

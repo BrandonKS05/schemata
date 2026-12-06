@@ -521,7 +521,29 @@
       parts: list, connections: polylines.map(function (pl, k) { return { i: pl.i, from: wireEnds[k][0].key, to: wireEnds[k][1].key, fromPart: wireEnds[k][0].comp.id, toPart: wireEnds[k][1].comp.id, pts: pl.pts }; }) };
     if (opts.exportGeometry) {
       var indices = new Map(list.map(function (c, i) { return [c, i]; }));
-      function ref(e) { return { component: indices.get(e.comp), pin: e.pin }; }
+      // The exporter knows a box by its two side pins only. Each other pin a box's wires use (#328) goes out as an
+      // invisible net node on the box's edge, and its wires start with a stub from there to where the pin is drawn.
+      var boxExtra = [], extraAt = Object.create(null), boxNotes = [];
+      list.forEach(function (c) {
+        if (c.type !== 'other' || !c.boxPins) return;
+        var names = Object.keys(c.boxPins).filter(function (n) { return n !== '1' && n !== '2'; });
+        names.forEach(function (n) {
+          var q = c.boxPins[n], edge = rot({ x: q.x, y: q.y < 0 ? -1.15 : 1.15 }, c.rotation);
+          extraAt[c.id + '.' + n] = list.length + boxExtra.length;
+          boxExtra.push({ x: c.x + edge.x, y: c.y + edge.y, pin: { x: c.x + rot(q, c.rotation).x, y: c.y + rot(q, c.rotation).y } });
+        });
+        if (names.length) boxNotes.push(c.id + ': pin' + (names.length > 1 ? 's ' : ' ') + names.join(', ') + ' drawn as wires to the edge of its box (not exported exactly)');
+      });
+      function ref(e) {
+        var k = e.comp.id + '.' + e.pin;
+        return extraAt[k] != null ? { component: extraAt[k], pin: '1' } : { component: indices.get(e.comp), pin: e.pin };
+      }
+      function stubbed(pts, a, b) {
+        var out = pts.slice(), ka = extraAt[a.comp.id + '.' + a.pin], kb = extraAt[b.comp.id + '.' + b.pin];
+        if (ka != null) { var ea = boxExtra[ka - list.length]; out.unshift({ x: ea.x, y: ea.y }); }
+        if (kb != null) { var eb = boxExtra[kb - list.length]; out.push({ x: eb.x, y: eb.y }); }
+        return out;
+      }
       result.geometry = {
         components: list.map(function (c) {
           var componentLabels = [];
@@ -534,15 +556,17 @@
           });
           return {
             id: c.id, type: c.type, x: c.x, y: c.y, rotation: c.rotation,
-            pins: Object.keys(pinsOf(c)).map(function (name) {
+            pins: Object.keys(pinsOf(c)).filter(function (name) { return c.type !== 'other' || name === '1' || name === '2'; }).map(function (name) {
               var local = pinsOf(c)[name], p = rot(local, c.rotation);
               return { name: name, x: c.x + p.x, y: c.y + p.y, direction: rotDir(local.d, c.rotation) };
             }),
             labels: componentLabels,
           };
-        }),
+        }).concat(boxExtra.map(function (b, k) {
+          return { id: '_box_pin_' + (k + 1), type: 'node', x: b.x, y: b.y, rotation: 0, pins: [{ name: '1', x: b.x, y: b.y, direction: '' }], labels: [] };
+        })),
         wires: polylines.map(function (pl, i) {
-          return { from: ref(wireEnds[i][0]), to: ref(wireEnds[i][1]), points: pl.pts };
+          return { from: ref(wireEnds[i][0]), to: ref(wireEnds[i][1]), points: stubbed(pl.pts, wireEnds[i][0], wireEnds[i][1]) };
         }),
         connectionDots: connectionDots,
         labels: labels.filter(function (l) { return l && isFinite(+l.x) && isFinite(+l.y) && l.text; }).map(function (l) {
@@ -551,7 +575,7 @@
         }),
         // the export names an unknown type itself ("Unknown component type for X1: ..."), so render's "unsupported
         // part" line for the same part is not said twice
-        warnings: exportWarnings.concat(problems.filter(function (p) { return !/^unsupported part: /.test(p); })),
+        warnings: exportWarnings.concat(boxNotes, problems.filter(function (p) { return !/^unsupported part: /.test(p); })),
       };
     }
     return result;

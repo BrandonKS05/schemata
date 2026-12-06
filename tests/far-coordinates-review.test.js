@@ -37,6 +37,28 @@ test('25 parts far out in one direction each get their own slot along the edge',
   }
 });
 
+test('pulled-in parts land where the editor can hold them (Schematic.EDIT_BOUNDS), so the first nudge moves them one step', () => {
+  const B = globalThis.Schematic.EDIT_BOUNDS;
+  const clamp = (v) => Math.max(B.lo, Math.min(B.hi, v));   // app.js moveSelected / drag
+  for (const comps of [[R('R1', 4, 20), R('R2', -1e9, 20)], [R('R1', 4, 4), R('R2', -1e9, -1e9)], [R('R1', 300, 20), R('R2', 1e9, 20)], [R('R1', 20, 300), R('R2', 20, 1e9)]]) {
+    const c = scan({ components: comps, wires: [] }).circuit.components;
+    for (const p of c) {
+      assert.ok(p.x >= B.lo && p.x <= B.hi && p.y >= B.lo && p.y <= B.hi, `${p.id} at ${p.x},${p.y}`);
+      assert.equal(p.x % 2, 0, 'even, as drags snap: ' + p.x);
+    }
+    const moved = c.find((p) => p.id === 'R2');
+    assert.equal(clamp(moved.x + 2), moved.x + 2 > B.hi ? B.hi : moved.x + 2, 'a nudge right moves at most one step');
+    assert.ok(Math.abs(clamp(moved.x - 2) - moved.x) <= 2, 'a nudge left moves at most one step');
+    assert.ok(c.filter((p) => p.id !== 'R2').every((p) => Math.abs(p.x - moved.x) >= 8 || Math.abs(p.y - moved.y) >= 8), 'not on top of R1');
+  }
+});
+
+test('the editor reads its drag and nudge bounds from Schematic.EDIT_BOUNDS, not its own numbers', () => {
+  const app = require('node:fs').readFileSync(require('node:path').join(__dirname, '../public/app.js'), 'utf8');
+  assert.match(app, /GRID_MAX = Schematic\.EDIT_BOUNDS\.hi/);
+  assert.ok(!/clamp\([^)]*, [24], GRID_MAX\)/.test(app), 'no literal lower bound left in a clamp');
+});
+
 test('a far wire bend point is dropped and a far net label pulled in, both said', () => {
   const r = scan({ components: [R('R1', 20, 20), R('R2', 60, 20)], wires: [{ from: 'R1.2', to: 'R2.1', via: [{ x: 5e9, y: 3 }, { x: 40, y: 30 }] }], labels: [{ text: 'VCC', x: -1e7, y: 10 }] });
   assert.deepEqual(r.circuit.wires[0].via, [{ x: 40, y: 30 }]);

@@ -368,8 +368,11 @@
   // drawing on that side, each on its own free slot of a 15-unit grid along that edge (further rows outward as the edge
   // fills), and a wire's `via` point that far out is dropped. pullIn(circuit, inPlace) -> { components, labels, wires,
   // moved, note }: copies unless inPlace (components only); note is one line naming what was changed, or ''.
+  // the range the editor (app.js) keeps a part in when it is dragged or nudged: parts lo..hi, net labels labelLo..hi
+  var EDIT_BOUNDS = { lo: 4, labelLo: 2, hi: 300 };
   var FAR_LO = -100, FAR_HI = 1000, FAR_STEP = 15;   // 1000: the LaTeX export refuses a drawing more than about 1100 units across
   function pullIn(circuit, inPlace) {
+    circuit = circuit || {};
     var inRange = function (v) { return v >= FAR_LO && v <= FAR_HI; };
     var finite = function (o) { return o && isFinite(+o.x) && isFinite(+o.y) && o.x !== null && o.y !== null; };
     var far = function (o) { return finite(o) && (!inRange(+o.x) || !inRange(+o.y)); };
@@ -394,16 +397,25 @@
       var clamp = function (v) { return Math.max(FAR_LO, Math.min(FAR_HI, v)); };
       out.forEach(function (o) {
         var x = +o.x, y = +o.y, farX = !inRange(x), farY = !inRange(y);
-        // pulled past the edge on each far axis; an in-range axis keeps its place
-        var px = farX ? (x < FAR_LO ? bx0 - 20 : bx1 + 20) : x, py = farY ? (y < FAR_LO ? by0 - 20 : by1 + 20) : y;
-        // slots: along the edge first (the other axis), then a row further out; the outward axis is a far one
-        var outX = farX, sx = outX ? (x < FAR_LO ? -1 : 1) : 0, sy = outX ? 0 : (y < FAR_LO ? -1 : 1);
-        var lo = outX ? by0 : bx0, hi = outX ? by1 : bx1, per = Math.max(4, Math.floor((hi - lo) / FAR_STEP) + 2), spot = null;
-        for (var row = 0; !spot && row < 10000; row++) for (var j = 0; j < per && !spot; j++) {
-          var along = (j === 0 ? 0 : (j % 2 ? 1 : -1) * Math.ceil(j / 2)) * FAR_STEP;
-          var cx = clamp(px + sx * row * FAR_STEP + (outX ? 0 : along)), cy = clamp(py + sy * row * FAR_STEP + (outX ? along : 0));
-          if (free(cx, cy)) spot = { x: cx, y: cy };
+        // a slot is where the editor can hold it (EDIT_BOUNDS, the range app.js clamps drags and nudges to), so the first
+        // nudge does not fling it (review of #375). Tried in order: just past the in-range drawing on the side it was far
+        // out on, then the opposite side, then below and above; on each, along the edge first, then rows further out.
+        var inB = function (v) { return v >= EDIT_BOUNDS.lo && v <= EDIT_BOUNDS.hi; };
+        var edges = function (v, lo, hi) { return v < FAR_LO ? [{ at: lo - 20, s: -1 }, { at: hi + 20, s: 1 }] : [{ at: hi + 20, s: 1 }, { at: lo - 20, s: -1 }]; };
+        var bases = [];
+        if (farX) edges(x, bx0, bx1).forEach(function (e) { (farY ? edges(y, by0, by1) : [{ at: y, s: 0 }]).forEach(function (f) { bases.push({ x: e.at, y: f.at, ox: e.s, oy: 0 }); }); });
+        else edges(y, by0, by1).forEach(function (f) { bases.push({ x: x, y: f.at, ox: 0, oy: f.s }); });
+        bases.push({ x: (bx0 + bx1) / 2, y: by1 + 20, ox: 0, oy: 1 }, { x: (bx0 + bx1) / 2, y: by0 - 20, ox: 0, oy: -1 });
+        var span = EDIT_BOUNDS.hi - EDIT_BOUNDS.lo, per = 2 * Math.ceil(span / FAR_STEP) + 1, spot = null;
+        for (var k = 0; k < bases.length && !spot; k++) {
+          var base = bases[k];
+          for (var row = 0; !spot && row * FAR_STEP <= span; row++) for (var j = 0; j < per && !spot; j++) {
+            var along = (j === 0 ? 0 : (j % 2 ? 1 : -1) * Math.ceil(j / 2)) * FAR_STEP;
+            var cx = 2 * Math.round((base.x + base.ox * row * FAR_STEP + (base.ox ? 0 : along)) / 2), cy = 2 * Math.round((base.y + base.oy * row * FAR_STEP + (base.ox ? along : 0)) / 2);   // even: drags snap to 2
+            if (inB(cx) && inB(cy) && free(cx, cy)) spot = { x: cx, y: cy };
+          }
         }
+        var px = Math.max(EDIT_BOUNDS.lo, Math.min(EDIT_BOUNDS.hi, bases[0].x)), py = Math.max(EDIT_BOUNDS.lo, Math.min(EDIT_BOUNDS.hi, bases[0].y));
         spot = spot || { x: clamp(px), y: clamp(py) };
         taken.push(spot);
         moved.push({ item: o, from: { x: x, y: y }, to: spot });
@@ -706,5 +718,5 @@
 
   function exportGeometry(circuit) { return render(circuit, { exportGeometry: true }).geometry; }
 
-  global.Schematic = { render: render, renderResistorBands: renderResistorBands, PINS: PINS, exportGeometry: exportGeometry, pullIn: pullIn, canonType: canonType, splitEnd: splitEnd, endSplitter: endSplitter };
+  global.Schematic = { render: render, renderResistorBands: renderResistorBands, PINS: PINS, exportGeometry: exportGeometry, pullIn: pullIn, EDIT_BOUNDS: EDIT_BOUNDS, canonType: canonType, splitEnd: splitEnd, endSplitter: endSplitter };
 })(typeof window !== 'undefined' ? window : globalThis);

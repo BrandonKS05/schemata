@@ -134,7 +134,7 @@ test('web build: Back to live is focusable, aria-disabled, says why, and a click
     assert.doesNotMatch(app, new RegExp('els\\.' + el + '\\.disabled = '), el + ' never the disabled attribute');
   }
   assert.match(b, /noLive = !deskView\(\)/);
-  assert.match(html, /<span class="cam-why" id="camWhy"[^>]*>Live camera needs the Schemata desktop app<\/span>/);
+  assert.match(html, /<span class="cam-why" id="camWhy"[^>]*>Live camera needs the desktop app<\/span>/);   // one line in the 248px rail; the title has the full sentence
   assert.match(b, /setAttribute\('aria-describedby', 'camWhy'\)/);
   // the guard is on the click (openRecent still calls retake() to drop a frozen photo): an aria-disabled button does nothing
   assert.match(app, /els\.retakeBtn\.addEventListener\('click', function \(\) \{ if \(els\.retakeBtn\.getAttribute\('aria-disabled'\) === 'true'\) return; retake\(\); \}\)/);

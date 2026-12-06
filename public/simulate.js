@@ -476,7 +476,8 @@
         case 'ac_source':
           a = pin(p, '1'); b = pin(p, '2');
           var wave = acSource(p);
-          els.push({ kind: 'V', id: p.id, nodes: [a, b], v: 0, ac: wave.amp, freq: wave.freq, pins: ['1', '2'], source: true });
+          // at the positive peak (#330) the source is held at +amplitude, pin 1 the + end; otherwise 0 V at DC
+          els.push({ kind: 'V', id: p.id, nodes: [a, b], v: opts.acPeak ? wave.amp : 0, ac: wave.amp, freq: wave.freq, pins: ['1', '2'], source: true });
           assumptions.push(p.id + ': an AC source is 0 V at DC; its sine runs at ' + format(wave.freq, 'Hz') + (wave.freqGiven ? '' : ' (none written)'));
           break;
         case 'current_source':
@@ -1008,12 +1009,18 @@
     };
     // AC sources: the amplitude and phase of every node at the first source's frequency, beside the DC result (#329)
     var acSources = net.els.filter(function (e) { return e.kind === 'V' && e.ac != null; });
-    if (acSources.length) {
+    if (acSources.length && !(opts && opts.acPeak)) {
       var freq = acSources[0].freq, others = acSources.filter(function (e) { return e.freq !== freq; });
       var nonlinear = net.els.filter(function (e) { return e.kind === 'D' || e.kind === 'Q' || e.kind === 'M'; });
       if (nonlinear.length) {
+        // no phasor result for a diode or transistor; instead the operating point with every AC source held at its
+        // positive peak (#330), the same circuit solved as a DC one: a rectifier's output at its highest
         net.assumptions.push('No AC result: ' + nonlinear.map(function (e) { return e.id; }).filter(function (id, k, a) { return a.indexOf(id) === k; }).join(', ') +
-          ' ' + (nonlinear.length > 1 ? 'are' : 'is') + ' not linear, and only circuits of R, C, L and op-amps are solved at the source frequency');
+          ' ' + (nonlinear.length > 1 ? 'are' : 'is') + ' not linear, and only circuits of R, C, L and op-amps are solved at the source frequency; ' +
+          'the figures marked “positive peak” are the circuit with ' + acSources.map(function (e) { return e.id; }).join(', ') + ' held at ' +
+          (acSources.length > 1 ? 'their' : 'its') + ' +amplitude (pin 1 the + end)');
+        var pk = solve(drawn, Object.assign({}, opts, { acPeak: true }));
+        if (pk.ok) result.peak = { at: 'positive peak', nets: pk.nets, pinNet: pk.pinNet, parts: pk.parts, warnings: pk.warnings };
       } else {
         if (others.length) net.assumptions.push('AC sources at different frequencies: only the first, ' + acSources[0].id + ' at ' + format(freq, 'Hz') +
           ', is solved; ' + others.map(function (e) { return e.id + ' (' + format(e.freq, 'Hz') + ')'; }).join(', ') + ' count as 0 V at that frequency');

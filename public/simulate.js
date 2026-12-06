@@ -152,14 +152,40 @@
   // electrolytic, so it comes with a note; a tolerance letter ("100K") marks it as a printed code. "MMFD" is pF and "MFD" µF, the old way of writing them ("470 MFD" is 470 µF, not 470 MF). Anything else
   // is left as it is, with no note.
   var CAP_CODE = /^\s*(?:\d+(?:\.\d+)?\s*V(?:DC)?[\s,/]+)?(\d\d)(\d)\s*([BCDFGJKMZ])?(?:[\s,/]+\d+(?:\.\d+)?\s*V(?:DC)?)?\s*$/i;
+  // a voltage rating written beside a capacitance ("16V", "16 VDC", "250VAC", "25 WV", "50WVDC", "16 volts", "/ 16V",
+  // "@ 25V"): not the value, so it is taken out before the value is read
+  var CAP_RATING = /(?<![\s,;\/@])[\s,;\/@]*(?<![\d.])\b(?:\d+(?:\.\d*)?|\.\d+)\s*(?:WV|k?V(?:olts?)?)(?:\s*(?:AC|DC))?(?![a-z0-9])/gi;
+  // a farad or more is written as one ("1 F", "2.2mF", "0.5 farad"): any other reading that large is not what was meant
+  var CAP_SAYS_FARADS = /\d\s*(?:[kmuµμ]\s*)?(?:F|farads?)(?![a-z])/i;
   function capText(text) {
-    var s = String(text == null ? '' : text), code = CAP_CODE.exec(s);
+    var s = String(text == null ? '' : text), all = s.replace(CAP_RATING, ' ').trim(), code = CAP_CODE.exec(all || s);
     if (code) {
       var d = +code[2], pf = Number((+code[1] * (d <= 7 ? Math.pow(10, d) : d === 8 ? 0.01 : 0.1)).toPrecision(6));
       // in pF: a bare "F" after a number would be read as the femto prefix
       return { text: pf + ' pF', note: d === 0 && !code[3] ? '“' + s.trim() + '” read as the code ' + code[1] + code[2] + ' = ' + format(pf * 1e-12, 'F') + '; write ' + code[1] + code[2] + 'µF if you meant microfarads' : '' };
     }
-    return { text: s.replace(/(\d)\s*MMFD\b/gi, '$1 pF').replace(/(\d)\s*MFD\b/gi, '$1 µF'), note: '' };
+    // a number alone, with no unit or prefix (".1", "22", "1000", "1E3", "10,000"): microfarads, as schematics without
+    // units mean it; never farads, which no bare value on a drawing means. A voltage rating beside it ("0.1 50V",
+    // "1000 / 16V", "25 WV") is not the value. 0 is left to the usual "not a usable value" note, so it is said once.
+    var rest = all;
+    // a rating and nothing else ("5V", "16 WV"): no capacitance is written, so the 1 µF default, said once
+    if (!rest && s.trim()) return { text: '1 µF', note: '“' + s.trim() + '” is a voltage rating, not a capacitance: assumed 1.00 µF' };
+    var bare = /^\s*((?:[1-9]\d{0,2}(?:,\d{3})+)|(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?)\s*$/i.exec(rest);
+    if (bare) {
+      var n = Number(bare[1].replace(/,/g, ''));
+      if (n === 0) return { text: s, note: '' };
+      // exponent form for a tiny value ("4.7e-9", as SPICE writes it) is already farads: well under 1 F, kept as written
+      if (/e/i.test(bare[1]) && n < 1e-3) return { text: bare[1] + ' F', note: '' };
+      // a million or more as µF would be a farad: no drawing means that, so such a number is picofarads (#326)
+      // and one a farad or more even in picofarads is no capacitance at all
+      if (n >= 1e12) return { text: '1 µF', note: '“' + s.trim().slice(0, 40) + (s.trim().length > 40 ? '…' : '') + '” would read as ' + format(n * 1e-12, 'F') + ', which no capacitor on a drawing means: assumed 1.00 µF' };
+      if (n >= 1e6) return { text: n + ' pF', note: '“' + s.trim() + '” has no unit and is too large for microfarads, read as ' + format(n * 1e-12, 'F') };
+      return { text: n + ' µF', note: '“' + s.trim() + '” has no unit, read as ' + n + ' µF' + (/,/.test(bare[1]) ? ' (comma as thousands)' : '') };
+    }
+    var out = rest.replace(/(\d)\s*MMFD\b/gi, '$1 pF').replace(/(\d)\s*MFD\b/gi, '$1 µF'), f = parseValue(out, 'F|$');
+    // the last guard (#326): whatever is left, a value that reads as a farad or more without saying farads is not one
+    if (f != null && isFinite(f) && Math.abs(f) >= 1 && !CAP_SAYS_FARADS.test(out)) return { text: '1 µF', note: '“' + s.trim() + '” would read as ' + format(f, 'F') + ', which no capacitor on a drawing means: assumed 1.00 µF' };
+    return { text: out, note: '' };
   }
 
   var SI = [[1e9, 'G'], [1e6, 'M'], [1e3, 'k'], [1, ''], [1e-3, 'm'], [1e-6, 'µ'], [1e-9, 'n'], [1e-12, 'p']];
@@ -200,6 +226,15 @@
     opts.switches = ownMap(opts.switches); opts.wipers = ownMap(opts.wipers);
     var parts = drawn.parts || [], conns = drawn.connections || [];
     var assumptions = [], skipped = [];
+    // Every value is read from at most its first 200 characters, with a note when it is cut: no label is longer, and
+    // no value regex can then run long on a pasted paragraph or a run of digits or spaces (#336, #343). One place, before
+    // anything reads a value, for every part type.
+    var VALUE_CAP = 200;
+    parts = parts.map(function (p) {
+      if (!p || p.value == null || String(p.value).length <= VALUE_CAP) return p;
+      assumptions.push(p.id + ': its value is ' + String(p.value).length + ' characters long; only the first ' + VALUE_CAP + ' are read');
+      return Object.assign({}, p, { value: String(p.value).slice(0, VALUE_CAP) });
+    });
     // union-find over the pins the wires join
     var parent = Object.create(null);
     function find(k) { if (parent[k] == null) parent[k] = k; while (parent[k] !== k) { parent[k] = parent[parent[k]]; k = parent[k]; } return k; }
@@ -563,6 +598,53 @@
     return null;
   }
 
+  // The phasor solve (#329): every node's complex voltage at one frequency, for a circuit of linear parts (R, C, L,
+  // op-amps as their DC solve left them, linear or pinned to a rail). AC sources at `freq` drive with their amplitude at
+  // 0°; every other source is 0 at this frequency. The complex system (Ar + jAi)(xr + jxi) = b is solved as the real
+  // one [[Ar, -Ai], [Ai, Ar]] [xr; xi] = [b; 0]. Returns V as [re, im] per net, or null.
+  function phasor(net, freq) {
+    var els = net.els, N = net.nets.length - 1, ref = net.refNet, w = 2 * Math.PI * freq;
+    var branches = els.filter(function (e) { return e.kind === 'V' || e.kind === 'E'; });
+    var size = N + branches.length, i, j;
+    var Ar = [], Ai = [], b = new Array(size).fill(0);
+    for (i = 0; i < size; i++) { Ar.push(new Array(size).fill(0)); Ai.push(new Array(size).fill(0)); }
+    function row(n) { return n === 0 ? -1 : n - 1; }
+    function y(n1, n2, gr, gi) {
+      var a = row(n1), c = row(n2);
+      [[a, a, 1], [c, c, 1], [a, c, -1], [c, a, -1]].forEach(function (q) {
+        if (q[0] >= 0 && q[1] >= 0) { Ar[q[0]][q[1]] += q[2] * gr; Ai[q[0]][q[1]] += q[2] * gi; }
+      });
+    }
+    for (i = 0; i < N; i++) Ar[i][i] += GMIN;
+    els.forEach(function (e) {
+      if (e.kind === 'R') y(e.nodes[0], e.nodes[1], 1 / e.r, 0);
+      else if (e.kind === 'C') y(e.nodes[0], e.nodes[1], 0, w * e.c);
+    });
+    branches.forEach(function (e, k) {
+      var r = N + k, n = e.nodes, a = row(n[0]), c = row(n[1]);
+      if (e.kind === 'V') {
+        if (a >= 0) { Ar[a][r] += 1; Ar[r][a] += 1; }
+        if (c >= 0) { Ar[c][r] -= 1; Ar[r][c] -= 1; }
+        if (e.l) Ai[r][r] -= w * e.l;   // an inductor: V(a) − V(b) = jωL · I
+        b[r] = e.ac != null && e.freq === freq ? e.ac : 0;
+      } else {
+        var o = row(n[0]), pp = row(n[1]), m = row(n[2]);
+        if (o >= 0) { Ar[o][r] += 1; Ar[r][o] += 1; }
+        if (e.sat) { var rl = row(e.sat > 0 ? e.vp : e.vn); if (rl >= 0) Ar[r][rl] -= 1; }
+        else { if (pp >= 0) Ar[r][pp] -= OPAMP_GAIN; if (m >= 0) Ar[r][m] += OPAMP_GAIN; }
+      }
+    });
+    if (ref) { var rr = row(ref); for (j = 0; j < size; j++) { Ar[rr][j] = 0; Ai[rr][j] = 0; } Ar[rr][rr] = 1; b[rr] = 0; }
+    var A = [], bb = b.concat(new Array(size).fill(0));
+    for (i = 0; i < size; i++) A.push(Ar[i].concat(Ai[i].map(function (x) { return -x; })));
+    for (i = 0; i < size; i++) A.push(Ai[i].concat(Ar[i]));
+    var x = linsolve(A, bb);
+    if (!x) return null;
+    var V = [[0, 0]];
+    for (i = 0; i < N; i++) V.push([x[i], x[size + i]]);
+    return V;
+  }
+
   // Gaussian elimination with partial pivoting; returns null when singular.
   function linsolve(A, b) {
     var n = b.length, i, j, k;
@@ -796,6 +878,26 @@
       if (p <= limit * (1 + 1e-9)) return;   // a part at exactly its rating (a 12 V 5 W lamp on 12 V) is fine
       warnings.push(e.id + ' dissipates ' + format(p, 'W') + ', ' + (e.rating ? 'more than its ' + Number(e.rating.toPrecision(3)) + ' W rating' : plain));
     }
+    // LEDs directly in parallel (same anode net, same cathode net) share one resistor: the lowest Vf takes nearly all the
+    // current. One warning per such group names the ones carrying under 1% of the rest's current (#331).
+    var ledGroups = Object.create(null), ledOrder = [];
+    net.els.forEach(function (e) {
+      if (e.kind !== 'D' || !e.led || !parts[e.id]) return;
+      var k = e.nodes[0] + '|' + e.nodes[1];
+      if (!ledGroups[k]) { ledGroups[k] = []; ledOrder.push(k); }
+      ledGroups[k].push(e.id);
+    });
+    ledOrder.forEach(function (k) {
+      var ids = ledGroups[k];
+      if (ids.length < 2) return;
+      var cur = ids.map(function (id) { return Math.abs(parts[id].i || 0); }), total = cur.reduce(function (a, b) { return a + b; }, 0);
+      var dark = ids.filter(function (id, i) { return cur[i] < 0.01 * (total - cur[i]); });
+      var lit = ids.filter(function (id) { return dark.indexOf(id) < 0; });
+      if (!dark.length || !lit.length) return;
+      var list = function (xs) { return xs.length === 1 ? xs[0] : xs.slice(0, -1).join(', ') + ' and ' + xs[xs.length - 1]; };
+      warnings.push(list(dark) + (dark.length > 1 ? ' are' : ' is') + ' in parallel with ' + list(lit) + ' but stay' + (dark.length > 1 ? '' : 's') +
+        ' dark: ' + (lit.length > 1 ? 'they take' : list(lit) + ' takes') + ' nearly all the current. LEDs in parallel need a resistor each');
+    });
     net.els.forEach(function (e) {
       var r = parts[e.id];
       if (e.kind === 'R' && e.lamp) { if (e.rating) overRating(e, r); }   // a lamp with no wattage written: no limit to check
@@ -861,10 +963,65 @@
       conns.forEach(function (c) { if (wires[c.i] == null && group.indexOf(c.from) >= 0) wires[c.i] = { i: 0, from: c.from, to: c.to }; });
     });
 
-    return {
+    var result = {
       ok: true, nets: nets, pinNet: net.pinNet, pinI: pinI, parts: parts, wires: wires,
       assumptions: net.assumptions, warnings: warnings, hasGround: net.hasGround,
     };
+    // AC sources: the amplitude and phase of every node at the first source's frequency, beside the DC result (#329)
+    var acSources = net.els.filter(function (e) { return e.kind === 'V' && e.ac != null; });
+    if (acSources.length) {
+      var freq = acSources[0].freq, others = acSources.filter(function (e) { return e.freq !== freq; });
+      var nonlinear = net.els.filter(function (e) { return e.kind === 'D' || e.kind === 'Q' || e.kind === 'M'; });
+      if (nonlinear.length) {
+        net.assumptions.push('No AC result: ' + nonlinear.map(function (e) { return e.id; }).filter(function (id, k, a) { return a.indexOf(id) === k; }).join(', ') +
+          ' ' + (nonlinear.length > 1 ? 'are' : 'is') + ' not linear, and only circuits of R, C, L and op-amps are solved at the source frequency');
+      } else {
+        if (others.length) net.assumptions.push('AC sources at different frequencies: only the first, ' + acSources[0].id + ' at ' + format(freq, 'Hz') +
+          ', is solved; ' + others.map(function (e) { return e.id + ' (' + format(e.freq, 'Hz') + ')'; }).join(', ') + ' count as 0 V at that frequency');
+        var P = phasor(net, freq);
+        if (P) {
+          // a sine source's symbol has no + end: the phase reference is the end of the first source that swings, so a
+          // source wired with pin 1 to the quiet side (a battery, ground) still reads 0° where it drives
+          var s0 = acSources[0].nodes, swing = function (n) { return Math.hypot(P[n][0], P[n][1]); };
+          if (swing(s0[1]) > swing(s0[0])) P = P.map(function (z) { return [-z[0], -z[1]]; });
+          var polar = function (re, im) {
+            var amp = Math.hypot(re, im);
+            if (amp < 1e-12) return { amp: 0, phase: 0 };
+            // in (−180°, 180°]: an inverted signal reads 180°, not −180° from rounding noise; never −0
+            var ph = Math.round(Math.atan2(im, re) * 180 / Math.PI * 1e9) / 1e9;
+            if (ph <= -180 + 1e-6) ph += 360;
+            return { amp: amp, phase: ph === 0 ? 0 : ph };
+          };
+          result.ac = { freq: freq };
+          nets.forEach(function (n, k) { n.ac = polar(P[k][0], P[k][1]); });
+          net.els.forEach(function (e) {
+            var r = parts[e.id], n = e.nodes;
+            if (!r || e.part === 'b') return;
+            if (e.kind === 'E') r.ac = polar(P[n[0]][0], P[n[0]][1]);
+            else if (n.length === 2 && e.kind !== 'D') r.ac = polar(P[n[0]][0] - P[n[1]][0], P[n[0]][1] - P[n[1]][1]);
+          });
+          // An op-amp is linear only inside its supply: its DC point plus or minus its AC peak must stay between the rails
+          // (or within ±15 V when no supply pin is wired). Past that the real output clips, so the phasor numbers, which
+          // assume it never does, are not valid anywhere it reaches: the result says so and is not shown as linear.
+          var clipped = [];
+          net.els.forEach(function (e) {
+            if (e.kind !== 'E' || e.sat || !parts[e.id] || !parts[e.id].ac) return;
+            var dc = V[e.nodes[0]], amp = parts[e.id].ac.amp, top = e.vp != null ? V[e.vp] : null, bot = e.vn != null ? V[e.vn] : null;
+            var hi = top != null ? top : 15, lo = bot != null ? bot : -15;
+            if (dc + amp <= hi + 1e-6 && dc - amp >= lo - 1e-6) return;
+            clipped.push(e.id);
+            parts[e.id].ac.clipped = true;
+            parts[e.id].region = 'clips on AC';
+            warnings.push(e.id + ' clips: its AC output would swing ' + format(dc - amp, 'V') + ' to ' + format(dc + amp, 'V') + ', past ' +
+              (top != null || bot != null ? 'its supply (' + format(lo, 'V') + ' to ' + format(hi, 'V') + ')' : 'the ±15 V a real op-amp gives (no supply pins drawn)') +
+              ', so the real output is cut off at about ' + (Math.abs(hi) === Math.abs(lo) ? '±' + format(Math.abs(hi), 'V') : format(lo, 'V') + ' and ' + format(hi, 'V')) +
+              ' and the AC results are not valid');
+          });
+          if (clipped.length) { result.ac.valid = false; result.ac.clipped = clipped; }
+        }
+      }
+    }
+    return result;
   }
 
   // ---- SPICE netlist

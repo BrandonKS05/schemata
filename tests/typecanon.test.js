@@ -64,7 +64,11 @@ test('a truly unknown type is still "other", with the type text kept as the valu
   assert.equal(partOf(withValue, 'X1').value, 'my value');
 });
 
-test('wires to an unknown type are still reported as before (guard)', () => {
+// superseded by #328: an unknown type is a box that takes any pin name its wires use, so the wire is kept (it used to be skipped as an unknown pin)
+test('wires to an unknown type are kept on a box part, which is reported as unsupported once (#328)', () => {
   const r = render(drawing('widget', 'b'));
-  assert.ok(r.problems.some(p => /unknown pin "X1\.b"/.test(p)), JSON.stringify(r.problems));
+  assert.equal(r.wireCount, 1, JSON.stringify(r.problems));
+  assert.ok(!r.problems.some(p => /unknown pin/.test(p)), JSON.stringify(r.problems));
+  assert.equal(r.problems.filter(p => p === 'unsupported part: widget').length, 1, JSON.stringify(r.problems));
+  assert.equal(partOf(r, 'X1').type, 'other');
 });

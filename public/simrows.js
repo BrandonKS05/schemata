@@ -24,7 +24,8 @@
       // a diode or transistor circuit on AC (#330): the part's figures with the source at its positive peak, labelled so
       var pk = result && result.peak && result.peak.parts && result.peak.parts[c.id];
       if (pk && !ac) ac = 'at the positive peak: ' + (pk.lines ? pk.lines.join(', ') : fmt(pk.v, 'V') + ', ' + fmt(Math.abs(pk.i || 0), 'A'));
-      var hot = warnings.some(function (w) { return typeof w === 'string' && w.indexOf(c.id + ' ') === 0; });
+      var peakWarnings = (result && result.peak && result.peak.warnings) || [];   // hot at the positive peak too (#330)
+      var hot = warnings.concat(peakWarnings).some(function (w) { return typeof w === 'string' && w.indexOf(c.id + ' ') === 0; });
       if (p.open) return { id: c.id, v: 'open', i: '0 A', p: '', hot: hot, note: '' };
       var power = p.kind === 'E' ? '' : fmt(p.p, 'W');
       if (p.lines) {

@@ -1020,7 +1020,14 @@
           'the figures marked “positive peak” are the circuit with ' + acSources.map(function (e) { return e.id; }).join(', ') + ' held at ' +
           (acSources.length > 1 ? 'their' : 'its') + ' +amplitude (pin 1 the + end)');
         var pk = solve(drawn, Object.assign({}, opts, { acPeak: true }));
-        if (pk.ok) result.peak = { at: 'positive peak', nets: pk.nets, pinNet: pk.pinNet, parts: pk.parts, warnings: pk.warnings };
+        if (pk.ok) {
+          result.peak = { at: 'positive peak', nets: pk.nets, pinNet: pk.pinNet, parts: pk.parts, warnings: pk.warnings };
+          // what goes wrong only at the peak (an LED at 99 mA, a resistor at 12 W) is shown with the rest, marked so;
+          // a warning the DC solve already gave is not repeated (review of #369)
+          pk.warnings.forEach(function (w) {
+            if (typeof w === 'string' && warnings.indexOf(w) < 0) warnings.push('At the positive peak: ' + w);
+          });
+        }
       } else {
         if (others.length) net.assumptions.push('AC sources at different frequencies: only the first, ' + acSources[0].id + ' at ' + format(freq, 'Hz') +
           ', is solved; ' + others.map(function (e) { return e.id + ' (' + format(e.freq, 'Hz') + ')'; }).join(', ') + ' count as 0 V at that frequency');

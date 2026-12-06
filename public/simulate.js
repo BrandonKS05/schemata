@@ -19,12 +19,18 @@
   // A fraction ("1/2 W") is the value only when the unit asked for follows it; otherwise it is a rating written beside
   // the value ("1/4W 10k" is a 10 kΩ quarter-watt resistor) and is passed over, not read as its 1 or its 4.
   var THOUSANDS_COMMA = /(^|[^\d.,])([1-9]\d{0,2}),(\d{3})(?![\d.,])/g;
+  var MIXED_COMMA_POINT = /(^|[^\d.,])([1-9]\d{0,2}(?:,\d{3})+)\.(\d+)(?![\d.,])/g;
+  var MIXED_POINT_COMMA = /(^|[^\d.,])([1-9]\d{0,2}(?:\.\d{3})+),(\d+)(?![\d.,])/g;
   function parseValue(text, unit) {
     if (text == null) return null;
     var s = String(text).replace(/[−–]/g, '-')
       // thousands grouped by a space, no-break space or thin space ("1 000 Ω", "2 200 000"); not after a letter, so a
       // name such as "R1 220" stays apart
       .replace(/(^|[^\dA-Za-z.,])(\d{1,3})((?:[    ]\d{3})+)(?![\d.,])/g, function (all, pre, head, groups) { return pre + head + groups.replace(/[    ]/g, ''); })
+      // thousands and a decimal in the two conventions (#334): "1,000.5" / "12,345.6" (comma groups, point decimal) and
+      // "1.000,5" / "12.345,6" (point groups, comma decimal) are 1000.5 and 12345.6
+      .replace(MIXED_COMMA_POINT, function (all, pre, head, frac) { return pre + head.replace(/,/g, '') + '.' + frac; })
+      .replace(MIXED_POINT_COMMA, function (all, pre, head, frac) { return pre + head.replace(/\./g, '') + '.' + frac; })
       // thousands written with dots or commas in two or more groups ("1.000.000", "1,000,000"); one group stays a decimal
       .replace(/(^|[^\d.,])(\d{1,3})((?:([.,])\d{3})(?:\4\d{3})+)(?![\d.,])/g, function (all, pre, head, groups) { return pre + head + groups.replace(/[.,]/g, ''); })
       // one comma group of exactly three digits that ends the number is thousands too ("10,000", "4,700uF"): a head of
@@ -39,6 +45,9 @@
       .replace(/(^|[^\d\p{L}.])(\d+)([VvAW])(\d+)(?![\d.\p{L}°])/gu, '$1$2.$4$3');
     // RKM with a leading R: "R47" is 0.47, "R022" 0.022 (an optional ohm after it). Only when that is the whole value,
     // so a part name beside the value ("R1 220") is not read as a fraction.
+    // a number with two or more decimal points left ("1.2.3.4", "1,2,3,4,5", "1.000.000,5,3") has no one reading: it is
+    // not taken as its first digits (#334)
+    if (/\d\.\d*\.\d/.test(s)) return null;
     var lead = /^\s*([+-]?)\s*[Rr](\d+)\s*(?:Ω|Ω|ohms?)?\s*$/i.exec(s);
     if (lead) s = lead[1] + '0.' + lead[2];
     // sign; a fraction (numerator, denominator) or a number with an optional exponent; prefix; RKM digits; unit
@@ -226,6 +235,31 @@
       assumptions.push(p.id + ': its value is ' + String(p.value).length + ' characters long; only the first ' + VALUE_CAP + ' are read');
       return Object.assign({}, p, { value: String(p.value).slice(0, VALUE_CAP) });
     });
+    // Parts left out (a box with no model) can strand others: for each box, the parts whose every wired pin is on a net
+    // with nothing but that part and the box. Named in one warning per box, since they take no part in the result.
+    function onlyThrough(boxes) {
+      var members = Object.create(null), ends = Object.create(null);   // net root -> part ids; part id -> its pin keys
+      conns.forEach(function (c) {
+        [[c.from, c.fromPart], [c.to, c.toPart]].forEach(function (e) {
+          if (e[1] == null) return;
+          (members[find(e[0])] = members[find(e[0])] || Object.create(null))[e[1]] = true;
+          (ends[e[1]] = ends[e[1]] || []).push(e[0]);
+        });
+      });
+      return boxes.map(function (box) {
+        var stranded = parts.filter(function (p) {
+          if (p.id === box || boxes.indexOf(p.id) >= 0 || !ends[p.id]) return false;
+          return ends[p.id].every(function (k) {
+            var on = Object.keys(members[find(k)]);
+            return on.indexOf(box) >= 0 && on.every(function (id) { return id === box || id === p.id; });
+          });
+        }).map(function (p) { return p.id; });
+        if (!stranded.length) return null;
+        var names = stranded.length === 1 ? stranded[0] : stranded.slice(0, -1).join(', ') + ' and ' + stranded[stranded.length - 1];
+        return names + (stranded.length === 1 ? ' connects' : ' connect') + ' only through ' + box + ', which isn’t simulated, so ' +
+          (stranded.length === 1 ? 'it reads' : 'they read') + ' nothing';
+      }).filter(Boolean);
+    }
     // union-find over the pins the wires join
     var parent = Object.create(null);
     function find(k) { if (parent[k] == null) parent[k] = k; while (parent[k] !== k) { parent[k] = parent[parent[k]]; k = parent[k]; } return k; }
@@ -265,10 +299,23 @@
     function pin(p, name) { var k = p.id + '.' + name, n = net(k); pinNet[k] = n; nets[n].pins.push(k); return n; }
 
     var els = [];
+    // a value that starts with the part's own id ("R1 10,000", "C2: 100n"): the id is not part of the value (#334).
+    // Names on nodes, terminals and rails are left alone, as is a value that is only the id.
+    function withoutOwnId(p) {
+      if (/^(node|terminal|supply|supply_bar|supply_circle|supply_arrow|ground|junction|label)$/.test(p.type) || p.value == null) return p;
+      var text = String(p.value), id = String(p.id).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      var m = new RegExp('^\\s*' + id + '(?![\\w.])\\s*[:=]?\\s*(\\S.*)$', 'i').exec(text);
+      if (!m || !/\d/.test(m[1])) return p;
+      assumptions.push(p.id + ': “' + text.trim() + '” starts with its own id, which is ignored: read as “' + m[1].trim() + '”');
+      return Object.assign({}, p, { value: m[1] });
+    }
     function val(p, unit, fallback, what) {
       var v = unit ? parseValue(p.value, unit) : null;
       if (v == null) v = parseValue(p.value);
       if (v == null || !isFinite(v)) { assumptions.push(p.id + ': ' + (p.value ? '“' + p.value + '” is not a number, ' : 'no value, ') + 'assumed ' + format(fallback, what)); return fallback; }
+      MIXED_COMMA_POINT.lastIndex = 0; MIXED_POINT_COMMA.lastIndex = 0;
+      if (MIXED_COMMA_POINT.test(String(p.value)) || MIXED_POINT_COMMA.test(String(p.value))) assumptions.push(p.id + ': “' + String(p.value).trim() + '” read as ' + format(v, what) + ' (one separator for thousands, the other for the decimal)');
+      MIXED_COMMA_POINT.lastIndex = 0; MIXED_POINT_COMMA.lastIndex = 0;
       THOUSANDS_COMMA.lastIndex = 0;
       if (THOUSANDS_COMMA.test(String(p.value))) assumptions.push(p.id + ': “' + String(p.value).trim() + '” read as ' + format(v, what) + ' (comma as thousands)');
       THOUSANDS_COMMA.lastIndex = 0;
@@ -361,6 +408,7 @@
     // a power rating written with the value ("1W 10", "10 1/2W", "250mW 1k"): watts, or null when none is readable
     function rating(p) { var w = parseValue(p.value, 'W'); return w > 0 ? w : null; }
     parts.forEach(function (p) {
+      p = withoutOwnId(p);
       var t = p.type, a, b, first = els.length;
       switch (t) {
         case 'resistor':
@@ -510,6 +558,7 @@
       for (var k = first; k < els.length; k++) els[k].type = t;
     });
     if (skipped.length) assumptions.push(skipped.join(', ') + ': unknown part' + (skipped.length > 1 ? 's' : '') + ', left out');
+    var boxWarnings = onlyThrough(skipped);
 
     // Names: a drawn name (node, terminal, rail) when the net has one, else N1, N2...
     var count = 0;
@@ -525,7 +574,7 @@
     // a GND, COM or VSS rail is a ground drawn, like the symbol (#212)
     var grounds = parts.filter(isGroundPart), hasGround = grounds.length > 0, refNet = 0;
     var src = els.filter(function (e) { return e.kind === 'V' && e.source && !e.rail; })[0] || els.filter(function (e) { return e.kind === 'I'; })[0];
-    var warnings = [];
+    var warnings = boxWarnings;
     // A ground drawn but with no DC path to any source (wired to nothing, or only to parts off the circuit) would
     // leave every net floating on the GMIN leak: measure from the - side of the first source instead, and say so.
     if (hasGround && src) {
@@ -573,6 +622,53 @@
     if (e.kind === 'Q') return bjtI(e, V[n[0]], V[n[1]], V[n[2]]);
     if (e.kind === 'M') return mosI(e, V[n[0]], V[n[1]], V[n[2]]);
     return null;
+  }
+
+  // The phasor solve (#329): every node's complex voltage at one frequency, for a circuit of linear parts (R, C, L,
+  // op-amps as their DC solve left them, linear or pinned to a rail). AC sources at `freq` drive with their amplitude at
+  // 0°; every other source is 0 at this frequency. The complex system (Ar + jAi)(xr + jxi) = b is solved as the real
+  // one [[Ar, -Ai], [Ai, Ar]] [xr; xi] = [b; 0]. Returns V as [re, im] per net, or null.
+  function phasor(net, freq) {
+    var els = net.els, N = net.nets.length - 1, ref = net.refNet, w = 2 * Math.PI * freq;
+    var branches = els.filter(function (e) { return e.kind === 'V' || e.kind === 'E'; });
+    var size = N + branches.length, i, j;
+    var Ar = [], Ai = [], b = new Array(size).fill(0);
+    for (i = 0; i < size; i++) { Ar.push(new Array(size).fill(0)); Ai.push(new Array(size).fill(0)); }
+    function row(n) { return n === 0 ? -1 : n - 1; }
+    function y(n1, n2, gr, gi) {
+      var a = row(n1), c = row(n2);
+      [[a, a, 1], [c, c, 1], [a, c, -1], [c, a, -1]].forEach(function (q) {
+        if (q[0] >= 0 && q[1] >= 0) { Ar[q[0]][q[1]] += q[2] * gr; Ai[q[0]][q[1]] += q[2] * gi; }
+      });
+    }
+    for (i = 0; i < N; i++) Ar[i][i] += GMIN;
+    els.forEach(function (e) {
+      if (e.kind === 'R') y(e.nodes[0], e.nodes[1], 1 / e.r, 0);
+      else if (e.kind === 'C') y(e.nodes[0], e.nodes[1], 0, w * e.c);
+    });
+    branches.forEach(function (e, k) {
+      var r = N + k, n = e.nodes, a = row(n[0]), c = row(n[1]);
+      if (e.kind === 'V') {
+        if (a >= 0) { Ar[a][r] += 1; Ar[r][a] += 1; }
+        if (c >= 0) { Ar[c][r] -= 1; Ar[r][c] -= 1; }
+        if (e.l) Ai[r][r] -= w * e.l;   // an inductor: V(a) − V(b) = jωL · I
+        b[r] = e.ac != null && e.freq === freq ? e.ac : 0;
+      } else {
+        var o = row(n[0]), pp = row(n[1]), m = row(n[2]);
+        if (o >= 0) { Ar[o][r] += 1; Ar[r][o] += 1; }
+        if (e.sat) { var rl = row(e.sat > 0 ? e.vp : e.vn); if (rl >= 0) Ar[r][rl] -= 1; }
+        else { if (pp >= 0) Ar[r][pp] -= OPAMP_GAIN; if (m >= 0) Ar[r][m] += OPAMP_GAIN; }
+      }
+    });
+    if (ref) { var rr = row(ref); for (j = 0; j < size; j++) { Ar[rr][j] = 0; Ai[rr][j] = 0; } Ar[rr][rr] = 1; b[rr] = 0; }
+    var A = [], bb = b.concat(new Array(size).fill(0));
+    for (i = 0; i < size; i++) A.push(Ar[i].concat(Ai[i].map(function (x) { return -x; })));
+    for (i = 0; i < size; i++) A.push(Ai[i].concat(Ar[i]));
+    var x = linsolve(A, bb);
+    if (!x) return null;
+    var V = [[0, 0]];
+    for (i = 0; i < N; i++) V.push([x[i], x[size + i]]);
+    return V;
   }
 
   // Gaussian elimination with partial pivoting; returns null when singular.
@@ -893,10 +989,65 @@
       conns.forEach(function (c) { if (wires[c.i] == null && group.indexOf(c.from) >= 0) wires[c.i] = { i: 0, from: c.from, to: c.to }; });
     });
 
-    return {
+    var result = {
       ok: true, nets: nets, pinNet: net.pinNet, pinI: pinI, parts: parts, wires: wires,
       assumptions: net.assumptions, warnings: warnings, hasGround: net.hasGround,
     };
+    // AC sources: the amplitude and phase of every node at the first source's frequency, beside the DC result (#329)
+    var acSources = net.els.filter(function (e) { return e.kind === 'V' && e.ac != null; });
+    if (acSources.length) {
+      var freq = acSources[0].freq, others = acSources.filter(function (e) { return e.freq !== freq; });
+      var nonlinear = net.els.filter(function (e) { return e.kind === 'D' || e.kind === 'Q' || e.kind === 'M'; });
+      if (nonlinear.length) {
+        net.assumptions.push('No AC result: ' + nonlinear.map(function (e) { return e.id; }).filter(function (id, k, a) { return a.indexOf(id) === k; }).join(', ') +
+          ' ' + (nonlinear.length > 1 ? 'are' : 'is') + ' not linear, and only circuits of R, C, L and op-amps are solved at the source frequency');
+      } else {
+        if (others.length) net.assumptions.push('AC sources at different frequencies: only the first, ' + acSources[0].id + ' at ' + format(freq, 'Hz') +
+          ', is solved; ' + others.map(function (e) { return e.id + ' (' + format(e.freq, 'Hz') + ')'; }).join(', ') + ' count as 0 V at that frequency');
+        var P = phasor(net, freq);
+        if (P) {
+          // a sine source's symbol has no + end: the phase reference is the end of the first source that swings, so a
+          // source wired with pin 1 to the quiet side (a battery, ground) still reads 0° where it drives
+          var s0 = acSources[0].nodes, swing = function (n) { return Math.hypot(P[n][0], P[n][1]); };
+          if (swing(s0[1]) > swing(s0[0])) P = P.map(function (z) { return [-z[0], -z[1]]; });
+          var polar = function (re, im) {
+            var amp = Math.hypot(re, im);
+            if (amp < 1e-12) return { amp: 0, phase: 0 };
+            // in (−180°, 180°]: an inverted signal reads 180°, not −180° from rounding noise; never −0
+            var ph = Math.round(Math.atan2(im, re) * 180 / Math.PI * 1e9) / 1e9;
+            if (ph <= -180 + 1e-6) ph += 360;
+            return { amp: amp, phase: ph === 0 ? 0 : ph };
+          };
+          result.ac = { freq: freq };
+          nets.forEach(function (n, k) { n.ac = polar(P[k][0], P[k][1]); });
+          net.els.forEach(function (e) {
+            var r = parts[e.id], n = e.nodes;
+            if (!r || e.part === 'b') return;
+            if (e.kind === 'E') r.ac = polar(P[n[0]][0], P[n[0]][1]);
+            else if (n.length === 2 && e.kind !== 'D') r.ac = polar(P[n[0]][0] - P[n[1]][0], P[n[0]][1] - P[n[1]][1]);
+          });
+          // An op-amp is linear only inside its supply: its DC point plus or minus its AC peak must stay between the rails
+          // (or within ±15 V when no supply pin is wired). Past that the real output clips, so the phasor numbers, which
+          // assume it never does, are not valid anywhere it reaches: the result says so and is not shown as linear.
+          var clipped = [];
+          net.els.forEach(function (e) {
+            if (e.kind !== 'E' || e.sat || !parts[e.id] || !parts[e.id].ac) return;
+            var dc = V[e.nodes[0]], amp = parts[e.id].ac.amp, top = e.vp != null ? V[e.vp] : null, bot = e.vn != null ? V[e.vn] : null;
+            var hi = top != null ? top : 15, lo = bot != null ? bot : -15;
+            if (dc + amp <= hi + 1e-6 && dc - amp >= lo - 1e-6) return;
+            clipped.push(e.id);
+            parts[e.id].ac.clipped = true;
+            parts[e.id].region = 'clips on AC';
+            warnings.push(e.id + ' clips: its AC output would swing ' + format(dc - amp, 'V') + ' to ' + format(dc + amp, 'V') + ', past ' +
+              (top != null || bot != null ? 'its supply (' + format(lo, 'V') + ' to ' + format(hi, 'V') + ')' : 'the ±15 V a real op-amp gives (no supply pins drawn)') +
+              ', so the real output is cut off at about ' + (Math.abs(hi) === Math.abs(lo) ? '±' + format(Math.abs(hi), 'V') : format(lo, 'V') + ' and ' + format(hi, 'V')) +
+              ' and the AC results are not valid');
+          });
+          if (clipped.length) { result.ac.valid = false; result.ac.clipped = clipped; }
+        }
+      }
+    }
+    return result;
   }
 
   // ---- SPICE netlist

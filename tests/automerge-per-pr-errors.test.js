@@ -17,15 +17,16 @@ const CALLS = [
   [new RegExp(`actions/runs\\?head_sha=${A}&per_page=100`), 'its check runs'],
   [new RegExp(`actions/runs\\?head_sha=${A}&per_page=1 `), 'its check runs'],
   [new RegExp(`commits/${A}/status`), 'its commit status'],
-  [/pulls\/1\/reviews/, 'its reviews'],
+  [/pulls\/1\/reviews/, 'its reviews', 'read after its summary line'],
 ];
 
-for (const [call, what] of CALLS) {
+for (const [call, what, late] of CALLS) {
   test(`#1's ${what} cannot be read (${call.source}): #1 is skipped, #2 is still looked at, exit 0 (#346)`, () => {
     const r = runStep({ prs: { 1: { labels: HIGH }, 2: { labels: LOW } }, fail: [{ call }] });
     assert.equal(r.code, 0, r.log);
     assert.match(r.log, new RegExp(`#1: could not read ${what}, skipped`), r.log);
-    assert.doesNotMatch(r.log, /#1 @ aaaaaaa/, '#1 is not judged on half its data');
+    if (!late) assert.doesNotMatch(r.log, /#1 @ aaaaaaa/, '#1 is not judged on half its data');
+    assert.doesNotMatch(r.log, /#1: (every check|branch updated|up to date|started)/, '#1 is not acted on');
     assert.match(r.log, /#2 @ bbbbbbb: 0 behind main/, r.log);
     assert.doesNotMatch(r.log, /invalid JSON|parse error/i, 'no error JSON reached jq');
   });

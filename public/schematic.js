@@ -362,6 +362,52 @@
     return out.filter(function (p, i) { return i === 0 || Math.abs(p.x - out[i - 1].x) > 0.01 || Math.abs(p.y - out[i - 1].y) > 0.01; });
   }
 
+  // A wire with an end on a box part (#363). The plain route could leave a top pin sideways or run straight through
+  // the box to a target on the far side. Here each box end first goes straight out of its pin for two units, and the
+  // two stub ends are joined by the plain route if it keeps clear of every box the wire touches; else by the other
+  // L, else around a corner of the box (widened by 3 units), the shortest clear path first. Wires between other parts
+  // are routed exactly as before.
+  var BOX_STUB = 2, BOX_MARGIN = 3;
+  function boxRect(c, margin) {
+    var m = margin || 0, xs = [], ys = [];
+    [[-4 - m, -2.5 - m], [4 + m, -2.5 - m], [-4 - m, 2.5 + m], [4 + m, 2.5 + m]].forEach(function (q) { var p = rot({ x: q[0], y: q[1] }, c.rotation); xs.push(c.x + p.x); ys.push(c.y + p.y); });
+    return { x0: Math.min.apply(null, xs), x1: Math.max.apply(null, xs), y0: Math.min.apply(null, ys), y1: Math.max.apply(null, ys) };
+  }
+  function crossesRect(p, q, r) {   // does the segment p-q run through the open inside of r?
+    var t0 = 0, t1 = 1, axes = [[p.x, q.x - p.x, r.x0, r.x1], [p.y, q.y - p.y, r.y0, r.y1]];
+    for (var k = 0; k < 2; k++) {
+      var a = axes[k][0], d = axes[k][1], lo = axes[k][2], hi = axes[k][3];
+      if (Math.abs(d) < 1e-12) { if (a <= lo + 1e-9 || a >= hi - 1e-9) return false; continue; }
+      var s = (lo - a) / d, e = (hi - a) / d;
+      if (s > e) { var t = s; s = e; e = t; }
+      t0 = Math.max(t0, s); t1 = Math.min(t1, e);
+    }
+    return t1 - t0 > 1e-9;
+  }
+  var OUTWARD = { n: { x: 0, y: -1 }, s: { x: 0, y: 1 }, e: { x: 1, y: 0 }, w: { x: -1, y: 0 } };
+  function isBoxEnd(e) { return e.comp.type === 'other' && OUTWARD[e.d]; }
+  function routeWire(a, b, via) {
+    if ((!isBoxEnd(a) && !isBoxEnd(b)) || via.some(function (p) { return p && isFinite(+p.x) && isFinite(+p.y); })) return route(a, b, via);
+    var stub = function (e) { var o = OUTWARD[e.d]; return { x: e.x + o.x * BOX_STUB, y: e.y + o.y * BOX_STUB, d: e.d }; };
+    var sa = isBoxEnd(a) ? stub(a) : a, sb = isBoxEnd(b) ? stub(b) : b;
+    var boxes = [a, b].filter(isBoxEnd).map(function (e) { return boxRect(e.comp); });
+    var clear = function (pts) { for (var i = 0; i + 1 < pts.length; i++) for (var k = 0; k < boxes.length; k++) if (crossesRect(pts[i], pts[i + 1], boxes[k])) return false; return true; };
+    var L = function (p, q, hFirst) { return Math.abs(p.x - q.x) < 0.01 || Math.abs(p.y - q.y) < 0.01 ? [p, q] : [p, hFirst ? { x: q.x, y: p.y } : { x: p.x, y: q.y }, q]; };
+    var length = function (pts) { var s = 0; for (var i = 0; i + 1 < pts.length; i++) s += Math.abs(pts[i + 1].x - pts[i].x) + Math.abs(pts[i + 1].y - pts[i].y); return s; };
+    var candidates = [route(sa, sb, []), L(sa, sb, true), L(sa, sb, false)], detours = [];
+    [a, b].filter(isBoxEnd).forEach(function (e) {
+      var r = boxRect(e.comp, BOX_MARGIN);
+      [[r.x0, r.y0], [r.x1, r.y0], [r.x0, r.y1], [r.x1, r.y1]].forEach(function (k) {
+        var corner = { x: k[0], y: k[1] };
+        [true, false].forEach(function (h1) { [true, false].forEach(function (h2) { detours.push(L(sa, corner, h1).concat(L(corner, sb, h2).slice(1))); }); });
+      });
+    });
+    detours.sort(function (p, q) { return length(p) - length(q); });
+    var mid = candidates.concat(detours).filter(clear)[0] || candidates[0];
+    var pts = (isBoxEnd(a) ? [{ x: a.x, y: a.y }] : []).concat(mid.map(function (p) { return { x: p.x, y: p.y }; }), isBoxEnd(b) ? [{ x: b.x, y: b.y }] : []);
+    return pts.filter(function (p, i) { return i === 0 || Math.abs(p.x - pts[i - 1].x) > 0.01 || Math.abs(p.y - pts[i - 1].y) > 0.01; });
+  }
+
   // ---- main
   function render(circuit, opts) {
     opts = opts || {};
@@ -433,7 +479,7 @@
         pinAt[e.key] = e;
       });
       wireEnds.push([a, b]);
-      polylines.push({ pts: route(a, b, Array.isArray(w.via) ? w.via : []), i: i });
+      polylines.push({ pts: routeWire(a, b, Array.isArray(w.via) ? w.via : []), i: i });
     });
 
     // nets: union-find over the wire endpoints

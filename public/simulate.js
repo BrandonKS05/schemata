@@ -19,7 +19,6 @@
   // A fraction ("1/2 W") is the value only when the unit asked for follows it; otherwise it is a rating written beside
   // the value ("1/4W 10k" is a 10 kΩ quarter-watt resistor) and is passed over, not read as its 1 or its 4.
   var THOUSANDS_COMMA = /(^|[^\d.,])([1-9]\d{0,2}),(\d{3})(?![\d.,])/g;
-  var VALUE_CAP = 200;
   function parseValue(text, unit) {
     if (text == null) return null;
     var s = String(text).replace(/[−–]/g, '-')
@@ -192,6 +191,15 @@
     opts.switches = ownMap(opts.switches); opts.wipers = ownMap(opts.wipers);
     var parts = drawn.parts || [], conns = drawn.connections || [];
     var assumptions = [], skipped = [];
+    // Every value is read from at most its first 200 characters, with a note when it is cut: no label is longer, and
+    // no value regex can then run long on a pasted paragraph or a run of digits or spaces (#336, #343). One place, before
+    // anything reads a value, for every part type.
+    var VALUE_CAP = 200;
+    parts = parts.map(function (p) {
+      if (!p || p.value == null || String(p.value).length <= VALUE_CAP) return p;
+      assumptions.push(p.id + ': its value is ' + String(p.value).length + ' characters long; only the first ' + VALUE_CAP + ' are read');
+      return Object.assign({}, p, { value: String(p.value).slice(0, VALUE_CAP) });
+    });
     // union-find over the pins the wires join
     var parent = Object.create(null);
     function find(k) { if (parent[k] == null) parent[k] = k; while (parent[k] !== k) { parent[k] = parent[parent[k]]; k = parent[k]; } return k; }
@@ -231,13 +239,6 @@
     function pin(p, name) { var k = p.id + '.' + name, n = net(k); pinNet[k] = n; nets[n].pins.push(k); return n; }
 
     var els = [];
-    // a value longer than any label (a pasted paragraph, a run of spaces) is read from its first 200 characters, with a
-    // note, so no reading can take long on it (#343)
-    function capped(p) {
-      if (p.value == null || String(p.value).length <= VALUE_CAP) return p;
-      assumptions.push(p.id + ': its value is ' + String(p.value).length + ' characters long; only the first ' + VALUE_CAP + ' are read');
-      return Object.assign({}, p, { value: String(p.value).slice(0, VALUE_CAP) });
-    }
     function val(p, unit, fallback, what) {
       var v = unit ? parseValue(p.value, unit) : null;
       if (v == null) v = parseValue(p.value);
@@ -347,7 +348,6 @@
     // a power rating written with the value ("1W 10", "10 1/2W", "250mW 1k"): watts, or null when none is readable
     function rating(p) { var w = parseValue(p.value, 'W'); return w > 0 ? w : null; }
     parts.forEach(function (p) {
-      p = capped(p);
       var t = p.type, a, b, first = els.length;
       switch (t) {
         case 'resistor':

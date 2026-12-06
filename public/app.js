@@ -80,7 +80,7 @@
   function bindEls() {
     ['frame', 'overlay', 'viewfinder', 'tags', 'cameraMsg', 'cameraMsgText', 'openDeskBtn', 'restartBtn', 'privacyBtn', 'dbg', 'dbgStat', 'dbgGrid', 'dbgForget', 'dbgDefaults', 'setup', 'setupCard', 'setupOutline', 'setupPoly', 'setupHint', 'setupBar', 'setupScore', 'setupUse', 'setupSkip', 'setupFlow', 'sfTitle', 'sfSkip', 'sfScan', 'sfScanStatus', 'sfScanCanvas', 'sfScanHud', 'sfPrompt', 'sfArrow', 'sfRing', 'sfLines', 'sfScanBar', 'sfScanFill', 'sfAlign', 'sfAngle', 'sfHint', 'sfMeter', 'sfMeterFill', 'sfChecks', 'sfBadge', 'sfScene', 'sfHud', 'sfMorph', 'sfStart', 'sfAnyway', 'homeBtn', 'phaseBadge', 'readCard', 'rcTitle', 'rcTime', 'rcSteps', 'rcThink', 'rcList', 'rcMini', 'rcFoot', 'fly', 'liveHint', 'liveHintText', 'liveHintBtn', 'setupBtn', 'hudStatus', 'hudMode', 'hudBar', 'hudInfo', 'hudStats', 'hudLog', 'zoomBar', 'zoomRange', 'zoomLabel', 'zoomReset',
       'settingsBtn', 'liveControls', 'frozenControls', 'shutterBtn', 'retakeBtn',
-      'resultCard', 'barTools', 'title', 'meta', 'clearBtn', 'undoBtn', 'pngBtn', 'svgBtn', 'pdfBtn', 'steadyMark', 'recentBtn', 'recentStartBtn', 'recentDialog', 'recentClose', 'recentList', 'recentEmpty', 'latexBtn', 'latexDialog', 'latexClose', 'latexAnnotations', 'latexCode', 'latexWarnings', 'latexStatus', 'latexCopy', 'simBtn', 'spiceBtn', 'simPanel', 'simControls', 'simError', 'simWarn', 'simTable', 'simAssumeBox', 'simAssume', 'editbar', 'addType', 'addBtn', 'paper', 'errorBox', 'errRetry',
+      'resultCard', 'barTools', 'title', 'meta', 'titleBlock', 'tbParts', 'tbWires', 'tbRead', 'clearBtn', 'undoBtn', 'pngBtn', 'svgBtn', 'pdfBtn', 'steadyMark', 'recentBtn', 'recentStartBtn', 'recentDialog', 'recentClose', 'recentList', 'recentEmpty', 'latexBtn', 'latexDialog', 'latexClose', 'latexAnnotations', 'latexCode', 'latexWarnings', 'latexStatus', 'latexCopy', 'simBtn', 'spiceBtn', 'simPanel', 'simControls', 'simError', 'simWarn', 'simTable', 'simAssumeBox', 'simAssume', 'editbar', 'addType', 'addBtn', 'paper', 'errorBox', 'errRetry',
       'inspector', 'inspHint', 'inspComp', 'inspWire', 'popType', 'popId', 'popValue', 'popRole', 'popRotate', 'popDelete', 'wireLabel', 'wireDelete',
       'chat', 'chatLog', 'askbar', 'askInput', 'askBtn', 'askReason', 'problems', 'toast', 'inspLabel', 'popText', 'popSize', 'labelDelete', 'descBox', 'descText', 'descRefresh', 'descInPng', 'descQa', 'descQ', 'descA'].forEach(function (id) { els[id] = document.getElementById(id); });
   }
@@ -2505,7 +2505,7 @@
     if (!opts.chat) setStale(false);   // this frame is being read, so its reticles can show as they arrive
     if (careful) liveStart(shot, inkSnap());   // from now on, everything the read does is drawn as it happens
     state.incoming.held = {};
-    els.meta.textContent = opts.chat ? 'Thinking…' : 'Looking at the drawing…';
+    metaProgress(opts.chat ? 'Thinking…' : 'Looking at the drawing…');
     hudLog(opts.chat ? '▶ asked <i>' + escapeHtml(opts.chat.slice(0, 40)) + '</i>' : '▶ analyzing frame <i>' + shot.width + '×' + shot.height + '</i>');
     renderPaper();
     var ctrl = new AbortController(), timer = setTimeout(function () { ctrl.abort(); }, opts.chat ? 240000 : careful ? 180000 : 120000), keepMeta = false;
@@ -2541,7 +2541,7 @@
           setTags(inc.components.concat(comps().filter(function (k) { return !inc.at[k.id]; })), shot, ghost);
         }
         var n = inc.components.filter(function (x) { return !isNet(x); }).length;
-        els.meta.textContent = (opts.chat ? 'Changing the schematic' : 'Reading') + ' · ' + n + ' part' + (n === 1 ? '' : 's') + ' so far';
+        metaProgress((opts.chat ? 'Changing the schematic' : 'Reading') + ' · ' + n + ' part' + (n === 1 ? '' : 's') + ' so far');
         renderHud();
         renderPaper();
       }
@@ -2564,7 +2564,7 @@
         var r = last.result, circuit = r.circuit || {}, list = Array.isArray(circuit.components) ? circuit.components : [];
         if (opts.thumb) LV.scanned = opts.thumb;
         if (!list.length) {
-          if (opts.live) { if (careful) { liveFail('No circuit in this picture', 'The model found no circuit inside the box. Put a drawing under the camera and hold it still.'); GATE.blocked = GATE.held || GATE.box; release(); } hudLog('– nothing read in this frame'); if (!comps().length) { els.meta.textContent = 'No circuit in view yet'; keepMeta = true; } return; }
+          if (opts.live) { if (careful) { liveFail('No circuit in this picture', 'The model found no circuit inside the box. Put a drawing under the camera and hold it still.'); GATE.blocked = GATE.held || GATE.box; release(); } hudLog('– nothing read in this frame'); if (!comps().length) { metaProgress('No circuit in view yet'); keepMeta = true; } return; }
           throw new Error((r.summary && r.kind === 'unclear' ? r.summary + ' ' : '') + 'No circuit could be read from this frame. Lay the paper flat under the camera, zoom in on the drawing and try again.');
         }
         var cutRead = CutOff.read(last);   // a read cut off keeps its whole parts and wires, with a note in the header (#258)
@@ -2580,7 +2580,7 @@
             // the line reaches that part in the picture, and each wire once both of its ends are there.
             try {
               REVEAL = { ids: {} }; els.paper.classList.add('tracing'); revealApply();
-              setPhase('trace'); inkStart(shot, circuit, snapS); renderBadge(); els.meta.textContent = 'Tracing the wires';
+              setPhase('trace'); inkStart(shot, circuit, snapS); renderBadge(); metaProgress('Tracing the wires');
             } catch (e) { revealEnd(); inkStop(); setPhase('locked'); throw e; }   // never a hidden schematic
             return inkFinish().then(function () {
               if (PHASE.now === 'trace') inkShowAll();
@@ -2606,7 +2606,7 @@
         if (careful) { liveFail('The read failed', msg); if (state.hold) release(); }
         hudLog('✗ ' + escapeHtml(msg.slice(0, 60)), 'bad');
         if (opts.chat) { if (turn) { turn.a = msg; turn.error = true; turn.pending = false; renderChat(); } }
-        else if (opts.live) { LV.failedAt = Date.now(); els.meta.textContent = 'Last read failed: ' + msg; keepMeta = true; }
+        else if (opts.live) { LV.failedAt = Date.now(); metaProgress('Last read failed: ' + msg); keepMeta = true; }
         else showError(msg, err && err.code);
         // only a refused key (bad_key) or a missing one (no_key) opens Settings, from the server's code, not from the wording
         if (desktop && err && (err.code === 'bad_key' || err.code === 'no_key')) { setLive(false); openSettings('Add your Anthropic API key to read circuits.'); }
@@ -2776,18 +2776,26 @@
     els.askbar.hidden = v.hidden; els.askInput.disabled = v.disabled; els.askBtn.disabled = v.disabled;
     els.askReason.textContent = v.reason; els.askReason.hidden = !v.reason;
   }
+  // the title strip (#315) while a drawing is being read, or with none: the line says so, and the cells hold no counts from an
+  // earlier drawing; renderMeta fills them again once there is a circuit
+  function metaProgress(text) {
+    els.meta.textContent = text;
+    els.tbParts.textContent = '–'; els.tbWires.textContent = '–'; els.tbRead.textContent = '–';
+    els.titleBlock.setAttribute('aria-label', (state.title || 'Schematic') + ' · ' + text);
+  }
   function renderMeta() {
     renderAskBar();
     if (desktop && !state.frozen) els.chat.hidden = !comps().length;   // the ask bar sits under the schematic once there is one
-    if (!state.circuit || !comps().length) { els.meta.textContent = state.live ? 'Nothing read yet' : 'Live reading is paused'; return; }
+    if (!state.circuit || !comps().length) { metaProgress(state.live ? 'Nothing read yet' : 'Live reading is paused'); return; }
     var n = comps().filter(function (c) { return !isNet(c); }).length;
     var unsure = comps().filter(function (c) { return c.unclear; }).length;   // parts the model could not read for sure: a click goes to the next
     var readAgo = TimeAgo.ago(Date.now(), state.readAt);   // "" when there is no reading time: then no "read …" at all
-    // public/states.js: "1 part · 1 wire · read 2 min ago"; the "to check" button goes before " · editing", as it always has
-    var html = escapeHtml(States.metaLine({ parts: n, wires: wires().length, readAgo: readAgo })) +
-      (unsure ? ' · <button class="to-check" type="button" title="Show the next part to check">' + unsure + ' to check</button>' : '') +
-      (state.frozen ? ' · editing' : '') +
-      (state.readCut ? '<br><span class="cut-note">' + escapeHtml(state.readCut) + '</span>' : '');
+    // public/states.js's "1 part · 1 wire · read 2 min ago" is the strip's name for screen readers; the strip's cells say the counts and the time; the line under the title only what they don't (#315)
+    els.tbParts.textContent = String(n); els.tbWires.textContent = String(wires().length); els.tbRead.textContent = readAgo || '–';
+    els.titleBlock.setAttribute('aria-label', (state.title || 'Schematic') + ' · ' + States.metaLine({ parts: n, wires: wires().length, readAgo: readAgo }));
+    var html = [unsure ? '<button class="to-check" type="button" title="Show the next part to check">' + unsure + ' to check</button>' : '',
+      state.frozen ? 'editing' : ''].filter(Boolean).join(' · ') +
+      (state.readCut ? '<span class="cut-note">' + escapeHtml(state.readCut) + '</span>' : '');
     if (els.meta.innerHTML !== html) els.meta.innerHTML = html;   // unchanged, the button stays put under the pointer
     checksFollow();
   }
@@ -3296,9 +3304,10 @@
 
   function renderPaper() {
     var d = null, shown = shownCircuit(), inc = state.incoming, now = performance.now();
-    if (shown && shown.components.length) { try { d = Schematic.render(shown); } catch (e) { d = null; } }
+    if (shown && shown.components.length) { try { d = Schematic.render(shown, { screen: true }); } catch (e) { d = null; } }   // the sheet's drawing: grid, no backing rect (#315)
     state.drawn = d;
     els.title.textContent = state.title || 'Schematic';
+    els.title.title = state.title || 'Schematic';   // the strip ends a long title in an ellipsis; the whole of it here
     if (d) els.paper.innerHTML = d.svg;
     if (d) {   // hovering a part on the schematic shows its readout
       var gs = {}; $$('g.comp', els.paper).forEach(function (g) { gs[g.getAttribute('data-id')] = g; });
@@ -3555,7 +3564,7 @@
   function unitsPerPx() {
     var svg = $('svg', els.paper); if (!svg) return 0.1;
     var vb = svg.viewBox.baseVal, box = svg.getBoundingClientRect();
-    return (vb.width / 10) / Math.max(1, box.width);
+    return Math.max(vb.width / Math.max(1, box.width), vb.height / Math.max(1, box.height)) / 10;   // the sheet letterboxes it (meet): the larger ratio is the drawn scale
   }
 
   function initEditor() {
@@ -3717,6 +3726,12 @@
     var t = vmax > 0 ? Math.max(-1, Math.min(1, v / vmax)) : 0, g = [138, 133, 128], to = t >= 0 ? [46, 158, 82] : [217, 74, 61], a = Math.abs(t);
     return 'rgb(' + g.map(function (c, i) { return Math.round(c + (to[i] - c) * a); }).join(',') + ')';
   }
+  // the voltage tags' text (#315): the same scale, between the darker --v-*-text colours, so every tag is 4.5:1 or better on
+  // --paper in both themes (the sheet is light in dark mode too); the wires keep voltColor
+  function voltTextColor(v, vmax) {
+    var t = vmax > 0 ? Math.max(-1, Math.min(1, v / vmax)) : 0, g = [98, 94, 89], to = t >= 0 ? [31, 110, 57] : [178, 58, 46], a = Math.abs(t);
+    return 'rgb(' + g.map(function (c, i) { return Math.round(c + (to[i] - c) * a); }).join(',') + ')';
+  }
   function svgEl(tag, attrs, text) {
     var el = document.createElementNS('http://www.w3.org/2000/svg', tag);
     for (var k in attrs) el.setAttribute(k, attrs[k]);
@@ -3780,7 +3795,7 @@
         }
         if (best) {
           tagged[ni] = true;
-          layer.appendChild(svgEl('text', { 'class': 'sim-v', x: (best.x + (best.h ? 0 : 1)) * 10, y: (best.y + (best.h ? -1.1 : 0.5)) * 10, 'text-anchor': best.h ? 'middle' : 'start', fill: voltColor(net.v, vmax) }, fmt(net.v, 'V')));
+          layer.appendChild(svgEl('text', { 'class': 'sim-v', x: (best.x + (best.h ? 0 : 1)) * 10, y: (best.y + (best.h ? -1.1 : 0.5)) * 10, 'text-anchor': best.h ? 'middle' : 'start', fill: voltTextColor(net.v, vmax) }, fmt(net.v, 'V')));
         }
       }
     });

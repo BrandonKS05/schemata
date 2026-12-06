@@ -136,9 +136,12 @@ function reviewCommit(reviews) {
   const last = auto[auto.length - 1];
   return last && verdictOf(last.body) === 'CLEAN' ? String(last.commit_id || '') : '';
 }
-// A commit GitHub made for the gate's update-branch call: authored by github-actions[bot], committed by web-flow, a merge.
-const gateMerge = (c) => c && c.author && c.author.login === 'github-actions[bot]' && c.committer && c.committer.login === 'web-flow' &&
-  Array.isArray(c.parents) && c.parents.length === 2;
+// A commit GitHub made for the gate's update-branch call: authored by github-actions[bot], committed by web-flow, a
+// merge, and signed by GitHub (verified). The logins alone prove nothing: GitHub reads them from the commit's emails,
+// which a push can set to anything, and such a commit's second parent could bring in an owner's side branch that the
+// first-parent walk never visits. GitHub signs the merges its API makes; a push it did not make is unsigned (#332).
+const gateMerge = (c) => c && c.verified === true && c.author && c.author.login === 'github-actions[bot]' &&
+  c.committer && c.committer.login === 'web-flow' && Array.isArray(c.parents) && c.parents.length === 2;
 //   reviewGate({labels, head, reviews, compare}) -> {review: ok|none|stale, why, commit}
 //   compare: the compare API from the reviewed commit to the head ({status, total_commits, commits}), or null
 // risk:low (or no risk label) is always ok. risk:high needs a CLEAN review, a head that contains the reviewed commit,
@@ -163,7 +166,8 @@ function reviewGate({ labels = [], head = '', reviews = [], compare = null } = {
     if (!c || i > commits.length) return { review: 'stale', why: `the branch's history does not lead back to ${short}, the commit the CLEAN review saw` };
     if (!gateMerge(c)) {
       const who = (c.author && c.author.login) || 'an unknown author';
-      return { review: 'stale', commit: c.sha, why: `commit ${String(c.sha).slice(0, 7)} by ${who} came after the CLEAN review of ${short}` };
+      const unsigned = c.verified !== true && c.author && c.author.login === 'github-actions[bot]' ? ', not signed by GitHub' : '';
+      return { review: 'stale', commit: c.sha, why: `commit ${String(c.sha).slice(0, 7)} by ${who}${unsigned} came after the CLEAN review of ${short}` };
     }
     cur = c.parents[0] && c.parents[0].sha;
   }

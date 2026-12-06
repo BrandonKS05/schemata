@@ -16,7 +16,8 @@ name: Automerge
 #   - risk:high only: the newest automated review on it (posted as schemata-red[bot]; anyone else's does not count)
 #     says "Verdict: CLEAN", its head contains the commit that review saw, and every commit since on the branch's own
 #     line (first parents back to it; main's commits come in through second parents) is one of this workflow's own
-#     update-branch merges (authored by github-actions[bot], committed by web-flow). An owner's push
+#     update-branch merges: authored by github-actions[bot], committed by web-flow, and signed by GitHub (a push can
+#     claim those names, but not GitHub's signature, #332). An owner's push
 #     after the review, such as a conflict refresh, waits for a new review (#320). Such a pull request is not updated
 #     either, and it does not hold the queue;
 #   - it is up to date with main: its head contains main's tip (compare API, behind_by 0), so its checks ran against the
@@ -165,12 +166,12 @@ jobs:
             # saw but this workflow's own update-branch merges (#320). Two calls: the reviews, and one compare.
             rv='{"review":"ok"}'
             if jq -e '[.labels[].name] | index("risk:high")' <<<"$pr" >/dev/null; then
-              reviews=$(gh api "repos/$GH_REPO/pulls/$n/reviews?per_page=100")
+              reviews=$(gh api --paginate "repos/$GH_REPO/pulls/$n/reviews?per_page=100" | jq -s 'add // []')   # every page: the newest is last
               rc=$(node scripts/automerge-plan.js review-commit <<<"$reviews")
               cmp=null
               if [ -n "$rc" ]; then
                 cmp=$(gh api "repos/$GH_REPO/compare/$rc...$sha" | jq -c '{status, total_commits,
-                  commits: [.commits[] | {sha, author: {login: .author.login}, committer: {login: .committer.login}, parents: [.parents[] | {sha}]}]}') || cmp=null
+                  commits: [.commits[] | {sha, verified: .commit.verification.verified, author: {login: .author.login}, committer: {login: .committer.login}, parents: [.parents[] | {sha}]}]}') || cmp=null
               fi
               rv=$(jq -n --argjson labels "$(jq -c '[.labels[].name]' <<<"$pr")" --argjson reviews "$reviews" --argjson compare "${cmp:-null}" \
                 --arg head "$sha" '{labels: $labels, head: $head, reviews: $reviews, compare: $compare}' | node scripts/automerge-plan.js review)

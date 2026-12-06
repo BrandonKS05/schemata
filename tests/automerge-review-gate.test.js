@@ -20,7 +20,7 @@ const review = (id, user, commit, verdict, at) => ({ id, user: { login: user }, 
 // The compare API lists every commit the head has and the reviewed commit lacks, main's own commits included (they come
 // in through each merge of main). Only the branch's own line counts: first parents from the head back to the reviewed
 // commit. Seen live on #298 and #282, where main's commits showed up after the CLEAN review.
-const botMerge = (sha, first, second = 'main-tip') => ({ sha, author: { login: 'github-actions[bot]' }, committer: { login: 'web-flow' }, parents: [{ sha: first }, { sha: second }] });
+const botMerge = (sha, first, second = 'main-tip') => ({ sha, verified: true, author: { login: 'github-actions[bot]' }, committer: { login: 'web-flow' }, parents: [{ sha: first }, { sha: second }] });
 const ownerCommit = (sha, first) => ({ sha, author: { login: 'schemata-green[bot]' }, committer: { login: 'schemata-green[bot]' }, parents: [{ sha: first }] });
 const ownerMerge = (sha, first, second = 'main-tip') => ({ sha, author: { login: 'schemata-green[bot]' }, committer: { login: 'schemata-green[bot]' }, parents: [{ sha: first }, { sha: second }] });
 const mainCommit = (sha, first) => ({ sha, author: { login: 'schemata-yellow[bot]' }, committer: { login: 'web-flow' }, parents: [{ sha: first }] });
@@ -112,12 +112,12 @@ test('the workflow: for risk:high only, at most two calls (reviews, compare), an
   const s = am();
   const loop = s.slice(s.indexOf('# 1. look at every labelled pull request'), s.indexOf('# 2. merge'));
   assert.match(loop, /index\("risk:high"\)/);
-  assert.match(loop, /pulls\/\$n\/reviews\?per_page=100/);
+  assert.match(loop, /pulls\/\$n\/reviews\?per_page=100/);   // every page since #332 round 1
   assert.match(loop, /automerge-plan\.js review-commit/);
   assert.match(loop, /compare\/\$\w+\.\.\.\$sha/);
   assert.match(loop, /automerge-plan\.js review\b/);
   assert.equal((loop.match(/gh api [^\n]*pulls\/\$n\/reviews/g) || []).length, 1);
-  assert.match(loop, /review: \$\w+|\{review: |\+ \$rv|review/);
+  assert.match(loop, /review: \$rv\.review/, 'the verdict goes into the record pick reads');
   assert.match(s.split('\non:')[0], /Verdict: CLEAN/, 'the header says so');
 });
 

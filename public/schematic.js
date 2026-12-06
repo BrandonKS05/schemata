@@ -323,7 +323,8 @@
         if (r === 90) return drawText(c.x - 4.4, c.y - 0.8, id, Object.assign({}, idStyle, end)) + drawText(c.x - 4.4, c.y + 2.4, val, Object.assign({}, valStyle, end));
         return drawText(c.x + 4.4, c.y - 0.8, id, Object.assign({}, idStyle, start)) + drawText(c.x + 4.4, c.y + 2.4, val, Object.assign({}, valStyle, start));
       case 'other':
-        return vertical ? drawText(c.x + 4.4, c.y + 0.8, val, Object.assign({}, valStyle, start)) : drawText(c.x, c.y + 5.2, val, valStyle);
+        // standing on end, its pins leave both sides: the value sits in the corner above them, clear of their wires (#363)
+        return vertical ? drawText(c.x + 4.4, c.y - 4, val, Object.assign({}, valStyle, start)) : drawText(c.x, c.y + 5.2, val, valStyle);
       case 'led':
         // The light arrows sit top-right at rotation 0, so keep the text away from them.
         if (vertical) return drawText(c.x + 6.6, c.y - 0.8, id, Object.assign({}, idStyle, start)) + drawText(c.x + 6.6, c.y + 2.4, val, Object.assign({}, valStyle, start));
@@ -356,6 +357,8 @@
       case 'led':
         if (vertical) return { x1: c.x + 6.6, y1: c.y - 3.5, x2: c.x + 6.6 + w, y2: c.y + 3 };
         return c.rotation === 180 ? { x1: c.x - w / 2, y1: c.y - 8.5, x2: c.x + w / 2, y2: c.y + 6 } : { x1: c.x - w / 2, y1: c.y - 6, x2: c.x + w / 2, y2: c.y + 9 };
+      case 'other':
+        return vertical ? { x1: c.x - 6, y1: c.y - 6, x2: Math.max(c.x + 6, c.x + 4.4 + w), y2: c.y + 6 } : { x1: Math.min(c.x - 6, c.x - w / 2), y1: c.y - 6, x2: Math.max(c.x + 6, c.x + w / 2), y2: c.y + 6 };
       default:
         return vertical ? { x1: c.x + 4.4, y1: c.y - 3.5, x2: c.x + 4.4 + w, y2: c.y + 3 } : { x1: c.x - w / 2, y1: c.y - 6, x2: c.x + w / 2, y2: c.y + 6 };
     }
@@ -387,6 +390,114 @@
       out.push(hFirst ? { x: q.x, y: p.y } : { x: p.x, y: q.y }, q);
     }
     return out.filter(function (p, i) { return i === 0 || Math.abs(p.x - out[i - 1].x) > 0.01 || Math.abs(p.y - out[i - 1].y) > 0.01; });
+  }
+
+  // A wire with an end on a box part (#363). The plain route could leave a top pin sideways or run straight through
+  // the box to a target on the far side. Here each box end first goes straight out of its pin for two units, and the
+  // two stub ends are joined by the plain route if it keeps clear of every box the wire touches; else by the other L;
+  // else around a corner of the box. The box an end must keep clear of is the body with its pin leads out to the pin
+  // tips, so no route runs along a lead. A detour takes its own lane around the box, the first 3 units past the pin
+  // tips (one past the stub ends) and each later detour around the same box one unit further out, in wire order, so
+  // two nets never share a line. A route never doubles back on itself. Wires between other parts are routed exactly
+  // as before.
+  var BOX_STUB = 2, BOX_LANE = 3, BOX_CLEAR = 1;
+  function boxRect(c, margin) {   // the body and pin leads, out to the pin tips, widened by margin; in drawing coordinates
+    var m = margin || 0, pins = pinsOf(c) || {}, hx = 4, hy = 2.5;
+    Object.keys(pins).forEach(function (n) { hx = Math.max(hx, Math.abs(pins[n].x)); hy = Math.max(hy, Math.abs(pins[n].y)); });
+    var xs = [], ys = [];
+    [[-hx - m, -hy - m], [hx + m, -hy - m], [-hx - m, hy + m], [hx + m, hy + m]].forEach(function (q) { var p = rot({ x: q[0], y: q[1] }, c.rotation); xs.push(c.x + p.x); ys.push(c.y + p.y); });
+    return { x0: Math.min.apply(null, xs), x1: Math.max.apply(null, xs), y0: Math.min.apply(null, ys), y1: Math.max.apply(null, ys) };
+  }
+  // the box's value text (labelsFor: under the box, or beside it when the box stands on end), a unit around it
+  function valueRect(c) {
+    var v = String(c.value || '');
+    if (!v) return null;
+    var w = v.length * 1.4, vertical = c.rotation === 90 || c.rotation === 270;
+    return vertical ? { x0: c.x + 4.4 - 0.5, x1: c.x + 4.4 + w + 1, y0: c.y - 5.8 - 0.5, y1: c.y - 3.4 + 0.3 } : { x0: c.x - w / 2 - 1, x1: c.x + w / 2 + 1, y0: c.y + 3.4 - 1, y1: c.y + 5.8 + 1 };
+  }
+  function bodyRect(c) {   // the box body alone
+    var xs = [], ys = [];
+    [[-4, -2.5], [4, -2.5], [-4, 2.5], [4, 2.5]].forEach(function (q) { var p = rot({ x: q[0], y: q[1] }, c.rotation); xs.push(c.x + p.x); ys.push(c.y + p.y); });
+    return { x0: Math.min.apply(null, xs), x1: Math.max.apply(null, xs), y0: Math.min.apply(null, ys), y1: Math.max.apply(null, ys) };
+  }
+  function crossesRect(p, q, r) {   // does the segment p-q run through the open inside of r?
+    var t0 = 0, t1 = 1, axes = [[p.x, q.x - p.x, r.x0, r.x1], [p.y, q.y - p.y, r.y0, r.y1]];
+    for (var k = 0; k < 2; k++) {
+      var a = axes[k][0], d = axes[k][1], lo = axes[k][2], hi = axes[k][3];
+      if (Math.abs(d) < 1e-12) { if (a <= lo + 1e-9 || a >= hi - 1e-9) return false; continue; }
+      var s = (lo - a) / d, e = (hi - a) / d;
+      if (s > e) { var t = s; s = e; e = t; }
+      t0 = Math.max(t0, s); t1 = Math.min(t1, e);
+    }
+    return t1 - t0 > 1e-9;
+  }
+  // points with repeats and straight-through middles dropped; a point where the line turns back on itself is dropped too
+  function simplify(pts) {
+    var out = [];
+    pts.forEach(function (p) {
+      var last = out[out.length - 1];
+      if (last && Math.abs(p.x - last.x) < 0.01 && Math.abs(p.y - last.y) < 0.01) return;
+      while (out.length >= 2) {
+        var a = out[out.length - 2], b = out[out.length - 1];
+        if ((Math.abs(a.x - b.x) < 0.01 && Math.abs(b.x - p.x) < 0.01) || (Math.abs(a.y - b.y) < 0.01 && Math.abs(b.y - p.y) < 0.01)) out.pop(); else break;
+      }
+      out.push(p);
+    });
+    return out;
+  }
+  // does the line ever go back along the way it came (two collinear legs in opposite directions)?
+  function reverses(pts) {
+    for (var i = 0; i + 2 < pts.length; i++) {
+      var d1x = pts[i + 1].x - pts[i].x, d1y = pts[i + 1].y - pts[i].y, d2x = pts[i + 2].x - pts[i + 1].x, d2y = pts[i + 2].y - pts[i + 1].y;
+      if (Math.abs(d1x * d2y - d1y * d2x) < 1e-9 && d1x * d2x + d1y * d2y < -1e-9) return true;
+    }
+    return false;
+  }
+  var OUTWARD = { n: { x: 0, y: -1 }, s: { x: 0, y: 1 }, e: { x: 1, y: 0 }, w: { x: -1, y: 0 } };
+  function isBoxEnd(e) { return e.comp.type === 'other' && OUTWARD[e.d]; }
+  // lanes: one table per drawing, box id -> detours taken around it so far
+  function routeWire(a, b, via, lanes) {
+    if ((!isBoxEnd(a) && !isBoxEnd(b)) || via.some(function (p) { return p && isFinite(+p.x) && isFinite(+p.y); })) return route(a, b, via);
+    var stub = function (e) { var o = OUTWARD[e.d]; return { x: e.x + o.x * BOX_STUB, y: e.y + o.y * BOX_STUB, d: e.d }; };
+    var sa = isBoxEnd(a) ? stub(a) : a, sb = isBoxEnd(b) ? stub(b) : b, ends = [a, b].filter(isBoxEnd);
+    var whole = function (mid) {
+      return simplify((isBoxEnd(a) ? [{ x: a.x, y: a.y }] : []).concat(mid.map(function (p) { return { x: p.x, y: p.y }; }), isBoxEnd(b) ? [{ x: b.x, y: b.y }] : []));
+    };
+    // a box end's own first leg starts at its pin tip: it must go straight out at least the stub, and is not checked
+    // against the boxes, which it starts inside
+    var outward = function (e, p, q) { var o = OUTWARD[e.d]; return (q.x - p.x) * o.x + (q.y - p.y) * o.y >= BOX_STUB - 1e-9 && Math.abs((q.x - p.x) * o.y - (q.y - p.y) * o.x) < 1e-9; };
+    var ok = function (pts, rects) {
+      if (pts.length < 2 || reverses(pts)) return false;
+      if ((isBoxEnd(a) && !outward(a, pts[0], pts[1])) || (isBoxEnd(b) && !outward(b, pts[pts.length - 1], pts[pts.length - 2]))) return false;
+      var from = isBoxEnd(a) ? 1 : 0, to = pts.length - 1 - (isBoxEnd(b) ? 1 : 0);
+      for (var i = from; i < to; i++) for (var k = 0; k < rects.length; k++) if (crossesRect(pts[i], pts[i + 1], rects[k])) return false;
+      return true;
+    };
+    var L = function (p, q, hFirst) { return Math.abs(p.x - q.x) < 0.01 || Math.abs(p.y - q.y) < 0.01 ? [p, q] : [p, hFirst ? { x: q.x, y: p.y } : { x: p.x, y: q.y }, q]; };
+    var length = function (pts) { var s = 0; for (var i = 0; i + 1 < pts.length; i++) s += Math.abs(pts[i + 1].x - pts[i].x) + Math.abs(pts[i + 1].y - pts[i].y); return s; };
+    var direct = [route(sa, sb, []), L(sa, sb, true), L(sa, sb, false)].map(whole);
+    // around a corner of one of its boxes, on that box's next free lane
+    var detours = [];
+    ends.forEach(function (e) {
+      var id = e.comp.id, lane = (lanes && lanes[id]) || 0, r = boxRect(e.comp, BOX_LANE + lane);
+      [[r.x0, r.y0], [r.x1, r.y0], [r.x0, r.y1], [r.x1, r.y1]].forEach(function (k) {
+        var corner = { x: k[0], y: k[1] };
+        [true, false].forEach(function (h1) { [true, false].forEach(function (h2) { detours.push({ id: id, pts: whole(L(sa, corner, h1).concat(L(corner, sb, h2).slice(1))) }); }); });
+      });
+    });
+    detours.sort(function (p, q) { return length(p.pts) - length(q.pts); });
+    // clear of the pin tips and a unit around them; when the other part stands that close (its pin on a box's pin tip),
+    // clear of the box bodies only
+    var tiers = [ends.map(function (e) { return boxRect(e.comp, BOX_CLEAR); }).concat(ends.map(function (e) { return valueRect(e.comp); }).filter(Boolean)),
+      ends.map(function (e) { return bodyRect(e.comp); })];
+    for (var t = 0; t < tiers.length; t++) {
+      for (var i = 0; i < direct.length; i++) if (ok(direct[i], tiers[t])) return direct[i];
+      for (var j = 0; j < detours.length; j++) if (ok(detours[j].pts, tiers[t])) {
+        if (lanes) lanes[detours[j].id] = (lanes[detours[j].id] || 0) + 1;
+        return detours[j].pts;
+      }
+    }
+    return direct[0];
   }
 
   // ---- main
@@ -441,7 +552,7 @@
       return { comp: comp, pin: pin, key: comp.id + '.' + pin, x: comp.x + r.x, y: comp.y + r.y, d: rotDir(local.d, comp.rotation) };
     }
 
-    var polylines = [], wireEnds = [], joined = {};
+    var polylines = [], wireEnds = [], joined = {}, lanes = Object.create(null);   // lanes: detours around each box (#363)
     wires.forEach(function (w, i) {
       var a = endpoint(w && w.from), b = endpoint(w && w.to);
       if (!a || !b) {
@@ -460,7 +571,7 @@
         pinAt[e.key] = e;
       });
       wireEnds.push([a, b]);
-      polylines.push({ pts: route(a, b, Array.isArray(w.via) ? w.via : []), i: i });
+      polylines.push({ pts: routeWire(a, b, Array.isArray(w.via) ? w.via : [], lanes), i: i });
     });
 
     // nets: union-find over the wire endpoints

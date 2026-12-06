@@ -270,9 +270,6 @@ main { max-width: 1400px; margin: 0 auto; padding: 16px 18px 0; display: grid; g
 .toggle-btn[aria-pressed="true"] .lamp, .lamp.on { background: var(--accent); box-shadow: 0 0 0 3px var(--accent-wash); }
 
 /* schematic panel */
-.result-h { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; padding: 12px 14px; border-bottom: 1px solid var(--line); }
-.result-t { min-width: 0; }
-.result-h h2 { margin: 0; font-size: 14px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .meta { color: var(--muted); font-size: 12px; margin-top: 2px; }
 /* menus: Export (SVG, PDF, LaTeX, SPICE) and the bar's ⋯ at 800px and less; they float (§2 "Menus") */
 .menu { position: relative; display: inline-flex; }
@@ -299,9 +296,23 @@ main { max-width: 1400px; margin: 0 auto; padding: 16px 18px 0; display: grid; g
 .editbar label { display: flex; align-items: center; gap: 6px; color: var(--muted); }
 .editbar select, .insp-tools select, .insp-tools input { background: var(--bg); border: 1px solid var(--line2); border-radius: 7px; padding: 5px 8px; color: var(--text); font-size: 12.5px; }
 .editbar-hint { color: var(--muted); margin-left: auto; }
-.paper-wrap { padding: 12px; }
-.paper { background: var(--paper); border-radius: 8px; padding: 8px; overflow: auto; max-height: 64vh; min-height: 220px; display: grid; }
-.paper svg { display: block; width: 100%; height: auto; max-height: 60vh; user-select: none; -webkit-user-select: none; touch-action: none; }
+.paper-wrap { margin: var(--s3); background: var(--paper); border-radius: var(--r-sheet); box-shadow: var(--shadow-sheet); overflow: hidden; display: grid; grid-template-rows: minmax(0, 1fr) auto; height: calc(100vh - var(--chrome-h) - var(--sat, 0px) - 108px); min-height: 380px; }   /* the window under the bar, less the edit bar and margins */
+.paper { background: var(--paper); border-radius: 8px; padding: 8px; overflow: hidden; min-height: 220px; display: grid; }
+.paper svg { display: block; width: 100%; height: 100%; max-height: none; user-select: none; -webkit-user-select: none; touch-action: none; }
+/* the sheet (#315): the drawing fills its cell, letterboxed (meet), the grid under it; the title strip along the foot */
+.paper-wrap > .paper { border-radius: 0; padding: 0; min-height: 0; grid-template-rows: minmax(0, 1fr); }
+.paper svg [fill="#fff"] { fill: var(--paper); }   /* symbol interiors: the sheet's colour, on screen only (exports have no such CSS) */
+.paper .paper-grid-minor { fill: none; stroke: var(--grid-minor); stroke-width: 1; vector-effect: non-scaling-stroke; }
+.paper .paper-grid-major { fill: none; stroke: var(--grid-major); stroke-width: 1; vector-effect: non-scaling-stroke; }
+.titleblock { display: grid; grid-template-columns: minmax(0, 1fr) repeat(4, auto); border-top: 1px solid var(--grid-major); color: var(--paper-ink); font-size: var(--fs-12); }
+.titleblock > div { padding: 6px var(--s3); min-width: 0; display: grid; align-content: center; gap: 1px; }
+.titleblock > div + div { border-left: 1px solid var(--grid-major); min-width: 72px; }
+.titleblock small { font-size: 10px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; color: var(--paper-ink-2); }
+.titleblock h2 { margin: 0; font-size: var(--fs-15); font-weight: 700; color: var(--paper-ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.titleblock .v { font-family: var(--font-mono); font-size: var(--fs-12); white-space: nowrap; }
+.titleblock .meta { color: var(--paper-ink-2); font-size: var(--fs-12); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.titleblock .meta:empty { display: none; }
+.titleblock .meta .cut-note { display: block; }   /* its own line, as the <br> gave it before */
 .paper .empty { color: var(--paper-ink-2); text-align: center; align-self: center; font-size: 13px; }
 /* The empty drawing area: a small drawing in the set-up scene's lines (a laptop, its view, and the sheet in front),
    one line saying why it's empty, and the one action that helps. The paper is white in both themes. */
@@ -315,6 +326,7 @@ main { max-width: 1400px; margin: 0 auto; padding: 16px 18px 0; display: grid; g
 .paper.editable polyline.wire-hit { cursor: pointer; }
 .paper g.comp.sel line, .paper g.comp.sel path, .paper g.comp.sel polyline, .paper g.comp.sel circle, .paper g.comp.sel rect:not(.hit) { stroke: var(--accent-ink) !important; }
 .paper g.comp.sel polygon { fill: var(--accent-ink) !important; stroke: var(--accent-ink) !important; }
+.paper g.comp.sel rect.hit { fill: var(--accent-wash); stroke: var(--accent-ink); stroke-width: 1.2; stroke-dasharray: 4 4; vector-effect: non-scaling-stroke; }   /* #315 */
 .paper g.comp.sel circle[fill] { fill: var(--accent-ink) !important; }
 .paper g.lbl.sel text { fill: var(--accent-ink) !important; }
 .paper polyline.wire.sel { stroke: var(--accent-ink) !important; stroke-width: 3.2 !important; }
@@ -382,8 +394,8 @@ main { max-width: 1400px; margin: 0 auto; padding: 16px 18px 0; display: grid; g
 
 /* simulation overlay and panel */
 .paper.simulating polyline.wire { stroke-width: 3; transition: stroke .25s; }
-.paper .sim-flow { fill: none; stroke: var(--accent-ink); stroke-opacity: .7; stroke-width: 7; stroke-linecap: round; stroke-dasharray: 0 16; pointer-events: none; animation: sim-flow linear infinite; }
-@keyframes sim-flow { to { stroke-dashoffset: -32; } }
+.paper .sim-flow { fill: none; stroke: var(--accent-ink); stroke-opacity: .7; stroke-width: 4; stroke-linecap: round; stroke-dasharray: 0 28; pointer-events: none; animation: sim-flow linear infinite; }
+@keyframes sim-flow { to { stroke-dashoffset: -28; } }
 @media (prefers-reduced-motion: reduce) { .paper .sim-flow { animation: none; } }
 .paper .sim-v { font: 600 22px var(--font-mono); paint-order: stroke; stroke: var(--paper); stroke-width: 5px; stroke-linejoin: round; pointer-events: none; }
 .sim { margin: 0 12px 12px; padding: 10px 12px; border: 1px solid var(--line2); border-radius: 8px; background: var(--panel2); font-size: 12.5px; }
@@ -775,6 +787,7 @@ main.phase-trace .phase-badge, main.phase-trace .vf-zoom { display: none !import
 .paper g.comp.ref-hl { filter: drop-shadow(0 0 3px rgba(var(--accent-rgb),.55)); }
 .to-check { font: inherit; color: var(--warn-text); background: rgba(240,164,67,.12); border: 1px solid rgba(240,164,67,.4); border-radius: 999px; padding: 0 7px; cursor: pointer; }
 .to-check:hover { background: rgba(240,164,67,.24); }
+.titleblock .to-check { color: var(--paper-ink); }   /* on the sheet, which is light in both themes: dark mode's light amber text would fade */
 /* a crowded picture: the parts reached earlier show only their name and value */
 .tag.brief .lab .role { display: none; }
 
@@ -788,4 +801,7 @@ main.phase-trace .phase-badge, main.phase-trace .vf-zoom { display: none !import
   #moreMenu { display: inline-flex; }
   .topbar { padding-left: var(--s4); }
   .brand { margin-right: 0; }
+}
+@media (max-width: 1279px) {
+  .titleblock .opt { display: none; }   /* the sheet's title strip keeps Title, Read and Sheet (#315) */
 }

@@ -315,14 +315,27 @@
     // and inductors read their unit, so "C3 100n" was never misread and is left alone.
     function designatorFirst(p) {
       if (!/^(resistor|potentiometer)$/.test(p.type)) return p;
-      var text = String(p.value), m = /^\s*([A-Za-z]{1,3}\d+)(?![\w.])\s*[:=]?\s*([\d.].*)$/.exec(text);
-      // only when what follows reads as a value: a number with an optional multiplier or unit ("10k", "2k2", "4.7 kΩ").
-      // A tolerance or rating ("R47 5%", "R10 1/4W") leaves the token as the RKM value, as before (review of #365)
-      if (m && !/^(?:\d+(?:\.\d+)?|\.\d+)(?:meg\d*|[kmgunpµr]\d*)?\s*(?:Ω|Ω|ohms?)?(?=$|[\s,;])/i.test(m[2])) m = null;
+      var text = String(p.value), m = /^\s*([A-Za-z]{1,3})(\d+)(?![\w.])\s*[:=]?\s*(\S.*)$/.exec(text);
+      // after the designator, the first word that reads as a value: a number with an optional exponent, multiplier or unit
+      // ("10k", "2k2", "1e3", "4.7kΩ"; "10K/1%" with its tolerance). Ratings and tolerances before it ("0.5W", "5%", "1/4W")
+      // are passed over (#376). With only those, or nothing, after it, the token is the RKM value (review of #365)
+      var VALUE = /^(?:\d+(?:\.\d+)?|\.\d+)(?:e[+-]?\d+)?(?:meg\d*|[kmgunpµr]\d*)?(?:Ω|Ω|ohms?)?$/i;
+      var RATING = /^(?:[\d.]+(?:\/[\d.]+)?\s*(?:w|watts?|v|volts?)|[\d.]+\s*%|±[\d.]+%?)$/i;
+      var found = null, what = '';
       if (m) {
-        var other = parts.some(function (q) { return q && q !== p && q.id != null && String(q.id).toLowerCase() === m[1].toLowerCase(); });
-        assumptions.push(p.id + ': “' + text.trim() + '” starts with ' + m[1] + (other ? ', another part’s name' : ', a part name') + ', which is ignored: read as “' + m[2].trim() + '”');
-        return Object.assign({}, p, { value: m[2] });
+        var words = m[3].split(/[\s,;]+/);
+        for (var i = 0; i < words.length && found == null; i++) {
+          var word = words[i].replace(/\/[\d.]+\s*%$/, '');
+          if (VALUE.test(word)) { found = word; what = m[1] + m[2]; }
+          // "R10 k": a bare multiplier takes the designator's number, the letters before it the designator (#376)
+          else if (i === 0 && /^(?:k|meg|m)$/i.test(word) && m[1].toLowerCase() === 'r') { found = m[2] + word; what = m[1] + m[2]; }
+          else if (!RATING.test(word)) break;
+        }
+      }
+      if (found != null) {
+        var other = parts.some(function (q) { return q && q !== p && q.id != null && String(q.id).toLowerCase() === what.toLowerCase(); });
+        assumptions.push(p.id + ': “' + text.trim() + '” starts with ' + what + (other ? ', another part’s name' : ', a part name') + ', which is ignored: read as “' + found + '”');
+        return Object.assign({}, p, { value: found });
       }
       var rkm = /^\s*[Rr](\d+)(?![\w.])\s*(?:Ω|Ω|ohms?)?(?:\s+\S.*)?$/i.exec(text);
       if (!rkm) return p;

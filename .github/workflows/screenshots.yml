@@ -5,6 +5,8 @@ name: Screenshots
 # dark in headless Chromium (tests/helpers/browser.js). The PNGs and manifest.json are uploaded as the "screenshots"
 # artifact, kept 7 days. A page error in any state fails the job (the shots are uploaded anyway, to see it).
 # Read-only: it runs our own scripts after npm ci, with no token and no write permission.
+# Automerge waits for it on pull requests that touch these paths, wakes when it finishes, and dispatches it on a branch
+# whose checks never ran (#380).
 
 on:
   pull_request:
@@ -12,12 +14,14 @@ on:
       - 'public/**'
       - 'scripts/screenshots.js'
       - 'tests/fixtures/desk-page.jpg'
+  workflow_dispatch:   # Automerge starts it on a branch it updated (a GITHUB_TOKEN push starts nothing) and on main after a merge
 
 permissions:
   contents: read
 
 concurrency:
-  group: ${{ github.workflow }}-${{ format('{0}:{1}', github.event.pull_request.head.repo.full_name, github.head_ref) }}
+  # as in Tests: a pull request's run and a dispatched one on the same branch share it; a fork's branch never shares ours
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && format('{0}:{1}', github.event.pull_request.head.repo.full_name, github.head_ref) || format('{0}:{1}', github.repository, github.ref_name) }}
   cancel-in-progress: true
 
 jobs:

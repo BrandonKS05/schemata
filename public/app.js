@@ -3337,13 +3337,16 @@
   function renderPaper() {
     var d = null, shown = shownCircuit(), inc = state.incoming, now = performance.now();
     // a new box pin named while wiring is drawn on the box at once, where its target is (#345): a wire from it to itself
-    // gives the box the pin and draws no wire
-    var pend = state.wiring && state.wiring.extra && state.wiring.extra.length ? state.wiring.extra : null;
-    if (shown && shown.components.length) { try { d = Schematic.render(pend ? Object.assign({}, shown, { wires: (shown.wires || []).concat(pend) }) : shown, { screen: true }); } catch (e) { d = null; } }   // the sheet's drawing: grid, no backing rect (#315)
+    // gives the box the pin and draws no wire. Only the sheet's picture has it: d (problems, the simulator, state.drawn)
+    // is rendered from the drawing alone, so the placeholder never reaches anything but the pixels
+    var pend = state.wiring && state.wiring.extra && state.wiring.extra.length ? state.wiring.extra : null, pic = null;
+    var screen = function (c) { try { return Schematic.render(c, { screen: true }); } catch (e) { return null; } };   // the sheet's drawing: grid, no backing rect (#315)
+    if (shown && shown.components.length) d = screen(shown);
+    if (d && pend) pic = screen(Object.assign({}, shown, { wires: (shown.wires || []).concat(pend) }));
     state.drawn = d;
     els.title.textContent = state.title || 'Schematic';
     els.title.title = state.title || 'Schematic';   // the strip ends a long title in an ellipsis; the whole of it here
-    if (d) els.paper.innerHTML = d.svg;
+    if (d) els.paper.innerHTML = (pic || d).svg;
     if (d) {   // hovering a part on the schematic shows its readout
       var gs = {}; $$('g.comp', els.paper).forEach(function (g) { gs[g.getAttribute('data-id')] = g; });
       shown.components.forEach(function (c) { var g = gs[c.id]; if (!g) return; var t = document.createElementNS('http://www.w3.org/2000/svg', 'title'); t.textContent = c.id + ' · ' + typeLabel(c.type) + (c.value ? ' · ' + c.value : '') + (c.role ? '\n' + c.role : ''); g.insertBefore(t, g.firstChild); });

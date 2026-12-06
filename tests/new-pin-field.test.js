@@ -34,6 +34,12 @@ test('it shows while wiring with a box part, and a name with a dot or a space is
   assert.match(u, /if \(\/\[\.\\s\]\/\.test\(name\)\)/);
   assert.match(u, /state\.wiring\.extra\.push\(\{ from: key, to: key, via: \[\] \}\)/);   // a self-loop: the box gets the pin, no wire is drawn
   assert.match(body('renderPaper'), /concat\(pend\)/, 'the sheet draws the pending pin, so targets and stubs agree');
+  // review focus: the placeholder is in the picture only, never in the render that problems, the simulator and state.drawn read
+  const rp = body('renderPaper');
+  assert.match(rp, /d = screen\(shown\);/, 'd comes from the drawing alone');
+  assert.match(rp, /els\.paper\.innerHTML = \(pic \|\| d\)\.svg/, 'only the pixels come from the render with the placeholder');
+  assert.doesNotMatch(app.replace(/function renderPaper[\s\S]*?\n  \}\n/, '').replace(/function pickerWires[^\n]*/, '').replace(/function useNewPin[\s\S]*?\n  \}\n/, ''), /wiring\.extra/,
+    'nothing else (save, export, SPICE, undo, the wire count) reads the pending pins');
   assert.match(u, /WK = WireKeys\.create\(wiringPins\(\)\); WK\.start\(\); if \(first\) WK\.pick\(first\);/, 'the walk keeps the first end');
   assert.match(body('pickerWires'), /wires\(\)\.concat\(state\.wiring\.extra\)/);
   assert.match(app, /els\.newPin\.addEventListener\('submit', function \(e\) \{ e\.preventDefault\(\); useNewPin\(\); \}\)/);

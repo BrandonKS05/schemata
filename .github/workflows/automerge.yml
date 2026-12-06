@@ -13,6 +13,12 @@ name: Automerge
 #     fetched (every page), and the newest run of each workflow on it (this workflow's own aside) is completed with
 #     success or skipped (#289); and the commit's combined status (statuses from outside Actions) is success, or it has
 #     none. scripts/automerge-plan.js judge decides: green, pending, red, or unrun (a check with no run that ran);
+#   - risk:high only: the newest automated review on it (posted as schemata-red[bot]; anyone else's does not count)
+#     says "Verdict: CLEAN", its head contains the commit that review saw, and every commit since on the branch's own
+#     line (first parents back to it; main's commits come in through second parents) is one of this workflow's own
+#     update-branch merges (authored by github-actions[bot], committed by web-flow). An owner's push
+#     after the review, such as a conflict refresh, waits for a new review (#320). Such a pull request is not updated
+#     either, and it does not hold the queue;
 #   - it is up to date with main: its head contains main's tip (compare API, behind_by 0), so its checks ran against the
 #     main it merges into (#267).
 # Just before merging it checks the label, draft state, head commit and freshness again, and the merge names the commit it
@@ -155,8 +161,24 @@ jobs:
               '{files: $files, runs: $runs, listed: $listed, status: $status}' | node scripts/automerge-plan.js judge)
             echo "#$n @ ${sha:0:7}: ${behind:-?} behind main ($fresh), checks $(jq -r .checks <<<"$judged"), mergeable $m; commit status $(jq -r '"\(.state) \(.total)"' <<<"$status")"
             node scripts/automerge-plan.js newest <<<"$mine" | jq -r '.[] | "  \(.name): \(.status) \(.conclusion // "")\(if .never_started then " (never ran)" else "" end)"'
+            # risk:high: the newest automated review (schemata-red[bot]) says CLEAN, and nothing landed after the commit it
+            # saw but this workflow's own update-branch merges (#320). Two calls: the reviews, and one compare.
+            rv='{"review":"ok"}'
+            if jq -e '[.labels[].name] | index("risk:high")' <<<"$pr" >/dev/null; then
+              reviews=$(gh api "repos/$GH_REPO/pulls/$n/reviews?per_page=100")
+              rc=$(node scripts/automerge-plan.js review-commit <<<"$reviews")
+              cmp=null
+              if [ -n "$rc" ]; then
+                cmp=$(gh api "repos/$GH_REPO/compare/$rc...$sha" | jq -c '{status, total_commits,
+                  commits: [.commits[] | {sha, author: {login: .author.login}, committer: {login: .committer.login}, parents: [.parents[] | {sha}]}]}') || cmp=null
+              fi
+              rv=$(jq -n --argjson labels "$(jq -c '[.labels[].name]' <<<"$pr")" --argjson reviews "$reviews" --argjson compare "${cmp:-null}" \
+                --arg head "$sha" '{labels: $labels, head: $head, reviews: $reviews, compare: $compare}' | node scripts/automerge-plan.js review)
+              if [ "$(jq -r .review <<<"$rv")" != ok ]; then echo "#$n: risk:high, $(jq -r .why <<<"$rv"); not merged or updated until a new CLEAN review"; fi
+            fi
             recs=$(jq --argjson n "$n" --arg sha "$sha" --arg ref "$(jq -r .head.ref <<<"$pr")" --arg fresh "$fresh" --arg m "$m" \
-              --argjson files "$flist" --argjson j "$judged" '. + [{n: $n, sha: $sha, ref: $ref, fresh: $fresh, mergeable: $m, files: $files} + $j]' <<<"$recs")
+              --argjson files "$flist" --argjson j "$judged" --argjson rv "$rv" \
+              '. + [{n: $n, sha: $sha, ref: $ref, fresh: $fresh, mergeable: $m, files: $files, review: $rv.review} + $j]' <<<"$recs")
           done
 
           # 2. merge the oldest up-to-date one whose checks are green
@@ -259,9 +281,16 @@ jobs:
             # the newest run of any status: one queued or running supersedes an older red one
             # only this repository's main: a push or a dispatch whose head repository is this one. `gh run list --branch
             # main` would also list a fork's pull request runs from a branch it calls main (#319).
-            last=$(gh api "repos/$GH_REPO/actions/workflows/$w/runs?branch=main&per_page=50" | jq -c --arg repo "$GH_REPO" \
-              '[.workflow_runs[] | select(.head_repository.full_name == $repo and (.event == "push" or .event == "workflow_dispatch"))][0]
-               // empty | {name, headSha: .head_sha, url: .html_url, event, status, conclusion}')
+            # page by page (newest first), up to 500 runs, until one of ours turns up (#320)
+            last=""
+            for page in 1 2 3 4 5; do
+              got=$(gh api "repos/$GH_REPO/actions/workflows/$w/runs?branch=main&per_page=100&page=$page")
+              last=$(jq -c --arg repo "$GH_REPO" \
+                '[.workflow_runs[] | select(.head_repository.full_name == $repo and (.event == "push" or .event == "workflow_dispatch"))][0]
+                 // empty | {name, headSha: .head_sha, url: .html_url, event, status, conclusion}' <<<"$got")
+              [ -n "$last" ] && break
+              [ "$(jq '.workflow_runs | length' <<<"$got")" -lt 100 ] && break
+            done
             [ -z "$last" ] && { echo "$w: no run on main"; continue; }
             status=$(jq -r .status <<<"$last"); conclusion=$(jq -r '.conclusion // ""' <<<"$last")
             echo "$w: newest run on main $(jq -r '.headSha[0:7]' <<<"$last") is $status $conclusion"

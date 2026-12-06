@@ -385,6 +385,24 @@
       byId[id.toLowerCase()] = c;
       list.push(c);
     });
+    // A coordinate far outside the drawing (x = 1e9) shrank every other part to nothing and broke the LaTeX export (TeX
+    // stops at 16384 pt). A part outside -100..2000 is pulled in just past the edge of the rest of the drawing on that side,
+    // each further one a little further out so they don't land on each other, and one problems line names them (#357).
+    var LO = -100, HI = 2000, inRange = function (v) { return v >= LO && v <= HI; };
+    var near = list.filter(function (c) { return inRange(c.x) && inRange(c.y); });
+    var far = list.filter(function (c) { return !inRange(c.x) || !inRange(c.y); });
+    if (far.length) {
+      var bx0 = near.length ? Math.min.apply(null, near.map(function (c) { return c.x; })) : 50, bx1 = near.length ? Math.max.apply(null, near.map(function (c) { return c.x; })) : 50;
+      var by0 = near.length ? Math.min.apply(null, near.map(function (c) { return c.y; })) : 50, by1 = near.length ? Math.max.apply(null, near.map(function (c) { return c.y; })) : 50;
+      var pull = function (v, lo, hi, k) {
+        if (inRange(v)) return v;
+        var step = 20 + Math.min(k, 6) * 12;   // at most 92 past the edge
+        return Math.max(LO, Math.min(HI, v < LO ? lo - step : hi + step));
+      };
+      far.forEach(function (c, k) { c.x = pull(c.x, bx0, bx1, k); c.y = pull(c.y, by0, by1, k); });
+      problems.push('moved ' + far.map(function (c) { return c.id; }).join(', ') + ' next to the rest of the drawing: ' +
+        (far.length > 1 ? 'their positions were' : 'its position was') + ' far outside the page (beyond ' + LO + '…' + HI + ')');
+    }
 
     var used = Object.create(null);      // id -> { pin: true }
     var counts = Object.create(null);    // "id.pin" -> wire ends

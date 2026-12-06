@@ -17,14 +17,16 @@
     var parts = (result && result.parts) || {}, warnings = (result && result.warnings) || [], fmt = fmtOf();
     return (Array.isArray(components) ? components : []).filter(function (c) { return c && parts[c.id]; }).map(function (c) {
       var p = parts[c.id];
+      // an AC result (#329): the part's peak volts and phase at the source frequency, beside its DC numbers
+      var ac = p.ac ? 'V_peak ' + fmt(p.ac.amp, 'V') + ' / ' + (Math.round(p.ac.phase * 10) / 10).toFixed(1).replace('-', '−') + '°' : '';
       var hot = warnings.some(function (w) { return typeof w === 'string' && w.indexOf(c.id + ' ') === 0; });
       if (p.open) return { id: c.id, v: 'open', i: '0 A', p: '', hot: hot, note: '' };
       var power = p.kind === 'E' ? '' : fmt(p.p, 'W');
       if (p.lines) {
-        var note = p.lines.concat(p.region ? [p.region] : []).join(' · ');
+        var note = p.lines.concat(p.region ? [p.region] : [], ac ? [ac] : []).join(' · ');
         return { id: c.id, v: '', i: '', p: power, hot: hot, note: note };
       }
-      return { id: c.id, v: fmt(p.v, 'V'), i: fmt(Math.abs(p.i), 'A'), p: power, hot: hot, note: '' };
+      return { id: c.id, v: fmt(p.v, 'V'), i: fmt(Math.abs(p.i), 'A'), p: power, hot: hot, note: ac };
     });
   }
   // emptyNote(components, result) -> a short line for the Simulate panel when there is nothing worth a table (#228), else

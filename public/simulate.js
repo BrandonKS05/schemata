@@ -540,6 +540,53 @@
     return null;
   }
 
+  // The phasor solve (#329): every node's complex voltage at one frequency, for a circuit of linear parts (R, C, L,
+  // op-amps as their DC solve left them, linear or pinned to a rail). AC sources at `freq` drive with their amplitude at
+  // 0°; every other source is 0 at this frequency. The complex system (Ar + jAi)(xr + jxi) = b is solved as the real
+  // one [[Ar, -Ai], [Ai, Ar]] [xr; xi] = [b; 0]. Returns V as [re, im] per net, or null.
+  function phasor(net, freq) {
+    var els = net.els, N = net.nets.length - 1, ref = net.refNet, w = 2 * Math.PI * freq;
+    var branches = els.filter(function (e) { return e.kind === 'V' || e.kind === 'E'; });
+    var size = N + branches.length, i, j;
+    var Ar = [], Ai = [], b = new Array(size).fill(0);
+    for (i = 0; i < size; i++) { Ar.push(new Array(size).fill(0)); Ai.push(new Array(size).fill(0)); }
+    function row(n) { return n === 0 ? -1 : n - 1; }
+    function y(n1, n2, gr, gi) {
+      var a = row(n1), c = row(n2);
+      [[a, a, 1], [c, c, 1], [a, c, -1], [c, a, -1]].forEach(function (q) {
+        if (q[0] >= 0 && q[1] >= 0) { Ar[q[0]][q[1]] += q[2] * gr; Ai[q[0]][q[1]] += q[2] * gi; }
+      });
+    }
+    for (i = 0; i < N; i++) Ar[i][i] += GMIN;
+    els.forEach(function (e) {
+      if (e.kind === 'R') y(e.nodes[0], e.nodes[1], 1 / e.r, 0);
+      else if (e.kind === 'C') y(e.nodes[0], e.nodes[1], 0, w * e.c);
+    });
+    branches.forEach(function (e, k) {
+      var r = N + k, n = e.nodes, a = row(n[0]), c = row(n[1]);
+      if (e.kind === 'V') {
+        if (a >= 0) { Ar[a][r] += 1; Ar[r][a] += 1; }
+        if (c >= 0) { Ar[c][r] -= 1; Ar[r][c] -= 1; }
+        if (e.l) Ai[r][r] -= w * e.l;   // an inductor: V(a) − V(b) = jωL · I
+        b[r] = e.ac != null && e.freq === freq ? e.ac : 0;
+      } else {
+        var o = row(n[0]), pp = row(n[1]), m = row(n[2]);
+        if (o >= 0) { Ar[o][r] += 1; Ar[r][o] += 1; }
+        if (e.sat) { var rl = row(e.sat > 0 ? e.vp : e.vn); if (rl >= 0) Ar[r][rl] -= 1; }
+        else { if (pp >= 0) Ar[r][pp] -= OPAMP_GAIN; if (m >= 0) Ar[r][m] += OPAMP_GAIN; }
+      }
+    });
+    if (ref) { var rr = row(ref); for (j = 0; j < size; j++) { Ar[rr][j] = 0; Ai[rr][j] = 0; } Ar[rr][rr] = 1; b[rr] = 0; }
+    var A = [], bb = b.concat(new Array(size).fill(0));
+    for (i = 0; i < size; i++) A.push(Ar[i].concat(Ai[i].map(function (x) { return -x; })));
+    for (i = 0; i < size; i++) A.push(Ai[i].concat(Ar[i]));
+    var x = linsolve(A, bb);
+    if (!x) return null;
+    var V = [[0, 0]];
+    for (i = 0; i < N; i++) V.push([x[i], x[size + i]]);
+    return V;
+  }
+
   // Gaussian elimination with partial pivoting; returns null when singular.
   function linsolve(A, b) {
     var n = b.length, i, j, k;
@@ -838,10 +885,43 @@
       conns.forEach(function (c) { if (wires[c.i] == null && group.indexOf(c.from) >= 0) wires[c.i] = { i: 0, from: c.from, to: c.to }; });
     });
 
-    return {
+    var result = {
       ok: true, nets: nets, pinNet: net.pinNet, pinI: pinI, parts: parts, wires: wires,
       assumptions: net.assumptions, warnings: warnings, hasGround: net.hasGround,
     };
+    // AC sources: the amplitude and phase of every node at the first source's frequency, beside the DC result (#329)
+    var acSources = net.els.filter(function (e) { return e.kind === 'V' && e.ac != null; });
+    if (acSources.length) {
+      var freq = acSources[0].freq, others = acSources.filter(function (e) { return e.freq !== freq; });
+      var nonlinear = net.els.filter(function (e) { return e.kind === 'D' || e.kind === 'Q' || e.kind === 'M'; });
+      if (nonlinear.length) {
+        net.assumptions.push('No AC result: ' + nonlinear.map(function (e) { return e.id; }).filter(function (id, k, a) { return a.indexOf(id) === k; }).join(', ') +
+          ' ' + (nonlinear.length > 1 ? 'are' : 'is') + ' not linear, and only circuits of R, C, L and op-amps are solved at the source frequency');
+      } else {
+        if (others.length) net.assumptions.push('AC sources at different frequencies: only the first, ' + acSources[0].id + ' at ' + format(freq, 'Hz') +
+          ', is solved; ' + others.map(function (e) { return e.id + ' (' + format(e.freq, 'Hz') + ')'; }).join(', ') + ' count as 0 V at that frequency');
+        var P = phasor(net, freq);
+        if (P) {
+          // a sine source's symbol has no + end: the phase reference is the end of the first source that swings, so a
+          // source wired with pin 1 to the quiet side (a battery, ground) still reads 0° where it drives
+          var s0 = acSources[0].nodes, swing = function (n) { return Math.hypot(P[n][0], P[n][1]); };
+          if (swing(s0[1]) > swing(s0[0])) P = P.map(function (z) { return [-z[0], -z[1]]; });
+          var polar = function (re, im) {
+            var amp = Math.hypot(re, im);
+            return amp < 1e-12 ? { amp: 0, phase: 0 } : { amp: amp, phase: Math.atan2(im, re) * 180 / Math.PI };
+          };
+          result.ac = { freq: freq };
+          nets.forEach(function (n, k) { n.ac = polar(P[k][0], P[k][1]); });
+          net.els.forEach(function (e) {
+            var r = parts[e.id], n = e.nodes;
+            if (!r || e.part === 'b') return;
+            if (e.kind === 'E') r.ac = polar(P[n[0]][0], P[n[0]][1]);
+            else if (n.length === 2 && e.kind !== 'D') r.ac = polar(P[n[0]][0] - P[n[1]][0], P[n[0]][1] - P[n[1]][1]);
+          });
+        }
+      }
+    }
+    return result;
   }
 
   // ---- SPICE netlist

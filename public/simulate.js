@@ -928,7 +928,11 @@
           if (swing(s0[1]) > swing(s0[0])) P = P.map(function (z) { return [-z[0], -z[1]]; });
           var polar = function (re, im) {
             var amp = Math.hypot(re, im);
-            return amp < 1e-12 ? { amp: 0, phase: 0 } : { amp: amp, phase: Math.atan2(im, re) * 180 / Math.PI };
+            if (amp < 1e-12) return { amp: 0, phase: 0 };
+            // in (−180°, 180°]: an inverted signal reads 180°, not −180° from rounding noise; never −0
+            var ph = Math.round(Math.atan2(im, re) * 180 / Math.PI * 1e9) / 1e9;
+            if (ph <= -180 + 1e-6) ph += 360;
+            return { amp: amp, phase: ph === 0 ? 0 : ph };
           };
           result.ac = { freq: freq };
           nets.forEach(function (n, k) { n.ac = polar(P[k][0], P[k][1]); });
@@ -938,6 +942,24 @@
             if (e.kind === 'E') r.ac = polar(P[n[0]][0], P[n[0]][1]);
             else if (n.length === 2 && e.kind !== 'D') r.ac = polar(P[n[0]][0] - P[n[1]][0], P[n[0]][1] - P[n[1]][1]);
           });
+          // An op-amp is linear only inside its supply: its DC point plus or minus its AC peak must stay between the rails
+          // (or within ±15 V when no supply pin is wired). Past that the real output clips, so the phasor numbers, which
+          // assume it never does, are not valid anywhere it reaches: the result says so and is not shown as linear.
+          var clipped = [];
+          net.els.forEach(function (e) {
+            if (e.kind !== 'E' || e.sat || !parts[e.id] || !parts[e.id].ac) return;
+            var dc = V[e.nodes[0]], amp = parts[e.id].ac.amp, top = e.vp != null ? V[e.vp] : null, bot = e.vn != null ? V[e.vn] : null;
+            var hi = top != null ? top : 15, lo = bot != null ? bot : -15;
+            if (dc + amp <= hi + 1e-6 && dc - amp >= lo - 1e-6) return;
+            clipped.push(e.id);
+            parts[e.id].ac.clipped = true;
+            parts[e.id].region = 'clips on AC';
+            warnings.push(e.id + ' clips: its AC output would swing ' + format(dc - amp, 'V') + ' to ' + format(dc + amp, 'V') + ', past ' +
+              (top != null || bot != null ? 'its supply (' + format(lo, 'V') + ' to ' + format(hi, 'V') + ')' : 'the ±15 V a real op-amp gives (no supply pins drawn)') +
+              ', so the real output is cut off at about ' + (Math.abs(hi) === Math.abs(lo) ? '±' + format(Math.abs(hi), 'V') : format(lo, 'V') + ' and ' + format(hi, 'V')) +
+              ' and the AC results are not valid');
+          });
+          if (clipped.length) { result.ac.valid = false; result.ac.clipped = clipped; }
         }
       }
     }

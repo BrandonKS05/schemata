@@ -96,6 +96,9 @@ test('the title strip: Title (with #meta), Parts, Wires, Read, Sheet; a group, n
   assert.match(app, /els\.title\.title = /, 'the full title in title=""');
   assert.match(app, /els\.titleBlock\.setAttribute\('aria-label', /, 'the summary on the group');
   assert.match(css, /\.titleblock[^{]*\{[^}]*border-top:\s*1px solid var\(--grid-major\)/);
+  // the "N to check" button inside the group: a real, named button (its text), reachable by Tab
+  assert.match(app, /'<button class="to-check" type="button" title="Show the next part to check">' \+ unsure \+ ' to check<\/button>'/);
+  assert.doesNotMatch(css, /\.to-check\s*\{[^}]*(display:\s*none|visibility:\s*hidden)/);
   assert.match(css, /@media \(max-width: 1279px\)\s*\{[^@]*\.titleblock \.opt\s*\{\s*display:\s*none/);
 });
 

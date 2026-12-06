@@ -9,7 +9,7 @@ const Anthropic = require('@anthropic-ai/sdk');
 const { RESULT_SCHEMA, CIRCUIT_SCHEMA, FIRST_READ_SCHEMA, DESCRIBE_SCHEMA, CHAT_SCHEMA } = require('../lib/schema');
 const { SYSTEM_PROMPT, userPrompt } = require('../lib/prompt');
 const { cleanComponent } = require('../lib/values');
-const { normalize, extractJson, parseImage, readBody, asArray, asString, normComponent, isWire, isObject } = require('../lib/normalize');
+const { normalize, extractJson, parseImage, readBody, asArray, asString, normComponent, isWire, readWire, isObject } = require('../lib/normalize');
 // what a reply to the notes or the conversation says when max_tokens cut it off (#245)
 const CUT_OFF = 'The answer was cut off. Ask for a shorter one.';
 
@@ -303,7 +303,7 @@ module.exports = async (req, res) => {
     if (!taps.components) return;
     // the same entry rules as normalize(), so the live preview never gets what the final result would drop
     for (const c of taps.components.feed(delta)) { const k = normComponent(c); if (k) emit({ type: 'component', component: k }); }
-    for (const w of taps.wires.feed(delta)) if (isWire(w)) emit({ type: 'wire', wire: w });
+    for (const w of taps.wires.feed(delta)) { const k = readWire(w); if (k) emit({ type: 'wire', wire: k }); }
     for (const l of taps.labels.feed(delta)) if (isObject(l)) emit({ type: 'label', label: l });
   };
   const request = (withSchema) => {

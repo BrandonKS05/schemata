@@ -66,6 +66,15 @@ test('the Markdown: groups in order, each line the title and (#N), Other last, a
   assert.match(md, /since v1\.2\.0/);
 });
 
+test('an issue reference at the end of a title is dropped: each line ends with the pull request alone (#367)', () => {
+  const { draft } = notes();
+  const md = draft([pr(253, 'Plain, coded API error messages (#244)', ['core']), pr(332, 'Automerge: a current CLEAN review (#320) (#321)', ['infra']),
+    pr(340, 'Keep (#12) in the middle', ['ui'])], { since: 'v1.2.0' });
+  assert.match(md, /^- Plain, coded API error messages \(#253\)$/m);
+  assert.match(md, /^- Automerge: a current CLEAN review \(#332\)$/m);
+  assert.match(md, /^- Keep \(#12\) in the middle \(#340\)$/m, 'only trailing references go');
+});
+
 test('an empty group is not printed; nothing to list says so (#367)', () => {
   const { draft } = notes();
   const md = draft([pr(500, 'Camera: focus ring', ['ui'])], { since: 'v1.2.0' });

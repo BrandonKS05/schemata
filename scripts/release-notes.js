@@ -15,6 +15,8 @@ const GROUPS = [...AREAS.map(([, g]) => g), OTHER];
 
 const names = (p) => (p.labels || []).map((l) => (typeof l === 'string' ? l : l.name));
 const paths = (p) => (p.files || []).map((f) => (typeof f === 'string' ? f : f.path));
+// A squash-merge title often ends with its issue's number, "(#244)": the line ends with the pull request's alone.
+const bare = (title) => String(title).replace(/(\s*\(#\d+\))+\s*$/, '');
 const onlyTestsOrDocs = (p) => { const f = paths(p); return f.length > 0 && f.every((x) => /^(tests|docs)\//.test(x)); };
 
 // A revert: a title starting "Revert", naming the pull request it undoes by "#N" (title or body) or by its quoted title.
@@ -53,7 +55,7 @@ function draft(prs, { since, to } = {}) {
   for (const g of GROUPS) {
     const rows = listed.filter((x) => x.group === g).sort((a, b) => a.number - b.number);
     if (!rows.length) continue;
-    out.push(`## ${g}`, '', ...rows.map((x) => `- ${x.title} (#${x.number})`), '');
+    out.push(`## ${g}`, '', ...rows.map((x) => `- ${bare(x.title)} (#${x.number})`), '');
   }
   const left = c.filter((x) => x.left);
   if (left.length) {

@@ -13,31 +13,28 @@ const tap = (key) => { assert.ok(analyze.__test && analyze.__test.JsonArrayTap, 
 const part = (i) => ({ id: 'R' + i, type: 'resistor', value: '1k', x: i, y: 5, rotation: 0, notes: 'a note, with ] and } and "quotes" \\ ', role: 'closes the loop } then ] ends' });
 const scan = (n) => JSON.stringify({ kind: 'schematic', circuit: { components: Array.from({ length: n }, (_, i) => part(i)), wires: [{ from: 'R1.1', to: 'R2.1', via: [] }], labels: [{ text: 'Vin [x]', x: 1, y: 2 }] } });
 
-// Timing: warm up, then the median of several runs, against 4x the real limit by default and the real limit with SCHEMATA_PERF=1.
-const STRICT = process.env.SCHEMATA_PERF === '1';
+// Timing: the shared load-corrected check (tests/helpers/perf.js, #340): 2 s on the machine the limit was set on, timed
+// against a reference workload so a busy machine does not fail it; 2x by default, the plain wall-clock median with
+// SCHEMATA_PERF=1. A reader that rescans (main's old one took minutes) is still stopped: feeding gives up after 30 s.
+const { budget, elapsed } = require('./helpers/perf');
 const feedAll = (text, size, deadlineMs) => {
-  const t = tap('components'), t0 = Date.now(); let n = 0;
+  const t = tap('components'), since = elapsed(); let n = 0;
   for (let i = 0; i < text.length; i += size) {
     n += t.feed(text.slice(i, i + size)).length;
-    if ((i / size) % 2048 === 0 && Date.now() - t0 > deadlineMs) return { n, ms: Date.now() - t0, aborted: true };
+    if ((i / size) % 2048 === 0 && since() > deadlineMs) return { n, aborted: true };
   }
-  return { n, ms: Date.now() - t0, aborted: false };
+  return { n, aborted: false };
 };
 
-test('1 MB of scan JSON fed one byte at a time takes under 2 s (median of 5 runs; 8 s unless SCHEMATA_PERF=1)', () => {
+test('1 MB of scan JSON fed one byte at a time takes under 2 s (median of 5 runs, load-corrected; 2x unless SCHEMATA_PERF=1)', () => {
   const text = scan(9000);
   assert.ok(text.length > 1e6 - 1e5, 'about 1 MB: ' + text.length);
-  const budget = STRICT ? 2000 : 8000, mode = STRICT ? 'strict' : 'default', times = [];
   feedAll(text.slice(0, 50000), 1, 1e9);   // warm-up
-  for (let run = 0; run < 5; run++) {
-    const r = feedAll(text, 1, budget * 1.25);
-    assert.ok(!r.aborted, `run ${run + 1} gave up after ${r.ms} ms (budget ${budget} ms, ${mode})`);
+  budget(() => {
+    const r = feedAll(text, 1, 30000);
+    assert.ok(!r.aborted, 'gave up after 30 s: the reader is rescanning what it has seen');
     assert.equal(r.n, 9000, 'every component came out');
-    times.push(r.ms);
-    if (r.ms > budget * 2) assert.fail(`median would be over: run took ${r.ms} ms > ${budget} ms (${mode})`);
-  }
-  times.sort((a, b) => a - b);
-  assert.ok(times[2] <= budget, `median ${times[2]} ms > ${budget} ms (${mode})`);
+  }, 2000, { runs: 5, warm: 0, what: '1 MB byte by byte' });
 });
 
 test('in 4 KB chunks the output is the same elements as parsing the JSON (guard)', () => {

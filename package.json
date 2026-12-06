@@ -23,7 +23,8 @@
   "license": "UNLICENSED",
   "devDependencies": {
     "electron": "29.4.6",
-    "electron-builder": "24.13.3"
+    "electron-builder": "24.13.3",
+    "playwright-core": "1.65.2"
   },
   "main": "electron/main.js",
   "build": {

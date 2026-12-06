@@ -24,11 +24,24 @@ test('a type named like an Object.prototype member is "other", with its text as 
   }
 });
 
-test('such a type goes through normalize and render without throwing, and its wires are reported', () => {
+// #328 supersedes "its wires are reported as unknown pins": such a type is a box part that takes any pin name, so the wire is kept; what
+// still matters is that nothing throws and that a pin or type named like a prototype member is not mistaken for a known one or polluting
+test('such a type goes through normalize and render without throwing, its wire is kept on the box and it is reported as unsupported once (#328)', () => {
   for (const t of PROTO) {
     const n = normalize({ circuit: { components: [comp('X1', t), R1], wires: [{ from: 'X1.b', to: 'R1.1', via: [] }], labels: [] } }).circuit;
     const r = render(n);
-    assert.ok(r.problems.some(p => /unknown pin "X1\.b"/.test(p)), t + ': ' + JSON.stringify(r.problems));
+    assert.equal(r.wireCount, 1, t + ': ' + JSON.stringify(r.problems));
+    assert.ok(!r.problems.some(p => /unknown pin/.test(p)), t + ': ' + JSON.stringify(r.problems));
+    assert.equal(r.problems.filter(p => p === 'unsupported part: ' + t).length, 1, t + ': ' + JSON.stringify(r.problems));
+  }
+});
+
+test('a box part takes prototype-like pin names without throwing or polluting anything (#328)', () => {
+  for (const pin of ['__proto__', 'constructor', 'toString', 'hasOwnProperty']) {
+    const r = render({ components: [comp('X1', 'ne555'), R1], wires: [{ from: 'X1.' + pin, to: 'R1.1', via: [] }], labels: [] });
+    assert.equal(r.wireCount, 1, pin + ': ' + JSON.stringify(r.problems));
+    assert.equal(({}).polluted, undefined);
+    assert.equal(Object.prototype.hasOwnProperty.call(Object.prototype, 'b'), false);
   }
 });
 

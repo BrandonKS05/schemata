@@ -150,10 +150,22 @@
       // in pF: a bare "F" after a number would be read as the femto prefix
       return { text: pf + ' pF', note: d === 0 && !code[3] ? '“' + s.trim() + '” read as the code ' + code[1] + code[2] + ' = ' + format(pf * 1e-12, 'F') + '; write ' + code[1] + code[2] + 'µF if you meant microfarads' : '' };
     }
-    // a number alone, with no unit or prefix (".1", "22", "1000"): microfarads, as schematics without units mean it;
-    // never farads, which no bare value on a drawing means
-    var bare = /^\s*(\d*\.?\d+)\s*$/.exec(s);
-    if (bare) return { text: bare[1] + ' µF', note: '“' + s.trim() + '” has no unit, read as ' + bare[1].replace(/^\./, '0.') + ' µF' };
+    // a number alone, with no unit or prefix (".1", "22", "1000", "1E3", "10,000"): microfarads, as schematics without
+    // units mean it; never farads, which no bare value on a drawing means. A voltage rating beside it ("0.1 50V",
+    // "1000 / 16V", "25 WV") is not the value. 0 is left to the usual "not a usable value" note, so it is said once.
+    var rest = s.replace(/[\s,;\/]*\b\d*\.?\d+\s*(?:WV|k?V)(?:\s*DC)?(?![a-z0-9])/gi, ' ').trim();
+    // a rating and nothing else ("5V", "16 WV"): no capacitance is written, so the 1 µF default, said once
+    if (!rest && s.trim()) return { text: '1 µF', note: '“' + s.trim() + '” is a voltage rating, not a capacitance: assumed 1.00 µF' };
+    var bare = /^\s*((?:[1-9]\d{0,2}(?:,\d{3})+)|\d*\.?\d+(?:e[+-]?\d+)?)\s*$/i.exec(rest);
+    if (bare) {
+      var n = Number(bare[1].replace(/,/g, ''));
+      if (n === 0) return { text: s, note: '' };
+      // exponent form for a tiny value ("4.7e-9", as SPICE writes it) is already farads: well under 1 F, kept as written
+      if (/e/i.test(bare[1]) && n < 1e-3) return { text: bare[1] + ' F', note: '' };
+      // a million or more as µF would be a farad: no drawing means that, so such a number is picofarads (#326)
+      if (n >= 1e6) return { text: n + ' pF', note: '“' + s.trim() + '” has no unit and is too large for microfarads, read as ' + format(n * 1e-12, 'F') };
+      return { text: n + ' µF', note: '“' + s.trim() + '” has no unit, read as ' + n + ' µF' + (/,/.test(bare[1]) ? ' (comma as thousands)' : '') };
+    }
     return { text: s.replace(/(\d)\s*MMFD\b/gi, '$1 pF').replace(/(\d)\s*MFD\b/gi, '$1 µF'), note: '' };
   }
 

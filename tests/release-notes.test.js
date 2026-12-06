@@ -87,14 +87,21 @@ test('the command line: --since and --to, defaults, and only read-only commands 
 test('release.yml fills an empty release body from the script, and leaves the .dmg build alone (#367)', () => {
   const s = fs.readFileSync(path.join(ROOT, '.github', 'workflows', 'release.yml'), 'utf8');
   const yaml = require('js-yaml').load(s);
-  const job = Object.values(yaml.jobs).find((j) => (j.steps || []).some((st) => /release-notes\.js/.test(st.run || '')));
-  assert.ok(job, 'a job runs scripts/release-notes.js');
-  const run = job.steps.map((st) => st.run || '').join('\n');
-  assert.match(run, /release-notes\.js --to "\$TAG"/);
-  assert.match(run, /gh release view "\$TAG"[^\n]*\.body/, 'reads the current body first');
-  assert.match(run, /gh release edit "\$TAG"[^\n]*--notes-file/);
-  assert.ok(job.steps.some((st) => st.with && st.with['fetch-depth'] === 0), 'full history, for the tags');
-  assert.equal(job.permissions && job.permissions.contents, 'write');
+  const runOf = (j) => j.steps.map((st) => st.run || '').join('\n');
+  // drafting runs code (our script), so it gets read-only permissions; setting the body runs none, so it may write
+  const [draftName, draftJob] = Object.entries(yaml.jobs).find(([, j]) => /release-notes\.js/.test(runOf(j))) || [];
+  assert.ok(draftJob, 'a job runs scripts/release-notes.js');
+  assert.match(runOf(draftJob), /release-notes\.js --to "\$TAG"/);
+  assert.ok(draftJob.steps.some((st) => st.with && st.with['fetch-depth'] === 0), 'full history, for the tags');
+  assert.ok(!Object.values(draftJob.permissions || {}).includes('write'), 'the draft job cannot write');
+  assert.ok(draftJob.steps.some((st) => /^actions\/upload-artifact@/.test(st.uses || '')), 'it hands the notes on');
+  const [, setJob] = Object.entries(yaml.jobs).find(([, j]) => /gh release edit/.test(runOf(j))) || [];
+  assert.ok(setJob, 'a job sets the release body');
+  assert.ok([].concat(setJob.needs || []).includes(draftName));
+  assert.match(runOf(setJob), /gh release view "\$TAG"[^\n]*\.body/, 'reads the current body first');
+  assert.match(runOf(setJob), /gh release edit "\$TAG"[^\n]*--notes-file/);
+  assert.equal(setJob.permissions && setJob.permissions.contents, 'write');
+  assert.doesNotMatch(runOf(setJob), /\b(node|npm|npx)\b/, 'the job that writes runs no code');
   // the build job is as it was: npm ci, npm test, the Mac build, the artifact
   assert.match(JSON.stringify(yaml.jobs.build.steps), /npm run build:mac -- --publish never/);
   assert.equal(yaml.jobs.build.permissions.contents, 'read');

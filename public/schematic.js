@@ -549,7 +549,34 @@
     return s;
   }
 
+  // splitEnd's rule (core's splitEndWith, the renderer's own) with the part lookup built once, for the app's bookkeeping over
+  // many ends: deleting, renaming, the live merge (#292). -> function (ref) -> { id, pin, also, known, tail }:
+  //  - tail: the end's text after the part's id as written ("" for the whole id, ".1" for "ABC.1" naming "A B C"), found by
+  //    the same lookup, so a rename keeps the pin as written;
+  //  - an end whose text before a dot names a known part, but no pin of it ("U1.A" on an op-amp), is null: render skips it too;
+  //  - an end naming no known part gives the text before the first dot with known: false (a part the live read has not
+  //    sent yet), so the merge can still key it;
+  //  - null for an empty end.
+  function endSplitter(parts) {
+    var find = partFinder(Array.isArray(parts) ? parts : []), typeOf = function (c) { return canonType(c.type); };
+    return function (ref) {
+      if (ref == null) return null;
+      var t = String(ref).trim(); if (!t) return null;
+      var r = splitEndWith(t, find, typeOf), k;
+      if (r) {
+        var tail = '';
+        if (find(t) !== r.part || r.also) {   // an explicit split: the rightmost dot whose head is this part, as splitEndWith found it
+          for (k = t.lastIndexOf('.'); k > 0; k = t.lastIndexOf('.', k - 1)) if (find(t.slice(0, k)) === r.part) { tail = t.slice(k); break; }
+        }
+        return { id: r.part.id, pin: r.pin, also: r.also ? r.also.id : null, known: true, tail: tail };
+      }
+      for (k = t.indexOf('.'); k > 0; k = t.indexOf('.', k + 1)) if (find(t.slice(0, k))) return null;   // a known part, no such pin
+      var dot = t.indexOf('.');
+      return { id: dot < 0 ? t : t.slice(0, dot), pin: dot < 0 ? '' : t.slice(dot + 1), also: null, known: false, tail: dot < 0 ? '' : t.slice(dot) };
+    };
+  }
+
   function exportGeometry(circuit) { return render(circuit, { exportGeometry: true }).geometry; }
 
-  global.Schematic = { render: render, renderResistorBands: renderResistorBands, PINS: PINS, exportGeometry: exportGeometry, canonType: canonType, splitEnd: splitEnd };
+  global.Schematic = { render: render, renderResistorBands: renderResistorBands, PINS: PINS, exportGeometry: exportGeometry, canonType: canonType, splitEnd: splitEnd, endSplitter: endSplitter };
 })(typeof window !== 'undefined' ? window : globalThis);

@@ -204,11 +204,11 @@ Schemata is built by a team of Claude agents, each acting as its own GitHub App 
 <!-- team:start -->
 | colour | role | GitHub App | commits on main | PRs merged | last activity |
 | --- | --- | --- | ---: | ---: | --- |
-| 🔴 red | ceo | schemata-red | 3 | 3 | 2026-12-05 |
-| 🟣 purple | test-writer | schemata-purple | 1 | 1 | 2026-12-05 |
-| 🟢 green | ui | schemata-green | 20 | 20 | 2026-12-05 |
-| 🟠 orange | core | schemata-orange | 26 | 26 | 2026-12-05 |
-| 🟡 yellow | infra | schemata-yellow | 10 | 10 | 2026-12-05 |
+| 🔴 red | ceo | schemata-red | 4 | 4 | 2026-12-05 |
+| 🟣 purple | test-writer | schemata-purple | 2 | 2 | 2026-12-05 |
+| 🟢 green | ui | schemata-green | 46 | 46 | 2026-12-06 |
+| 🟠 orange | core | schemata-orange | 59 | 59 | 2026-12-05 |
+| 🟡 yellow | infra | schemata-yellow | 32 | 32 | 2026-12-05 |
 <!-- team:end -->
 
 ## Development

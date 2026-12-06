@@ -184,7 +184,7 @@ test('MFD means microfarad and MMFD means picofarad on a capacitor', () => {
 });
 
 test('capacitor values that already parsed correctly are unchanged (guard)', () => {
-  for (const [label, farads] of [['100n', 100e-9], ['100 nF', 100e-9], ['4.7µF', 4.7e-6], ['10uF', 10e-6], ['10 µF', 10e-6], ['2u2', 2.2e-6], ['4n7', 4.7e-9], ['1mF', 1e-3], ['220p', 220e-12], ['0.1µF', 0.1e-6], ['47 pF', 47e-12], ['1000µF', 1e-3], ['0.1', 0.1]]) closeTo(capF(label), farads, label);
+  for (const [label, farads] of [['100n', 100e-9], ['100 nF', 100e-9], ['4.7µF', 4.7e-6], ['10uF', 10e-6], ['10 µF', 10e-6], ['2u2', 2.2e-6], ['4n7', 4.7e-9], ['1mF', 1e-3], ['220p', 220e-12], ['0.1µF', 0.1e-6], ['47 pF', 47e-12], ['1000µF', 1e-3], ['0.1', 0.1e-6]]) closeTo(capF(label), farads, label);
 });
 
 test('a resistor valued "104" stays 104 ohm, and the RKM forms still read (guard)', () => {

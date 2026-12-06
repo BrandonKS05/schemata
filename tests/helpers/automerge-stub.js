@@ -1,5 +1,6 @@
 'use strict';
-// prs[n]: { labels, green (its Tests run passed), behind (commits behind main) }.
+// prs[n]: { labels, green (its Tests run passed), behind (commits behind main), files (default ['lib/x.js']),
+//   runs (its head's workflow runs, [{ name, status, conclusion }]; default: one green Tests run when green, else none) }.
 // Runs Automerge's real merge step under bash with a stub `gh` on PATH (#339, #346), so a test can see what the whole
 // queue run does when one call fails. Pull requests #1 and #2, in o/r, each changing lib/x.js (whose check is "Tests").
 //   runStep({ prs: { 1: { labels, green } }, fail: [{ call: /regex on the call/, nth: 1 }] })
@@ -20,7 +21,9 @@ const step = () => yaml.load(fs.readFileSync(path.join(ROOT, '.github', 'workflo
 function stubSource(dir, prs, fail) {
   const pr = (n) => ({ number: n, state: 'open', draft: false, changed_files: 1,
     head: { sha: SHA[n], ref: 'issue-' + n, repo: { full_name: 'o/r' } }, labels: prs[n].labels.map((name) => ({ name })) });
-  const conf = { SHA, PRS: Object.fromEntries(Object.keys(prs).map((n) => [n, { pr: pr(n), green: !!prs[n].green, behind: prs[n].behind || 0 }])),
+  const conf = { SHA, PRS: Object.fromEntries(Object.keys(prs).map((n) => [n, { pr: pr(n), green: !!prs[n].green, behind: prs[n].behind || 0,
+    files: prs[n].files || ['lib/x.js'],
+    runs: (prs[n].runs || (prs[n].green ? [{ name: 'Tests', status: 'completed', conclusion: 'success' }] : [])).map((r, i) => ({ id: 70 + Number(n) * 10 + i, ...r })) }])),
     FAIL: fail.map((f) => ({ call: f.call.source, nth: f.nth || 1 })) };
   return `#!/usr/bin/env node
 const { execFileSync } = require('node:child_process');
@@ -57,15 +60,15 @@ if (a[0] === 'api') {
   // after an update-branch call, the pull request has a new head (ccc...), which main is not ahead of
   const updated = (n) => before.some((l) => l.includes('pulls/' + n + '/update-branch'));
   if ((m = /^pulls\\/(\\d+)$/.exec(p))) out(updated(m[1]) ? { ...PRS[m[1]].pr, head: { ...PRS[m[1]].pr.head, sha: 'c'.repeat(40) } } : PRS[m[1]].pr);
-  if (/^pulls\\/\\d+\\/files/.test(p)) out([{ filename: 'lib/x.js' }]);
+  if ((m = /^pulls\\/(\\d+)\\/files/.exec(p))) out(PRS[m[1]].files.map((filename) => ({ filename })));
   if (/^pulls\\/\\d+\\/reviews/.test(p)) out([]);
   if (/^pulls\\/\\d+\\/update-branch/.test(p)) out('{}');
   if ((m = /^compare\\/main\\.\\.\\.(\\w+)$/.exec(p))) out({ behind_by: (PRS[shaPr(m[1])] || {}).behind || 0, total_commits: 1, commits: [{ sha: m[1] }] });
   if (/event=workflow_dispatch/.test(p)) out({ total_count: 1 });
-  if ((m = /^actions\\/runs\\?head_sha=(\\w+).*per_page=1$/.exec(p))) out({ total_count: PRS[shaPr(m[1])] && PRS[shaPr(m[1])].green ? 1 : 0 });
+  if ((m = /^actions\\/runs\\?head_sha=(\\w+).*per_page=1$/.exec(p))) out({ total_count: PRS[shaPr(m[1])] ? PRS[shaPr(m[1])].runs.length : 0 });
   if ((m = /^actions\\/runs\\?head_sha=(\\w+)/.exec(p))) {
     const n = shaPr(m[1]);
-    out({ workflow_runs: n && PRS[n].green ? [{ id: 70 + Number(n), name: 'Tests', status: 'completed', conclusion: 'success' }] : [] });
+    out({ workflow_runs: n ? PRS[n].runs : [] });
   }
   if (/^commits\\/.*\\/status$/.test(p)) out({ state: 'pending', total_count: 0 });
 }

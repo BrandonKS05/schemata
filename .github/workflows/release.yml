@@ -8,6 +8,10 @@ name: Release (macOS app)
 # it gets only `contents: read` and no token in its environment. It hands the .dmg and .zip on as an artifact. A
 # separate upload job, which runs no npm and no third-party actions (only actions/download-artifact), holds the one
 # write permission and attaches them to the release.
+#
+# Release notes (#367): the draft-notes job drafts notes from the pull requests merged since the previous v* tag
+# (scripts/release-notes.js, grouped by area; it runs our script, so it can only read), and the notes job, which runs no
+# code, sets them as the release body if the release was published with an empty one. Notes written by hand stay.
 
 on:
   release:
@@ -90,3 +94,52 @@ jobs:
           if [ ${#files[@]} -eq 0 ]; then echo "::error::the build artifact has no .dmg or .zip"; exit 1; fi
           ls -la "${files[@]}"
           gh release upload "$TAG" "${files[@]}" --clobber --repo "$GH_REPO"
+
+  draft-notes:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read         # read-only: it runs code (our own script; node's built-ins only, no npm)
+      pull-requests: read    # gh pr list, for the merged pull requests
+    env:
+      TAG: ${{ github.event.release.tag_name || inputs.tag }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.release.tag_name || inputs.tag }}
+          fetch-depth: 0     # every tag, to find the one before this release
+          persist-credentials: false
+      - name: Draft the release notes
+        env:
+          GH_TOKEN: ${{ github.token }}   # read-only here (the permissions above)
+          GH_REPO: ${{ github.repository }}
+        run: |
+          node scripts/release-notes.js --to "$TAG" > notes.md
+          cat notes.md
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-notes
+          path: notes.md
+          if-no-files-found: error
+          retention-days: 3
+
+  notes:
+    needs: draft-notes
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: write        # gh release edit; this job runs no code
+    env:
+      TAG: ${{ github.event.release.tag_name || inputs.tag }}
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: release-notes
+          path: release-notes
+      - name: Set the release notes, unless some were written by hand
+        run: |
+          body=$(gh release view "$TAG" --json body --jq .body)
+          if [ -n "$(tr -d '[:space:]' <<<"$body")" ]; then echo "$TAG already has release notes; left as they are"; exit 0; fi
+          gh release edit "$TAG" --notes-file release-notes/notes.md

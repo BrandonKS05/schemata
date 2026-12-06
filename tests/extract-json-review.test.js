@@ -8,21 +8,25 @@ const { extractJson } = require('../lib/normalize');
 
 const GOOD = '{"kind":"schematic","circuit":{"components":[{"id":"R1","type":"resistor","value":"1k"}],"wires":[]}}';
 const MB = 1 << 20;
-const timed = (text) => { const t = process.hrtime.bigint(); const out = extractJson(text); return { out, ms: Number(process.hrtime.bigint() - t) / 1e6 }; };
+// Timing (#340): the shared load-corrected check (tests/helpers/perf.js), still 2 s, timed against a reference workload so
+// a busy machine does not fail it. The quadratic scan took 10 s, well past the 4 s allowed by default. (A test of how the
+// time grows with the input was tried in #340 and dropped: under heavy load this allocation-heavy code read 0.5x to 54x.)
+const { budget } = require('./helpers/perf');
+const PATTERNS = [['{', '{'.repeat(MB)], ['{x ', '{x '.repeat(MB / 3)], ['{} ', '{} '.repeat(MB / 3)], ['{"', '{"'.repeat(MB / 2)], ['}{', '}{'.repeat(MB / 2)]];
 
 test('1 MB of "{" and 1 MB of "{x " are each answered (null) in under 2 s (the quadratic scan took 10 s)', () => {
-  for (const [what, text] of [['{', '{'.repeat(MB)], ['{x ', '{x '.repeat(MB / 3)], ['{} ', '{} '.repeat(MB / 3)], ['{"', '{"'.repeat(MB / 2)], ['}{', '}{'.repeat(MB / 2)]]) {
-    const { out, ms } = timed(text);
-    assert.ok(ms < 2000, `${JSON.stringify(what)} x ${text.length}: ${ms.toFixed(0)} ms`);
+  for (const [what, text] of PATTERNS) {
+    let out;
+    budget(() => { out = extractJson(text); }, 2000, { runs: 1, warm: 0, what: `${JSON.stringify(what)} x ${text.length}` });
     if (what !== '{} ' && what !== '}{') assert.equal(out, null, what);   // '{}' is an object
   }
 });
 
 test('the object is still found after a lot of junk braces, and quickly', () => {
   for (const junk of ['{x} '.repeat(50000), 'see {R1} '.repeat(50000), '{x '.repeat(5)]) {
-    const { out, ms } = timed(junk + GOOD + ' {tail}');
+    let out;
+    budget(() => { out = extractJson(junk + GOOD + ' {tail}'); }, 2000, { runs: 1, warm: 0, what: 'junk ' + junk.length });
     assert.deepEqual(out, JSON.parse(GOOD));
-    assert.ok(ms < 2000, ms.toFixed(0) + ' ms');
   }
 });
 

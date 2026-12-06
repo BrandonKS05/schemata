@@ -18,6 +18,7 @@
   // "1e3" 1000, "−5 V" -5. `unit` (a regex source) limits it to a number followed by that unit when one is present.
   // A fraction ("1/2 W") is the value only when the unit asked for follows it; otherwise it is a rating written beside
   // the value ("1/4W 10k" is a 10 kΩ quarter-watt resistor) and is passed over, not read as its 1 or its 4.
+  var THOUSANDS_COMMA = /(^|[^\d.,])([1-9]\d{0,2}),(\d{3})(?![\d.,])/g;
   function parseValue(text, unit) {
     if (text == null) return null;
     var s = String(text).replace(/[−–]/g, '-')
@@ -26,6 +27,10 @@
       .replace(/(^|[^\dA-Za-z.,])(\d{1,3})((?:[    ]\d{3})+)(?![\d.,])/g, function (all, pre, head, groups) { return pre + head + groups.replace(/[    ]/g, ''); })
       // thousands written with dots or commas in two or more groups ("1.000.000", "1,000,000"); one group stays a decimal
       .replace(/(^|[^\d.,])(\d{1,3})((?:([.,])\d{3})(?:\4\d{3})+)(?![\d.,])/g, function (all, pre, head, groups) { return pre + head + groups.replace(/[.,]/g, ''); })
+      // one comma group of exactly three digits that ends the number is thousands too ("10,000", "4,700uF"): a head of
+      // 1-3 digits not starting with 0, and no digit, point or comma after the group. "4,7", "0,470" and "1,5k" stay
+      // decimals.
+      .replace(THOUSANDS_COMMA, '$1$2$3')
       .replace(/,/g, '.')
       // RKM with a unit letter as the decimal point: "3V3" is 3.3 V, "2A5" 2.5 A, "1W5" 1.5 W. Not inside a word or
       // after a decimal ("1.2V3" stays as it is), and only between digits, so "16V 100µF" and "1/4W" are untouched.
@@ -233,6 +238,9 @@
       var v = unit ? parseValue(p.value, unit) : null;
       if (v == null) v = parseValue(p.value);
       if (v == null || !isFinite(v)) { assumptions.push(p.id + ': ' + (p.value ? '“' + p.value + '” is not a number, ' : 'no value, ') + 'assumed ' + format(fallback, what)); return fallback; }
+      THOUSANDS_COMMA.lastIndex = 0;
+      if (THOUSANDS_COMMA.test(String(p.value))) assumptions.push(p.id + ': “' + String(p.value).trim() + '” read as ' + format(v, what) + ' (comma as thousands)');
+      THOUSANDS_COMMA.lastIndex = 0;
       return v;
     }
     // A battery's or voltage source's volts. Written volts win ("9V", "3.3 V", "500mV"); then a cell type, alone or

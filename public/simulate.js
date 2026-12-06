@@ -143,8 +143,13 @@
   // electrolytic, so it comes with a note; a tolerance letter ("100K") marks it as a printed code. "MMFD" is pF and "MFD" µF, the old way of writing them ("470 MFD" is 470 µF, not 470 MF). Anything else
   // is left as it is, with no note.
   var CAP_CODE = /^\s*(?:\d+(?:\.\d+)?\s*V(?:DC)?[\s,/]+)?(\d\d)(\d)\s*([BCDFGJKMZ])?(?:[\s,/]+\d+(?:\.\d+)?\s*V(?:DC)?)?\s*$/i;
+  // a voltage rating written beside a capacitance ("16V", "16 VDC", "250VAC", "25 WV", "50WVDC", "16 volts", "/ 16V",
+  // "@ 25V"): not the value, so it is taken out before the value is read
+  var CAP_RATING = /[\s,;\/@]*\b\d*\.?\d+\s*(?:WV|k?V(?:olts?)?)(?:\s*(?:AC|DC))?(?![a-z0-9])/gi;
+  // a farad or more is written as one ("1 F", "2.2mF", "0.5 farad"): any other reading that large is not what was meant
+  var CAP_SAYS_FARADS = /\d\s*(?:[kmuµμ]\s*)?(?:F|farads?)(?![a-z])/i;
   function capText(text) {
-    var s = String(text == null ? '' : text), code = CAP_CODE.exec(s);
+    var s = String(text == null ? '' : text), all = s.replace(CAP_RATING, ' ').trim(), code = CAP_CODE.exec(all || s);
     if (code) {
       var d = +code[2], pf = Number((+code[1] * (d <= 7 ? Math.pow(10, d) : d === 8 ? 0.01 : 0.1)).toPrecision(6));
       // in pF: a bare "F" after a number would be read as the femto prefix
@@ -153,7 +158,7 @@
     // a number alone, with no unit or prefix (".1", "22", "1000", "1E3", "10,000"): microfarads, as schematics without
     // units mean it; never farads, which no bare value on a drawing means. A voltage rating beside it ("0.1 50V",
     // "1000 / 16V", "25 WV") is not the value. 0 is left to the usual "not a usable value" note, so it is said once.
-    var rest = s.replace(/[\s,;\/]*\b\d*\.?\d+\s*(?:WV|k?V)(?:\s*DC)?(?![a-z0-9])/gi, ' ').trim();
+    var rest = all;
     // a rating and nothing else ("5V", "16 WV"): no capacitance is written, so the 1 µF default, said once
     if (!rest && s.trim()) return { text: '1 µF', note: '“' + s.trim() + '” is a voltage rating, not a capacitance: assumed 1.00 µF' };
     var bare = /^\s*((?:[1-9]\d{0,2}(?:,\d{3})+)|\d*\.?\d+(?:e[+-]?\d+)?)\s*$/i.exec(rest);
@@ -166,7 +171,10 @@
       if (n >= 1e6) return { text: n + ' pF', note: '“' + s.trim() + '” has no unit and is too large for microfarads, read as ' + format(n * 1e-12, 'F') };
       return { text: n + ' µF', note: '“' + s.trim() + '” has no unit, read as ' + n + ' µF' + (/,/.test(bare[1]) ? ' (comma as thousands)' : '') };
     }
-    return { text: s.replace(/(\d)\s*MMFD\b/gi, '$1 pF').replace(/(\d)\s*MFD\b/gi, '$1 µF'), note: '' };
+    var out = rest.replace(/(\d)\s*MMFD\b/gi, '$1 pF').replace(/(\d)\s*MFD\b/gi, '$1 µF'), f = parseValue(out, 'F|$');
+    // the last guard (#326): whatever is left, a value that reads as a farad or more without saying farads is not one
+    if (f != null && isFinite(f) && Math.abs(f) >= 1 && !CAP_SAYS_FARADS.test(out)) return { text: '1 µF', note: '“' + s.trim() + '” would read as ' + format(f, 'F') + ', which no capacitor on a drawing means: assumed 1.00 µF' };
+    return { text: out, note: '' };
   }
 
   var SI = [[1e9, 'G'], [1e6, 'M'], [1e3, 'k'], [1, ''], [1e-3, 'm'], [1e-6, 'µ'], [1e-9, 'n'], [1e-12, 'p']];

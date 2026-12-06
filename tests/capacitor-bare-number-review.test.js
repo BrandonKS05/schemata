@@ -68,6 +68,56 @@ test('a bare 0 is said once: the usual "not a usable value" note, not a no-unit 
   }
 });
 
+// ---- round 2 of the review (#336): every way a rating is written, and a last guard against a farad nobody wrote
+test('ratings in AC, DC, WV, WVDC and words are not the value: "22 16VAC" is 22 µF, never 22 F', () => {
+  for (const [v, want] of [['22 16VAC', 22e-6], ['10 250VAC', 10e-6], ['0.47 250VAC', 0.47e-6], ['22 16Vac', 22e-6], ['47 16 V AC', 47e-6],
+    ['47 @ 25V', 47e-6], ['4.7/50WVDC', 4.7e-6], ['10 63 WVDC', 10e-6], ['10 1 volt', 10e-6], ['33, 35Vdc', 33e-6], ['0.22 / 630 VDC', 0.22e-6]]) {
+    const r = cap(v);
+    close(r.v, want, v);
+    assert.equal(r.notes.length, 1, v + ': ' + JSON.stringify(r.notes));
+    assert.match(r.notes[0], /no unit/, v);
+  }
+});
+
+test('"100" beside a rating is still the EIA code 100 = 10 pF, and the note says it is the code', () => {
+  for (const v of ['100 16Vdc', '100 16 volts', '100 16 V AC', '16VDC 100']) {
+    const r = cap(v);
+    close(r.v, 10e-12, v);
+    assert.ok(r.notes.some((n) => /code 100/.test(n) && /10\.0 pF/.test(n) && /100µF/.test(n)), v + ': ' + JSON.stringify(r.notes));
+  }
+  close(cap('104 50V').v, 100e-9, '104 50V');
+});
+
+test('a rating alone, in any of its forms, is no capacitance', () => {
+  for (const v of ['250VAC', '16 volts', '50WVDC', '3 kV', '@ 25V']) {
+    const r = cap(v);
+    close(r.v, 1e-6, v);
+    assert.ok(r.notes.some((n) => /voltage rating/.test(n)), v + ': ' + JSON.stringify(r.notes));
+  }
+});
+
+test('the last guard: a value that would be a farad or more without saying farads becomes 1 µF, with a note', () => {
+  for (const v of ['2k2', '1 meg', '10k 16V']) {
+    const r = cap(v);
+    assert.ok(r.v < 1, v + ' read as ' + r.v + ' F');
+    assert.ok(r.notes.some((n) => /no capacitor on a drawing means/.test(n)), v + ': ' + JSON.stringify(r.notes));
+  }
+});
+
+test('farads that are written stay: "1 F", "2.2mF", "0.5 farad", "100uF 25V", "2u2 400V"', () => {
+  for (const [v, want] of [['1 F', 1], ['2.2mF', 2.2e-3], ['0.5 farad', 0.5], ['100uF 25V', 100e-6], ['2u2 400V', 2.2e-6], ['100n', 100e-9]]) {
+    const r = cap(v);
+    close(r.v, want, v);
+    assert.deepEqual(r.notes.filter((n) => /no unit|no capacitor/.test(n)), [], v);
+  }
+});
+
+test('no written form without the word or unit farad ever reads as 1 F or more', () => {
+  const forms = ['22 16VAC', '10 250VAC', '0.47 250VAC', '100 16 volts', '100 16Vdc', '1E3', '1e6', '1e9', '10,000', '999,999,999', '2k2', '1 meg', '47 @ 25V',
+    '4.7/50WVDC', '1000 / 16V', '16V 470', '5V', '0.1 50V', '22', '4700', '1G'];
+  for (const v of forms) assert.ok(cap(v).v < 1, v + ' read as ' + cap(v).v + ' F');
+});
+
 test('no bare form is ever 1 F or more', () => {
   for (const v of ['1E3', '1e6', '10,000', '999,999', '0.1 50V', '1000 / 16V', '5V', '22', '4700']) assert.ok(cap(v).v < 1, v + ' read as ' + cap(v).v + ' F');
 });

@@ -145,6 +145,10 @@
       // in pF: a bare "F" after a number would be read as the femto prefix
       return { text: pf + ' pF', note: d === 0 && !code[3] ? '“' + s.trim() + '” read as the code ' + code[1] + code[2] + ' = ' + format(pf * 1e-12, 'F') + '; write ' + code[1] + code[2] + 'µF if you meant microfarads' : '' };
     }
+    // a number alone, with no unit or prefix (".1", "22", "1000"): microfarads, as schematics without units mean it;
+    // never farads, which no bare value on a drawing means
+    var bare = /^\s*(\d*\.?\d+)\s*$/.exec(s);
+    if (bare) return { text: bare[1] + ' µF', note: '“' + s.trim() + '” has no unit, read as ' + bare[1].replace(/^\./, '0.') + ' µF' };
     return { text: s.replace(/(\d)\s*MMFD\b/gi, '$1 pF').replace(/(\d)\s*MFD\b/gi, '$1 µF'), note: '' };
   }
 

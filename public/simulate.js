@@ -305,9 +305,25 @@
       if (/^(node|terminal|supply|supply_bar|supply_circle|supply_arrow|ground|junction|label)$/.test(p.type) || p.value == null) return p;
       var text = String(p.value), id = String(p.id).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
       var m = new RegExp('^\\s*' + id + '(?![\\w.])\\s*[:=]?\\s*(\\S.*)$', 'i').exec(text);
-      if (!m || !/\d/.test(m[1])) return p;
+      if (!m || !/\d/.test(m[1])) return designatorFirst(p);
       assumptions.push(p.id + ': “' + text.trim() + '” starts with its own id, which is ignored: read as “' + m[1].trim() + '”');
       return Object.assign({}, p, { value: m[1] });
+    }
+    // On a resistor or pot, whose value needs no unit, a designator before the number ("R10 10k", "RV1 10k", "R5=2k2")
+    // was read as the number (10 Ω, 1 Ω): it is a label, not the value (#355). The note names it, and says so when it is
+    // another part's id. "R10" alone is the RKM code for 0.10 Ω: read so, but said, since it is also a name. Capacitors
+    // and inductors read their unit, so "C3 100n" was never misread and is left alone.
+    function designatorFirst(p) {
+      if (!/^(resistor|potentiometer)$/.test(p.type)) return p;
+      var text = String(p.value), m = /^\s*([A-Za-z]{1,3}\d+)(?![\w.])\s*[:=]?\s*([\d.].*)$/.exec(text);
+      if (m) {
+        var other = parts.some(function (q) { return q && q !== p && q.id != null && String(q.id).toLowerCase() === m[1].toLowerCase(); });
+        assumptions.push(p.id + ': “' + text.trim() + '” starts with ' + m[1] + (other ? ', another part’s name' : ', a part name') + ', which is ignored: read as “' + m[2].trim() + '”');
+        return Object.assign({}, p, { value: m[2] });
+      }
+      var rkm = /^\s*[Rr](\d+)\s*(?:Ω|Ω|ohms?)?\s*$/i.exec(text);
+      if (rkm) assumptions.push(p.id + ': “' + text.trim() + '” read as RKM: R' + rkm[1] + ' = 0.' + rkm[1] + ' Ω (R marks the decimal point)');
+      return p;
     }
     function val(p, unit, fallback, what) {
       var v = unit ? parseValue(p.value, unit) : null;

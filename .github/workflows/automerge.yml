@@ -147,7 +147,12 @@ jobs:
             if [ "$m" = CONFLICTING ]; then echo "#$n: conflicts with main, skipped"; continue; fi
             # one freshness compare: how far behind main it is, and which of its commits main lacks (the review gate's
             # check that every merge brought in only main's commits, #337)
-            fc=$(gh api "repos/$GH_REPO/compare/main...$sha" || echo '{}')
+            # gh prints its error JSON on stdout too: keep the output only if the call worked and it is a comparison;
+            # otherwise skip this one pull request (it waits for the next run) rather than stop the run for all of them
+            if ! fc=$(gh api "repos/$GH_REPO/compare/main...$sha" 2>/dev/null) ||
+               ! jq -e 'type == "object" and (.behind_by | type == "number") and (.commits | type == "array")' >/dev/null 2>&1 <<<"$fc"; then
+              echo "#$n: could not compare it with main, skipped"; continue
+            fi
             behind=$(jq -r '.behind_by // empty' <<<"$fc")
             unmerged=$(jq -c 'if .commits then {total: .total_commits, shas: [.commits[].sha]} else null end' <<<"$fc")
             fresh=$(node scripts/automerge-plan.js fresh "$behind")

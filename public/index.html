@@ -162,19 +162,21 @@
     </section>
 
     <section class="panel result" id="resultCard">
-      <div class="result-h">
-        <div class="result-t">
-          <h2 id="title">Schematic</h2>
-          <div class="meta" id="meta">Nothing read yet</div>
-        </div>
-      </div>
       <div class="editbar" id="editbar" hidden>
         <label>Add <select id="addType" aria-label="Part to add"></select></label>
         <button class="btn small" id="addBtn">Add part</button>
         <span class="editbar-hint">Click a part to change it, drag to move. R rotates, ⌫ deletes.</span>
       </div>
+      <!-- the sheet (#315): the drawing, and the title strip along its foot, never over it -->
       <div class="paper-wrap">
         <div class="paper" id="paper"><div class="empty">Waiting for the first scan.</div></div>
+        <div class="titleblock" id="titleBlock" role="group" aria-label="Schematic">
+          <div class="tb-title"><small>Title</small><h2 id="title" title="Schematic">Schematic</h2><div class="meta" id="meta">Nothing read yet</div></div>
+          <div class="opt"><small>Parts</small><span class="v" id="tbParts">–</span></div>
+          <div class="opt"><small>Wires</small><span class="v" id="tbWires">–</span></div>
+          <div><small>Read</small><span class="v" id="tbRead">–</span></div>
+          <div><small>Sheet</small><span class="v">1 / 1</span></div>
+        </div>
       </div>
       <div class="sim" id="simPanel" hidden>
         <div class="sim-h"><span class="sim-title">DC operating point</span><span class="sim-legend"><i class="neg"></i>− <i class="zero"></i>0 V <i class="pos"></i>+</span></div>

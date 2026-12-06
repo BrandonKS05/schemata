@@ -47,7 +47,8 @@ test('only the gate\'s update-branch merges after the CLEAN review: merged (#320
   const { reviewGate } = plan();
   // main's commits came in through the gate's merges: they are not the branch's own, and do not count
   const commits = [mainCommit('x1', 'base'), botMerge('m1', 'rev', 'x1'), mainCommit('x2', 'x1'), botMerge('m2', 'm1', 'x2')];
-  const r = reviewGate({ labels: HIGH, head: 'm2', reviews: [review(2, RED, 'rev', 'CLEAN', 't2')], compare: { status: 'ahead', total_commits: 4, commits } });
+  const r = reviewGate({ labels: HIGH, head: 'm2', reviews: [review(2, RED, 'rev', 'CLEAN', 't2')], compare: { status: 'ahead', total_commits: 4, commits },
+    unmerged: { total: 3, shas: ['m2', 'm1', 'rev'] } });   // #337: main has x1 and x2
   assert.equal(r.review, 'ok');
 });
 

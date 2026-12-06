@@ -86,7 +86,7 @@ test('1024 to 1279: no rail, the chip, 288px instruments, the notes at the foot 
   assert.match(m, /main\.phase-locked \.camera\s*\{\s*display:\s*none/);
   assert.match(m, /main\.phase-locked ~ \* \.cam-chip|body:has\(main\.phase-locked\) \.cam-chip|\.topbar \.cam-chip:not\(\[hidden\]\)\s*\{\s*display:\s*inline-flex/);
   assert.match(app, /matchMedia\('\(max-width: 1279px\)'\)/);
-  assert.match(app, /function placeNotes\(narrow\)/);
+  assert.match(app, /function placeNotes\(narrow, lastFocus\)/);
 });
 
 // placeNotes(), run from app.js's source on a stand-in DOM: a move, not a copy, so the ids and listeners survive a round
@@ -119,6 +119,32 @@ test('the notes move on a resize round trip: same node, same ids and listeners, 
   place(false); assert.equal(box.parentNode, env.els.rail, 'idempotent');
 });
 
+test('round 1: the field was blurred before the move (the rail hid first): the last focused one comes back, unless focus went elsewhere', () => {
+  const env = fakeDom(), place = placeNotesWith(env), body = { name: 'body' };
+  env.document.body = body;
+  env.refresh.focus(); env.document.activeElement = body;   // CSS hid the rail: the browser blurred the field
+  place(true, env.refresh);
+  assert.equal(env.els.descBox.parentNode, env.els.instruments);
+  assert.equal(env.document.activeElement, env.refresh, 'restored from lastFocus');
+  const other = { name: 'askInput' };
+  env.document.activeElement = other;   // the user is typing in another field
+  place(false, env.refresh);
+  assert.equal(env.document.activeElement, other, 'focus elsewhere is left alone');
+  env.document.activeElement = body;
+  place(true, null);
+  assert.equal(env.document.activeElement, body, 'nothing to restore');
+});
+
+test('round 1: the change listener passes the last element focused in the notes', () => {
+  assert.match(app, /els\.descBox\.addEventListener\('focusin', function \(e\) \{ notesFocus = e\.target; \}\)/);
+  assert.match(app, /narrowMq\.addEventListener\('change', function \(e\) \{ placeNotes\(e\.matches, notesFocus\); \}\)/);
+});
+
+test('round 1: the camera state ends in an ellipsis, not a clip, with the whole text in title', () => {
+  assert.match(css, /#camState\s*\{[^}]*min-width:\s*0;[^}]*white-space:\s*nowrap;[^}]*overflow:\s*hidden;[^}]*text-overflow:\s*ellipsis/);
+  assert.match(app, /els\.camState\.title = els\.camState\.textContent/);
+});
+
 test('800 and less: one column, the sheet at least 56vw, the page scrolls', () => {
   const m = media('max-width: 800px');
   assert.match(m, /main\.phase-locked\s*\{[^}]*grid-template-columns:\s*minmax\(0,\s*1fr\)/);
@@ -144,5 +170,5 @@ test('web build: Back to live is focusable, aria-disabled, says why, and a click
 test('the scan phase still fills the window; neither scan nor trace shows the instruments', () => {
   assert.match(rule('main.phase-scan') || '', /grid-template-columns:\s*minmax\(0,\s*1fr\) 0 0/);
   assert.match(css, /main\.phase-scan \.instruments,\s*main\.phase-trace \.instruments\s*\{\s*display:\s*none/);
-  assert.match(rule('main.phase-trace') || '', /grid-template-columns:\s*minmax\(0,\s*38fr\) minmax\(0,\s*62fr\) 0/);
+  assert.match(rule('main.phase-trace') || '', /grid-template-columns:\s*minmax\(0,\s*38fr\) minmax\(0,\s*62fr\);/, 'two tracks: no empty gutter (round 1)');
 });

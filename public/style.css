@@ -548,9 +548,11 @@ main.phase-locked .camera { grid-column: 1; border-right: 1px solid var(--rule);
 main.phase-locked .viewfinder { border-radius: var(--r-input); flex: none; }
 main.no-cam .viewfinder { display: none; }   /* no live camera: no dead black box (#302) */
 main.no-cam .dbg { display: none; }
-main.phase-locked #frozenControls { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; column-gap: var(--s2); row-gap: 2px; padding: 0; }
+main.phase-locked #frozenControls { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; column-gap: var(--s1); row-gap: 2px; padding: 0; }
+main.phase-locked #frozenControls .btn { padding: 0 6px; }   /* "Frozen · from Recent" fits beside it in the 248px rail (round 1) */
 main.phase-locked #frozenControls[hidden] { display: none; }
-.cam-state { display: flex; align-items: center; gap: var(--s2); min-width: 0; font-size: var(--fs-12); color: var(--ink-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.cam-state { display: flex; align-items: center; gap: 6px; min-width: 0; font-size: var(--fs-12); color: var(--ink-2); }
+#camState { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }   /* the text itself ends in an ellipsis (a flex box can't), the whole in title */
 .cam-state b { color: var(--ink); font-weight: 600; }
 .cam-why { grid-column: 1 / -1; font-size: 11px; line-height: 14px; color: var(--ink-2); white-space: nowrap; }
 .lamp.still { background: var(--ink-2); box-shadow: none; }
@@ -586,7 +588,7 @@ main.phased .hud, main.phased .hud-log { display: none !important; }
 .paper svg .pop { animation: popIn .55s cubic-bezier(.2,.9,.3,1) both; }
 .paper svg polyline.wire.pop { animation: wireIn .5s ease both; }
 @keyframes popIn { from { opacity: 0; } 40% { opacity: 1; } }
-main.phase-trace { grid-template-columns: minmax(0, 38fr) minmax(0, 62fr) 0; gap: 16px; }
+main.phase-trace { grid-template-columns: minmax(0, 38fr) minmax(0, 62fr); gap: 16px; }   /* the instruments are not shown: no third track, no empty gutter */
 main.phase-trace .result { animation: padIn .6s ease both; }
 /* Reduced motion: the scan and trace phases change without moving. The result card, the scan markers and the
    schematic fade in briefly (opacity only); the camera and result columns take their new widths at once. Unchanged

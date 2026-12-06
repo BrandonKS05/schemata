@@ -2473,6 +2473,7 @@
     m.classList.toggle('no-cam', state.frozen && !state.capture && PHASE.now === 'locked');
     els.camChip.hidden = !(state.frozen && PHASE.now === 'locked');
     els.camState.innerHTML = '<b>Frozen</b>' + (state.reopened && !state.capture ? ' · from Recent' : '');
+    els.camState.title = els.camState.textContent;   // the rail may end it in an ellipsis: the whole of it here
     els.camChipState.textContent = 'Frozen';
     var pic = state.capture && state.capture.dataUrl;
     if (pic && els.camChipImg.getAttribute('src') !== pic) els.camChipImg.src = pic;
@@ -2486,13 +2487,16 @@
     });
   }
   // the notes (#316): in the rail from 1280px, at the foot of the instruments below it. A move, not a copy, so the ids and
-  // listeners stay; focus inside comes back after the move (moving a focused node can blur it)
-  function placeNotes(narrow) {
+  // listeners stay. Focus inside comes back after the move. By the time the media query's change event runs, CSS has already
+  // hidden the rail and the browser has blurred the field, so the caller passes the last element focused in the notes
+  // (lastFocus); it is restored only when focus went nowhere else (it sits on the body), never taken from another control.
+  function placeNotes(narrow, lastFocus) {
     var box = els.descBox, to = narrow ? els.instruments : els.rail;
     if (box.parentNode === to) return;
     var f = document.activeElement, had = !!f && box.contains(f);
+    var back = had ? f : lastFocus && box.contains(lastFocus) && (!f || f === document.body) ? lastFocus : null;
     if (narrow) els.instruments.appendChild(els.descBox); else els.rail.appendChild(els.descBox);
-    if (had && document.activeElement !== f) f.focus({ preventScroll: true });
+    if (back && document.activeElement !== back) back.focus({ preventScroll: true });
   }
   function setLive(on) {
     state.live = on;
@@ -3609,8 +3613,12 @@
     els.pdfBtn.hidden = !(desktop && desktop.exportPdf);
     initExportMenu(); initMoreMenu();
     var narrowMq = window.matchMedia('(max-width: 1279px)');   // the rail goes below 1280px: the notes move to the instruments (#316)
+    var notesFocus = null;   // the last element focused in the notes: the rail's hiding blurs it before the change event runs
+    els.descBox.addEventListener('focusin', function (e) { notesFocus = e.target; });
+    document.addEventListener('pointerdown', function (e) { if (!els.descBox.contains(e.target)) notesFocus = null; }, true);
+    document.addEventListener('focusin', function (e) { if (!els.descBox.contains(e.target)) notesFocus = null; });
     placeNotes(narrowMq.matches);
-    narrowMq.addEventListener('change', function (e) { placeNotes(e.matches); });
+    narrowMq.addEventListener('change', function (e) { placeNotes(e.matches, notesFocus); });
     els.pdfBtn.addEventListener('click', savePdf);
     initLatexExport();
     initSim();

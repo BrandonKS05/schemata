@@ -45,16 +45,43 @@
     npn_transistor: 'npn', pnp_transistor: 'pnp', gnd: 'ground', earth: 'ground', variable_resistor: 'potentiometer',
     schottky: 'diode', schottky_diode: 'diode', push_button: 'switch', pushbutton: 'switch',
     n_channel_mosfet: 'nmos', p_channel_mosfet: 'pmos',
+    // short names and source kinds (#356)
+    res: 'resistor', r: 'resistor', cap: 'capacitor', c: 'capacitor', sine_source: 'ac_source', sine_wave_source: 'ac_source',
+    sinusoidal_source: 'ac_source', sine: 'ac_source', ac_supply: 'ac_source',
   };
   // Every lookup by a name that came from a drawing goes through has(): a plain `map[name]` also finds what every object
   // inherits, so a part typed "constructor", "toString" or "__proto__" (or a pin named so) would be taken as known.
   function has(map, key) { return !!map && typeof key === 'string' && Object.prototype.hasOwnProperty.call(map, key); }
+  function knownType(text) {
+    var k = text.trim().toLowerCase().replace(/[-\s]+/g, '_');
+    if (has(TYPE_SYNONYMS, k)) k = TYPE_SYNONYMS[k];
+    return has(PINS, k) ? k : null;
+  }
+  // splitType("LED (red)") -> { type: 'led', value: 'red' }: a type as written, with a value it carries in brackets
+  // ("potentiometer (10k)") or as a last word with a digit ("battery 9V"), and descriptor words before the type word
+  // dropped ("SPST switch") (#356). type null when no part is named, so "transformer", "speaker", "555" stay boxes.
+  function splitType(type) {
+    if (typeof type !== 'string' || type.length > 80) return { type: null, value: '' };
+    if (has(PINS, type)) return { type: type, value: '' };
+    var name = type.trim(), value = '', m = /^(.*?)\s*[([]\s*([^()[\]]*?)\s*[)\]]\s*$/.exec(name);
+    if (m && m[1]) { name = m[1]; value = m[2]; } else if ((m = /^(.*\S)\s+(\S*\d\S*)$/.exec(name))) { name = m[1]; value = m[2]; }
+    // a reference designator beside the type ("Resistor R1", "LED D1", "Q1 NPN") names the part, it is not its value:
+    // dropped. Value forms start with a digit ("4R7", "10k"), so they are kept (review of #374)
+    var DESIGNATOR = /^[A-Za-z]{1,3}\d+$/;
+    if (DESIGNATOR.test(value)) value = '';
+    var words = name.split(/\s+/);
+    for (var i = 0; i < words.length; i++) {
+      var k = knownType(words.slice(i).join(' '));
+      if (k) return { type: k, value: value };
+      // "555 timer" is not a timer part: no dropping a word with a number, unless it is a designator
+      if (/\d/.test(words[i]) && !DESIGNATOR.test(words[i])) break;
+    }
+    return { type: null, value: '' };
+  }
   function canonType(type) {
     if (typeof type !== 'string') return type;
     if (has(PINS, type)) return type;
-    var k = type.trim().toLowerCase().replace(/[-\s]+/g, '_');
-    if (has(TYPE_SYNONYMS, k)) k = TYPE_SYNONYMS[k];
-    return has(PINS, k) ? k : type;
+    return splitType(type).type || type;
   }
   var TYPE_ALIASES = {
     // numbers are the 741 / DIP-8 single op-amp pinout that students build: 2 inverting input, 3 non-inverting, 6 output,
@@ -757,5 +784,5 @@
 
   function exportGeometry(circuit) { return render(circuit, { exportGeometry: true }).geometry; }
 
-  global.Schematic = { render: render, renderResistorBands: renderResistorBands, PINS: PINS, exportGeometry: exportGeometry, canonType: canonType, splitEnd: splitEnd, endSplitter: endSplitter };
+  global.Schematic = { render: render, renderResistorBands: renderResistorBands, PINS: PINS, exportGeometry: exportGeometry, canonType: canonType, splitType: splitType, splitEnd: splitEnd, endSplitter: endSplitter };
 })(typeof window !== 'undefined' ? window : globalThis);

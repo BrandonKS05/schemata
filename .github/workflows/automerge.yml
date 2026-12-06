@@ -17,7 +17,9 @@ name: Automerge
 #     says "Verdict: CLEAN", its head contains the commit that review saw, and every commit since on the branch's own
 #     line (first parents back to it; main's commits come in through second parents) is one of this workflow's own
 #     update-branch merges: authored by github-actions[bot], committed by web-flow, and signed by GitHub (a push can
-#     claim those names, but not GitHub's signature, #332). An owner's push
+#     claim those names, but not GitHub's signature, #332), whose second parent is on main: every commit merged in since
+#     the review must be absent from the freshness compare's list of commits main lacks (a workflow the pull request
+#     adds could make a signed github-actions[bot] merge of anything, #337). An owner's push
 #     after the review, such as a conflict refresh, waits for a new review (#320). Such a pull request is not updated
 #     either, and it does not hold the queue;
 #   - it is up to date with main: its head contains main's tip (compare API, behind_by 0), so its checks ran against the
@@ -143,7 +145,11 @@ jobs:
             fi
             m=$(gh pr view "$n" --json mergeable --jq .mergeable)   # no waiting here: the one picked is asked again
             if [ "$m" = CONFLICTING ]; then echo "#$n: conflicts with main, skipped"; continue; fi
-            behind=$(gh api "repos/$GH_REPO/compare/main...$sha" --jq .behind_by || true)
+            # one freshness compare: how far behind main it is, and which of its commits main lacks (the review gate's
+            # check that every merge brought in only main's commits, #337)
+            fc=$(gh api "repos/$GH_REPO/compare/main...$sha" || echo '{}')
+            behind=$(jq -r '.behind_by // empty' <<<"$fc")
+            unmerged=$(jq -c 'if .commits then {total: .total_commits, shas: [.commits[].sha]} else null end' <<<"$fc")
             fresh=$(node scripts/automerge-plan.js fresh "$behind")
             runs=$(gh api --paginate "repos/$GH_REPO/actions/runs?head_sha=$sha&per_page=100" \
               --jq '.workflow_runs[] | {id, name, status, conclusion}' | jq -s 'unique_by(.id)')
@@ -174,7 +180,8 @@ jobs:
                   commits: [.commits[] | {sha, verified: .commit.verification.verified, author: {login: .author.login}, committer: {login: .committer.login}, parents: [.parents[] | {sha}]}]}') || cmp=null
               fi
               rv=$(jq -n --argjson labels "$(jq -c '[.labels[].name]' <<<"$pr")" --argjson reviews "$reviews" --argjson compare "${cmp:-null}" \
-                --arg head "$sha" '{labels: $labels, head: $head, reviews: $reviews, compare: $compare}' | node scripts/automerge-plan.js review)
+                --argjson unmerged "${unmerged:-null}" --arg head "$sha" \
+                '{labels: $labels, head: $head, reviews: $reviews, compare: $compare, unmerged: $unmerged}' | node scripts/automerge-plan.js review)
               if [ "$(jq -r .review <<<"$rv")" != ok ]; then echo "#$n: risk:high, $(jq -r .why <<<"$rv"); not merged or updated until a new CLEAN review"; fi
             fi
             recs=$(jq --argjson n "$n" --arg sha "$sha" --arg ref "$(jq -r .head.ref <<<"$pr")" --arg fresh "$fresh" --arg m "$m" \

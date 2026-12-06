@@ -148,7 +148,10 @@ const gateMerge = (c) => c && c.verified === true && c.author && c.author.login 
 // and nothing after it on the branch's own line but the gate's own merges of main. The branch's own line is the
 // first-parent chain from the head back to the reviewed commit: the compare API also lists main's commits, which come
 // in through every merge of main (second parents), and those are not the pull request's.
-function reviewGate({ labels = [], head = '', reviews = [], compare = null } = {}) {
+//   unmerged: the freshness compare (main...head) as {total, shas}: the head's commits that main lacks (#337). Every
+//   commit after the review that is not on the branch's own line came in through a merge's second parent, and must be
+//   on main: a signed github-actions[bot] merge can also come from a workflow the pull request itself adds.
+function reviewGate({ labels = [], head = '', reviews = [], compare = null, unmerged = null } = {}) {
   if (!labels.includes('risk:high')) return { review: 'ok' };
   const rc = reviewCommit(reviews);
   if (!rc) return { review: 'none', why: `no CLEAN review from ${REVIEWER} as its newest verdict` };
@@ -160,6 +163,7 @@ function reviewGate({ labels = [], head = '', reviews = [], compare = null } = {
   if (Number(compare.total_commits || 0) > commits.length) return { review: 'stale', why: `too many commits since the CLEAN review of ${short} to check` };
   if (compare.status === 'identical') return { review: 'ok' };
   const bySha = new Map(commits.map((c) => [c.sha, c]));
+  const line = new Set();
   let cur = head;
   for (let i = 0; cur !== rc; i++) {
     const c = bySha.get(cur);
@@ -169,7 +173,20 @@ function reviewGate({ labels = [], head = '', reviews = [], compare = null } = {
       const unsigned = c.verified !== true && c.author && c.author.login === 'github-actions[bot]' ? ', not signed by GitHub' : '';
       return { review: 'stale', commit: c.sha, why: `commit ${String(c.sha).slice(0, 7)} by ${who}${unsigned} came after the CLEAN review of ${short}` };
     }
+    line.add(c.sha);
     cur = c.parents[0] && c.parents[0].sha;
+  }
+  const merged = commits.filter((c) => !line.has(c.sha));   // brought in through second parents
+  if (merged.length) {
+    if (!unmerged || !Array.isArray(unmerged.shas) || Number(unmerged.total || 0) > unmerged.shas.length) {
+      return { review: 'stale', why: `could not read which of the commits merged in since the CLEAN review of ${short} are on main` };
+    }
+    const notMain = new Set(unmerged.shas);
+    const bad = merged.find((c) => notMain.has(c.sha));
+    if (bad) {
+      const who = (bad.author && bad.author.login) || 'an unknown author';
+      return { review: 'stale', commit: bad.sha, why: `commit ${String(bad.sha).slice(0, 7)} by ${who} was merged in after the CLEAN review of ${short}, and it is not on main` };
+    }
   }
   return { review: 'ok' };
 }

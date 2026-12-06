@@ -305,9 +305,30 @@
       if (/^(node|terminal|supply|supply_bar|supply_circle|supply_arrow|ground|junction|label)$/.test(p.type) || p.value == null) return p;
       var text = String(p.value), id = String(p.id).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
       var m = new RegExp('^\\s*' + id + '(?![\\w.])\\s*[:=]?\\s*(\\S.*)$', 'i').exec(text);
-      if (!m || !/\d/.test(m[1])) return p;
+      if (!m || !/\d/.test(m[1])) return designatorFirst(p);
       assumptions.push(p.id + ': “' + text.trim() + '” starts with its own id, which is ignored: read as “' + m[1].trim() + '”');
       return Object.assign({}, p, { value: m[1] });
+    }
+    // On a resistor or pot, whose value needs no unit, a designator before the number ("R10 10k", "RV1 10k", "R5=2k2")
+    // was read as the number (10 Ω, 1 Ω): it is a label, not the value (#355). The note names it, and says so when it is
+    // another part's id. "R10" alone is the RKM code for 0.10 Ω: read so, but said, since it is also a name. Capacitors
+    // and inductors read their unit, so "C3 100n" was never misread and is left alone.
+    function designatorFirst(p) {
+      if (!/^(resistor|potentiometer)$/.test(p.type)) return p;
+      var text = String(p.value), m = /^\s*([A-Za-z]{1,3}\d+)(?![\w.])\s*[:=]?\s*([\d.].*)$/.exec(text);
+      // only when what follows reads as a value: a number with an optional multiplier or unit ("10k", "2k2", "4.7 kΩ").
+      // A tolerance or rating ("R47 5%", "R10 1/4W") leaves the token as the RKM value, as before (review of #365)
+      if (m && !/^(?:\d+(?:\.\d+)?|\.\d+)(?:meg\d*|[kmgunpµr]\d*)?\s*(?:Ω|Ω|ohms?)?(?=$|[\s,;])/i.test(m[2])) m = null;
+      if (m) {
+        var other = parts.some(function (q) { return q && q !== p && q.id != null && String(q.id).toLowerCase() === m[1].toLowerCase(); });
+        assumptions.push(p.id + ': “' + text.trim() + '” starts with ' + m[1] + (other ? ', another part’s name' : ', a part name') + ', which is ignored: read as “' + m[2].trim() + '”');
+        return Object.assign({}, p, { value: m[2] });
+      }
+      var rkm = /^\s*[Rr](\d+)(?![\w.])\s*(?:Ω|Ω|ohms?)?(?:\s+\S.*)?$/i.exec(text);
+      if (!rkm) return p;
+      assumptions.push(p.id + ': “' + text.trim() + '” read as RKM: R' + rkm[1] + ' = 0.' + rkm[1] + ' Ω (R marks the decimal point)');
+      // a tolerance or rating after it ("R47 5%") is not part of the value: the parser read "R47 5%" as 47 Ω
+      return Object.assign({}, p, { value: 'R' + rkm[1] });
     }
     function val(p, unit, fallback, what) {
       var v = unit ? parseValue(p.value, unit) : null;
@@ -476,7 +497,8 @@
         case 'ac_source':
           a = pin(p, '1'); b = pin(p, '2');
           var wave = acSource(p);
-          els.push({ kind: 'V', id: p.id, nodes: [a, b], v: 0, ac: wave.amp, freq: wave.freq, pins: ['1', '2'], source: true });
+          // at the positive peak (#330) the source is held at +amplitude, pin 1 the + end; otherwise 0 V at DC
+          els.push({ kind: 'V', id: p.id, nodes: [a, b], v: opts.acPeak ? wave.amp : 0, ac: wave.amp, freq: wave.freq, pins: ['1', '2'], source: true });
           assumptions.push(p.id + ': an AC source is 0 V at DC; its sine runs at ' + format(wave.freq, 'Hz') + (wave.freqGiven ? '' : ' (none written)'));
           break;
         case 'current_source':
@@ -1008,12 +1030,25 @@
     };
     // AC sources: the amplitude and phase of every node at the first source's frequency, beside the DC result (#329)
     var acSources = net.els.filter(function (e) { return e.kind === 'V' && e.ac != null; });
-    if (acSources.length) {
+    if (acSources.length && !(opts && opts.acPeak)) {
       var freq = acSources[0].freq, others = acSources.filter(function (e) { return e.freq !== freq; });
       var nonlinear = net.els.filter(function (e) { return e.kind === 'D' || e.kind === 'Q' || e.kind === 'M'; });
       if (nonlinear.length) {
+        // no phasor result for a diode or transistor; instead the operating point with every AC source held at its
+        // positive peak (#330), the same circuit solved as a DC one: a rectifier's output at its highest
         net.assumptions.push('No AC result: ' + nonlinear.map(function (e) { return e.id; }).filter(function (id, k, a) { return a.indexOf(id) === k; }).join(', ') +
-          ' ' + (nonlinear.length > 1 ? 'are' : 'is') + ' not linear, and only circuits of R, C, L and op-amps are solved at the source frequency');
+          ' ' + (nonlinear.length > 1 ? 'are' : 'is') + ' not linear, and only circuits of R, C, L and op-amps are solved at the source frequency; ' +
+          'the figures marked “positive peak” are the circuit with ' + acSources.map(function (e) { return e.id; }).join(', ') + ' held at ' +
+          (acSources.length > 1 ? 'their' : 'its') + ' +amplitude (pin 1 the + end)');
+        var pk = solve(drawn, Object.assign({}, opts, { acPeak: true }));
+        if (pk.ok) {
+          result.peak = { at: 'positive peak', nets: pk.nets, pinNet: pk.pinNet, parts: pk.parts, warnings: pk.warnings };
+          // what goes wrong only at the peak (an LED at 99 mA, a resistor at 12 W) is shown with the rest, marked so;
+          // a warning the DC solve already gave is not repeated (review of #369)
+          pk.warnings.forEach(function (w) {
+            if (typeof w === 'string' && warnings.indexOf(w) < 0) warnings.push('At the positive peak: ' + w);
+          });
+        }
       } else {
         if (others.length) net.assumptions.push('AC sources at different frequencies: only the first, ' + acSources[0].id + ' at ' + format(freq, 'Hz') +
           ', is solved; ' + others.map(function (e) { return e.id + ' (' + format(e.freq, 'Hz') + ')'; }).join(', ') + ' count as 0 V at that frequency');

@@ -17,8 +17,13 @@ const am = () => fs.readFileSync(path.join(ROOT, '.github', 'workflows', 'autome
 const RED = 'schemata-red[bot]';
 const review = (id, user, commit, verdict, at) => ({ id, user: { login: user }, commit_id: commit, submitted_at: at,
   body: `Automated review (independent reviewer agent), round ${id}.\n\nVerdict: ${verdict}\n\nDetails.` });
-const botMerge = (sha) => ({ sha, author: { login: 'github-actions[bot]' }, committer: { login: 'web-flow' }, parents: [{}, {}] });
-const ownerCommit = (sha) => ({ sha, author: { login: 'schemata-green[bot]' }, committer: { login: 'schemata-green[bot]' }, parents: [{}] });
+// The compare API lists every commit the head has and the reviewed commit lacks, main's own commits included (they come
+// in through each merge of main). Only the branch's own line counts: first parents from the head back to the reviewed
+// commit. Seen live on #298 and #282, where main's commits showed up after the CLEAN review.
+const botMerge = (sha, first, second = 'main-tip') => ({ sha, author: { login: 'github-actions[bot]' }, committer: { login: 'web-flow' }, parents: [{ sha: first }, { sha: second }] });
+const ownerCommit = (sha, first) => ({ sha, author: { login: 'schemata-green[bot]' }, committer: { login: 'schemata-green[bot]' }, parents: [{ sha: first }] });
+const ownerMerge = (sha, first, second = 'main-tip') => ({ sha, author: { login: 'schemata-green[bot]' }, committer: { login: 'schemata-green[bot]' }, parents: [{ sha: first }, { sha: second }] });
+const mainCommit = (sha, first) => ({ sha, author: { login: 'schemata-yellow[bot]' }, committer: { login: 'web-flow' }, parents: [{ sha: first }] });
 const HIGH = ['ui', 'risk:high', 'automerge'];
 
 test('the newest CLEAN review by schemata-red[bot] names the commit to compare from (#320)', () => {
@@ -34,35 +39,45 @@ test('the newest CLEAN review by schemata-red[bot] names the commit to compare f
 
 test('clean at the head: merged (#320)', () => {
   const { reviewGate } = plan();
-  const r = reviewGate({ labels: HIGH, reviews: [review(2, RED, 'head1', 'CLEAN', 't2')], compare: { status: 'identical', commits: [] } });
+  const r = reviewGate({ labels: HIGH, head: 'head1', reviews: [review(2, RED, 'head1', 'CLEAN', 't2')], compare: { status: 'identical', commits: [] } });
   assert.equal(r.review, 'ok');
 });
 
 test('only the gate\'s update-branch merges after the CLEAN review: merged (#320)', () => {
   const { reviewGate } = plan();
-  const r = reviewGate({ labels: HIGH, reviews: [review(2, RED, 'rev', 'CLEAN', 't2')], compare: { status: 'ahead', commits: [botMerge('m1'), botMerge('m2')] } });
+  // main's commits came in through the gate's merges: they are not the branch's own, and do not count
+  const commits = [mainCommit('x1', 'base'), botMerge('m1', 'rev', 'x1'), mainCommit('x2', 'x1'), botMerge('m2', 'm1', 'x2')];
+  const r = reviewGate({ labels: HIGH, head: 'm2', reviews: [review(2, RED, 'rev', 'CLEAN', 't2')], compare: { status: 'ahead', total_commits: 4, commits } });
   assert.equal(r.review, 'ok');
 });
 
 test('an owner commit after the CLEAN review: not merged, and the commit is named (#320)', () => {
   const { reviewGate } = plan();
-  const r = reviewGate({ labels: HIGH, reviews: [review(2, RED, 'rev', 'CLEAN', 't2')],
-    compare: { status: 'ahead', commits: [botMerge('m1'), ownerCommit('abc1234def'), botMerge('m2')] } });
+  const r = reviewGate({ labels: HIGH, head: 'm2', reviews: [review(2, RED, 'rev', 'CLEAN', 't2')],
+    compare: { status: 'ahead', commits: [botMerge('m1', 'rev'), ownerCommit('abc1234def', 'm1'), botMerge('m2', 'abc1234def')] } });
   assert.equal(r.review, 'stale');
   assert.equal(r.commit, 'abc1234def');
   assert.match(r.why, /abc1234/);
   assert.match(r.why, /schemata-green\[bot\]/);
   // a commit that only claims to be the bot's, but is not a merge GitHub made (one parent, not committed by web-flow)
-  const forged = { sha: 'f00', author: { login: 'github-actions[bot]' }, committer: { login: 'schemata-green[bot]' }, parents: [{}] };
-  assert.equal(reviewGate({ labels: HIGH, reviews: [review(2, RED, 'rev', 'CLEAN', 't2')], compare: { status: 'ahead', commits: [forged] } }).review, 'stale');
+  const forged = { sha: 'f00', author: { login: 'github-actions[bot]' }, committer: { login: 'schemata-green[bot]' }, parents: [{ sha: 'rev' }] };
+  assert.equal(reviewGate({ labels: HIGH, head: 'f00', reviews: [review(2, RED, 'rev', 'CLEAN', 't2')], compare: { status: 'ahead', commits: [forged] } }).review, 'stale');
+  // the #298 shape: the owner merged main in by hand (a conflict refresh) after the CLEAN review
+  const refresh = reviewGate({ labels: HIGH, head: 'r1', reviews: [review(2, RED, 'rev', 'CLEAN', 't2')],
+    compare: { status: 'ahead', commits: [mainCommit('x1', 'base'), ownerMerge('r1', 'rev', 'x1')] } });
+  assert.equal(refresh.review, 'stale');
+  assert.equal(refresh.commit, 'r1');
+  // a history that does not lead back to the reviewed commit along first parents is not trusted
+  assert.equal(reviewGate({ labels: HIGH, head: 'm9', reviews: [review(2, RED, 'rev', 'CLEAN', 't2')],
+    compare: { status: 'ahead', commits: [botMerge('m9', 'elsewhere')] } }).review, 'stale');
 });
 
 test('the head no longer contains the reviewed commit (a force push): not merged (#320)', () => {
   const { reviewGate } = plan();
   for (const status of ['diverged', 'behind']) {
-    assert.equal(reviewGate({ labels: HIGH, reviews: [review(2, RED, 'rev', 'CLEAN', 't2')], compare: { status, commits: [] } }).review, 'stale', status);
+    assert.equal(reviewGate({ labels: HIGH, head: 'h', reviews: [review(2, RED, 'rev', 'CLEAN', 't2')], compare: { status, commits: [] } }).review, 'stale', status);
   }
-  assert.equal(reviewGate({ labels: HIGH, reviews: [review(2, RED, 'rev', 'CLEAN', 't2')], compare: null }).review, 'stale', 'compare unreadable');
+  assert.equal(reviewGate({ labels: HIGH, head: 'h', reviews: [review(2, RED, 'rev', 'CLEAN', 't2')], compare: null }).review, 'stale', 'compare unreadable');
 });
 
 test('a risk:high pull request with no CLEAN review: not merged (#320)', () => {
@@ -89,7 +104,7 @@ test('pick neither merges nor updates a pull request whose review gate failed; t
 test('the CLI: review-commit and review read JSON on stdin (#320)', () => {
   const c = spawnSync(process.execPath, [SCRIPT, 'review-commit'], { input: JSON.stringify([review(2, RED, 'bbb', 'CLEAN', 't2')]), encoding: 'utf8' });
   assert.equal(c.stdout.trim(), 'bbb');
-  const g = spawnSync(process.execPath, [SCRIPT, 'review'], { input: JSON.stringify({ labels: HIGH, reviews: [review(2, RED, 'bbb', 'CLEAN', 't2')], compare: { status: 'ahead', commits: [ownerCommit('c0ffee1')] } }), encoding: 'utf8' });
+  const g = spawnSync(process.execPath, [SCRIPT, 'review'], { input: JSON.stringify({ labels: HIGH, head: 'c0ffee1', reviews: [review(2, RED, 'bbb', 'CLEAN', 't2')], compare: { status: 'ahead', commits: [ownerCommit('c0ffee1', 'bbb')] } }), encoding: 'utf8' });
   assert.equal(JSON.parse(g.stdout).review, 'stale');
 });
 

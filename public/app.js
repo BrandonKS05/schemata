@@ -80,7 +80,7 @@
   function bindEls() {
     ['frame', 'overlay', 'viewfinder', 'tags', 'cameraMsg', 'cameraMsgText', 'openDeskBtn', 'restartBtn', 'privacyBtn', 'dbg', 'dbgStat', 'dbgGrid', 'dbgForget', 'dbgDefaults', 'setup', 'setupCard', 'setupOutline', 'setupPoly', 'setupHint', 'setupBar', 'setupScore', 'setupUse', 'setupSkip', 'setupFlow', 'sfTitle', 'sfSkip', 'sfScan', 'sfScanStatus', 'sfScanCanvas', 'sfScanHud', 'sfPrompt', 'sfArrow', 'sfRing', 'sfLines', 'sfScanBar', 'sfScanFill', 'sfAlign', 'sfAngle', 'sfHint', 'sfMeter', 'sfMeterFill', 'sfChecks', 'sfBadge', 'sfScene', 'sfHud', 'sfMorph', 'sfStart', 'sfAnyway', 'homeBtn', 'phaseBadge', 'readCard', 'rcTitle', 'rcTime', 'rcSteps', 'rcThink', 'rcList', 'rcMini', 'rcFoot', 'fly', 'liveHint', 'liveHintText', 'liveHintBtn', 'setupBtn', 'hudStatus', 'hudMode', 'hudBar', 'hudInfo', 'hudStats', 'hudLog', 'zoomBar', 'zoomRange', 'zoomLabel', 'zoomReset',
       'settingsBtn', 'liveControls', 'frozenControls', 'shutterBtn', 'retakeBtn',
-      'resultCard', 'barTools', 'title', 'meta', 'titleBlock', 'tbParts', 'tbWires', 'tbRead', 'clearBtn', 'undoBtn', 'pngBtn', 'svgBtn', 'pdfBtn', 'steadyMark', 'recentBtn', 'recentStartBtn', 'recentDialog', 'recentClose', 'recentList', 'recentEmpty', 'latexBtn', 'latexDialog', 'latexClose', 'latexAnnotations', 'latexCode', 'latexWarnings', 'latexStatus', 'latexCopy', 'simBtn', 'spiceBtn', 'simPanel', 'simControls', 'simError', 'simWarn', 'simTable', 'simAssumeBox', 'simAssume', 'editbar', 'addType', 'addBtn', 'paper', 'errorBox', 'errRetry',
+      'resultCard', 'barTools', 'title', 'meta', 'titleBlock', 'tbParts', 'tbWires', 'tbRead', 'clearBtn', 'undoBtn', 'pngBtn', 'svgBtn', 'pdfBtn', 'steadyMark', 'recentBtn', 'recentStartBtn', 'recentDialog', 'recentClose', 'recentList', 'recentEmpty', 'latexBtn', 'latexDialog', 'latexClose', 'latexAnnotations', 'latexCode', 'latexWarnings', 'latexStatus', 'latexCopy', 'simBtn', 'spiceBtn', 'simPanel', 'simControls', 'simError', 'simWarn', 'simTable', 'simAssumeBox', 'simAssume', 'editbar', 'addType', 'addBtn', 'newPin', 'newPinPart', 'newPinName', 'paper', 'errorBox', 'errRetry',
       'inspector', 'inspHint', 'inspComp', 'inspWire', 'popType', 'popId', 'popValue', 'popRole', 'popRotate', 'popDelete', 'wireLabel', 'wireDelete',
       'chat', 'chatLog', 'askbar', 'askInput', 'askBtn', 'askReason', 'problems', 'toast', 'inspLabel', 'popText', 'popSize', 'labelDelete', 'descBox', 'descText', 'descRefresh', 'descInPng', 'descQa', 'descQ', 'descA'].forEach(function (id) { els[id] = document.getElementById(id); });
   }
@@ -3271,14 +3271,17 @@
   // ---------- wires from the keyboard (public/wirekeys.js, #222): while a wire is being placed the arrows and Tab walk
   // the pins in reading order and Enter picks them; { and } select wires, Delete removes the selected one.
   var WK = null, WK_FOCUS = false;   // WK_FOCUS: put the focus on the keyboard's pin at the next draw
+  // the wires the pin picker reads (#345): the drawing's, plus a placeholder (a pin wired to itself) for each new box pin
+  // named while wiring, so the new pin is a target and drawn before it is wired; the real wire then keeps it on the box
+  function pickerWires() { return state.wiring && state.wiring.extra && state.wiring.extra.length ? wires().concat(state.wiring.extra) : wires(); }
   function wiringPins() {
-    var out = [];
-    comps().forEach(function (c) { pinsOf(c).forEach(function (p) { out.push({ id: p.key, x: p.x, y: p.y }); }); });
+    var out = [], ws = pickerWires();
+    comps().forEach(function (c) { pinsOf(c, Schematic.pickerPins(c, ws)).forEach(function (p) { out.push({ id: p.key, x: p.x, y: p.y }); }); });
     return out.sort(function (a, b) { return Math.round(a.y / 4) - Math.round(b.y / 4) || a.x - b.x || (a.id < b.id ? -1 : 1); });
   }
   function startWiring() {
     WK = WireKeys.create(wiringPins()); WK.start();
-    state.wiring = { first: null }; state.sel = null; WK_FOCUS = true;
+    state.wiring = { first: null, extra: [] }; state.sel = null; WK_FOCUS = true;
     renderPaper();
   }
   function cancelWiring() { if (WK) WK.cancel(); WK = null; state.wiring = null; renderPaper(); }
@@ -3296,15 +3299,47 @@
     return true;
   }
   function focusPaper() { els.paper.focus({ preventScroll: true }); }
-  function pinsOf(c) {
-    var table = Schematic.PINS[c.type] || Schematic.PINS.other, r = normRot(c.rotation), out = [];
-    Object.keys(table).forEach(function (pin) { var p = rotPt(table[pin], r); out.push({ key: c.id + '.' + pin, x: c.x + p.x, y: c.y + p.y }); });
+  // a part's pin targets: its own pins, or for a box every pin it has and any new one being named (#345), placed as the
+  // drawing places them (Schematic.boxPins)
+  function pinsOf(c, names) {
+    names = names || Schematic.pickerPins(c, pickerWires());
+    var type = Schematic.canonType(c.type), fixed = Schematic.PINS[type] && type !== 'other' ? Schematic.PINS[type] : null;
+    var table = fixed || Schematic.boxPins(names), r = normRot(c.rotation), out = [];
+    names.forEach(function (pin) { var q = table[pin]; if (!q) return; var p = rotPt(q, r); out.push({ key: c.id + '.' + pin, x: c.x + p.x, y: c.y + p.y }); });
     return out;
+  }
+  function isBox(c) { var t = Schematic.canonType(c.type); return !(Schematic.PINS[t] && t !== 'other'); }
+  // the "New pin on [box] [name] Use pin" field: shown while wiring when the drawing has a box part
+  function renderNewPin() {
+    var boxes = state.wiring ? comps().filter(function (c) { return !isNet(c) && isBox(c); }) : [];
+    els.newPin.hidden = !boxes.length;
+    if (!boxes.length) return;
+    var ids = boxes.map(function (c) { return c.id; }), was = els.newPinPart.value;
+    if (Array.prototype.map.call(els.newPinPart.options, function (o) { return o.value; }).join('\n') !== ids.join('\n')) {
+      els.newPinPart.innerHTML = ids.map(function (id) { return '<option>' + escapeHtml(id) + '</option>'; }).join('');
+      if (ids.indexOf(was) >= 0) els.newPinPart.value = was;
+    }
+  }
+  // a new pin name: wire to it as to any pin (the first end or the second); the wire, once made, adds it to the box
+  function useNewPin() {
+    if (!state.wiring || !WK) return;
+    var id = els.newPinPart.value, name = els.newPinName.value.trim().toLowerCase();
+    if (!id || !name) { els.newPinName.focus(); return; }
+    if (/[.\s]/.test(name)) { toast('A pin name has no dots or spaces'); els.newPinName.focus(); return; }
+    var key = id + '.' + name, first = WK.state().first;
+    if (wiringPins().map(function (q) { return q.id; }).indexOf(key) < 0) state.wiring.extra.push({ from: key, to: key, via: [] });
+    WK = WireKeys.create(wiringPins()); WK.start(); if (first) WK.pick(first);   // the walk again, with the new pin in it
+    els.newPinName.value = '';
+    wiringResult(WK.pick(key));
+    if (state.wiring) { HINT_SAY = WireKeys.pinName(key) + ' is the first end. Pick the other end.'; WK_FOCUS = true; renderPaper(); }
   }
 
   function renderPaper() {
     var d = null, shown = shownCircuit(), inc = state.incoming, now = performance.now();
-    if (shown && shown.components.length) { try { d = Schematic.render(shown, { screen: true }); } catch (e) { d = null; } }   // the sheet's drawing: grid, no backing rect (#315)
+    // a new box pin named while wiring is drawn on the box at once, where its target is (#345): a wire from it to itself
+    // gives the box the pin and draws no wire
+    var pend = state.wiring && state.wiring.extra && state.wiring.extra.length ? state.wiring.extra : null;
+    if (shown && shown.components.length) { try { d = Schematic.render(pend ? Object.assign({}, shown, { wires: (shown.wires || []).concat(pend) }) : shown, { screen: true }); } catch (e) { d = null; } }   // the sheet's drawing: grid, no backing rect (#315)
     state.drawn = d;
     els.title.textContent = state.title || 'Schematic';
     els.title.title = state.title || 'Schematic';   // the strip ends a long title in an ellipsis; the whole of it here
@@ -3363,7 +3398,7 @@
           c.setAttribute('class', 'pin' + (state.wiring && state.wiring.first === p.key ? ' first' : '') + (at ? ' at' : ''));
           if (state.wiring) {   // one pin in the tab order (the keyboard's), the others reached with the arrows (#222)
             c.setAttribute('tabindex', at ? '0' : '-1'); c.setAttribute('role', 'button');
-            c.setAttribute('aria-label', 'Pin ' + p.key + (state.wiring.first === p.key ? ', the first end' : ''));
+            c.setAttribute('aria-label', WireKeys.pinName(p.key) + (state.wiring.first === p.key ? ', the first end' : ''));   // "U1 pin 8" (#345)
           }
           layer.appendChild(c);
         });
@@ -3371,6 +3406,7 @@
       svg.appendChild(layer);
     }
     els.paper.classList.toggle('wiring', !!state.wiring);
+    renderNewPin();
     if (state.wiring && WK_FOCUS) { WK_FOCUS = false; var atPin = $('.pins circle.at', els.paper); if (atPin) atPin.focus({ preventScroll: true }); }
     applySelection();
     if (state.frozen) renderInspector();
@@ -3572,6 +3608,7 @@
     var wireOpt = document.createElement('option'); wireOpt.value = 'wire'; wireOpt.textContent = 'Wire'; els.addType.appendChild(wireOpt);
     var textOpt = document.createElement('option'); textOpt.value = 'text'; textOpt.textContent = 'Text'; els.addType.appendChild(textOpt);
     els.addType.value = 'resistor';
+    els.newPin.addEventListener('submit', function (e) { e.preventDefault(); useNewPin(); });
     els.addBtn.addEventListener('click', function () { addPart(els.addType.value); });
     els.undoBtn.addEventListener('click', function () { if (!state.original) return; state.circuit = copy(state.original); state.sel = null; state.wiring = null; changed(); toast('Back to what was read'); });
     els.pngBtn.addEventListener('click', savePng);

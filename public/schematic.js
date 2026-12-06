@@ -150,6 +150,13 @@
     if (s === '' || s == null) return '';
     return '<text x="' + u(x) + '" y="' + u(y) + '"' + attrs(Object.assign({ 'font-size': u(2.4), 'text-anchor': 'middle', fill: INK, stroke: 'none' }, o || {})) + '>' + esc(s) + '</text>';
   }
+  // Writing inside a symbol (a meter's V or A, an unknown part's id) is turned back by the part's rotation, about the part's
+  // centre, so it reads upright at any angle while the symbol itself turns (#280).
+  function upright(sym, rotation) {
+    var r = ((Math.round(Number(rotation) || 0) % 360) + 360) % 360;
+    if (!r) return sym;
+    return sym.replace(/<text\b[\s\S]*?<\/text>/g, function (t) { return '<g class="upright" transform="rotate(' + (-r) + ')">' + t + '</g>'; });
+  }
   function arrow(x1, y1, x2, y2) {
     var dx = x2 - x1, dy = y2 - y1, len = Math.hypot(dx, dy) || 1, ux = dx / len, uy = dy / len;
     var hl = 1.1, hw = 0.6, bx = x2 - ux * hl, by = y2 - uy * hl;
@@ -232,7 +239,11 @@
   SYM.supply_arrow = function () { return arrow(0, 0, 0, -4.8); };                               // arrowhead
   SYM.other = function (c) {
     var label = String(c.id || '').slice(0, 7);
-    return leads(4) + rect(-4, -2.5, 8, 5, WHITE) + text(0, 0.85, label, { 'font-size': u(2.2), 'font-weight': '700' });
+    // the id reads upright (#280), so across the box it has 8 units at 0 and 180 and 5 standing on end; bold is about 0.64 em a
+    // letter: a long id is set smaller rather than run out of the box
+    var across = (((Math.round(Number(c.rotation) || 0) % 180) + 180) % 180) === 90 ? 4.4 : 7.4;
+    var fs = Math.min(2.2, across / (Math.max(1, label.length) * 0.64));
+    return leads(4) + rect(-4, -2.5, 8, 5, WHITE) + text(0, fs * 0.38, label, { 'font-size': u(fs), 'font-weight': '700' });
   };
 
   function labelSize(l) { return Math.max(1.6, Math.min(6, 2.4 * (num(l.size, 1) || 1))); }
@@ -448,7 +459,7 @@
       var draw = has(SYM, c.type) ? SYM[c.type] : SYM.other;
       var hit = c.type === 'junction' || c.type === 'node' || c.type === 'terminal' ? 2 : /^supply/.test(c.type) ? 4 : 7;   // transparent click target for the editor
       out.push('<g class="comp" data-id="' + esc(c.id) + '" transform="translate(' + u(c.x) + ' ' + u(c.y) + ') rotate(' + c.rotation + ')">' +
-        rect(-hit, -hit, 2 * hit, 2 * hit, { 'class': 'hit', fill: 'transparent', stroke: 'none' }) + draw(c, used[c.id] || {}) + '</g>');
+        rect(-hit, -hit, 2 * hit, 2 * hit, { 'class': 'hit', fill: 'transparent', stroke: 'none' }) + upright(draw(c, used[c.id] || {}), c.rotation) + '</g>');
       out.push('<g class="lbl" data-id="' + esc(c.id) + '">' + labelsFor(c) + '</g>');
     });
     var connectionDots = [];
@@ -538,7 +549,34 @@
     return s;
   }
 
+  // splitEnd's rule (core's splitEndWith, the renderer's own) with the part lookup built once, for the app's bookkeeping over
+  // many ends: deleting, renaming, the live merge (#292). -> function (ref) -> { id, pin, also, known, tail }:
+  //  - tail: the end's text after the part's id as written ("" for the whole id, ".1" for "ABC.1" naming "A B C"), found by
+  //    the same lookup, so a rename keeps the pin as written;
+  //  - an end whose text before a dot names a known part, but no pin of it ("U1.A" on an op-amp), is null: render skips it too;
+  //  - an end naming no known part gives the text before the first dot with known: false (a part the live read has not
+  //    sent yet), so the merge can still key it;
+  //  - null for an empty end.
+  function endSplitter(parts) {
+    var find = partFinder(Array.isArray(parts) ? parts : []), typeOf = function (c) { return canonType(c.type); };
+    return function (ref) {
+      if (ref == null) return null;
+      var t = String(ref).trim(); if (!t) return null;
+      var r = splitEndWith(t, find, typeOf), k;
+      if (r) {
+        var tail = '';
+        if (find(t) !== r.part || r.also) {   // an explicit split: the rightmost dot whose head is this part, as splitEndWith found it
+          for (k = t.lastIndexOf('.'); k > 0; k = t.lastIndexOf('.', k - 1)) if (find(t.slice(0, k)) === r.part) { tail = t.slice(k); break; }
+        }
+        return { id: r.part.id, pin: r.pin, also: r.also ? r.also.id : null, known: true, tail: tail };
+      }
+      for (k = t.indexOf('.'); k > 0; k = t.indexOf('.', k + 1)) if (find(t.slice(0, k))) return null;   // a known part, no such pin
+      var dot = t.indexOf('.');
+      return { id: dot < 0 ? t : t.slice(0, dot), pin: dot < 0 ? '' : t.slice(dot + 1), also: null, known: false, tail: dot < 0 ? '' : t.slice(dot) };
+    };
+  }
+
   function exportGeometry(circuit) { return render(circuit, { exportGeometry: true }).geometry; }
 
-  global.Schematic = { render: render, renderResistorBands: renderResistorBands, PINS: PINS, exportGeometry: exportGeometry, canonType: canonType, splitEnd: splitEnd };
+  global.Schematic = { render: render, renderResistorBands: renderResistorBands, PINS: PINS, exportGeometry: exportGeometry, canonType: canonType, splitEnd: splitEnd, endSplitter: endSplitter };
 })(typeof window !== 'undefined' ? window : globalThis);

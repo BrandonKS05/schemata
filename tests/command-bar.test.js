@@ -26,7 +26,7 @@ const app = fs.readFileSync(path.join(root, 'public', 'app.js'), 'utf8');
 const header = /<header class="topbar">([\s\S]*?)<\/header>/.exec(html)[1];
 const resultCard = /<section class="panel result" id="resultCard">([\s\S]*?)<\/section>/.exec(html)[1];
 // #315 moved #title and #meta into the sheet's title strip; the result header is gone
-const resultH = (/<div class="titleblock"[^>]*>([\s\S]*?)<\/div>\s*<\/div>\s*<div class="sim"/.exec(html) || [, ''])[1];
+const resultH = (/<div class="titleblock"[^>]*>([\s\S]*?)<\/div>\s*<\/div>\s*<div class="chat"/.exec(html) || [, ''])[1];   // #316: the ask bar follows the sheet
 const tag = (src, id) => { const m = new RegExp('<(\\w+)[^>]*\\bid="' + id + '"[^>]*>').exec(src); return m ? m[0] : null; };
 const cls = (t) => (/class="([^"]*)"/.exec(t || '') || [, ''])[1].split(/\s+/);
 const rule = (sel) => { const esc = sel.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'); const m = new RegExp('(?:^|[\\n}])\\s*' + esc + '\\s*\\{([^}]*)\\}').exec(css); return m ? m[1] : null; };

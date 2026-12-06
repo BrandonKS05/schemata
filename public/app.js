@@ -80,7 +80,7 @@
   function bindEls() {
     ['frame', 'overlay', 'viewfinder', 'tags', 'cameraMsg', 'cameraMsgText', 'openDeskBtn', 'restartBtn', 'privacyBtn', 'dbg', 'dbgStat', 'dbgGrid', 'dbgForget', 'dbgDefaults', 'setup', 'setupCard', 'setupOutline', 'setupPoly', 'setupHint', 'setupBar', 'setupScore', 'setupUse', 'setupSkip', 'setupFlow', 'sfTitle', 'sfSkip', 'sfScan', 'sfScanStatus', 'sfScanCanvas', 'sfScanHud', 'sfPrompt', 'sfArrow', 'sfRing', 'sfLines', 'sfScanBar', 'sfScanFill', 'sfAlign', 'sfAngle', 'sfHint', 'sfMeter', 'sfMeterFill', 'sfChecks', 'sfBadge', 'sfScene', 'sfHud', 'sfMorph', 'sfStart', 'sfAnyway', 'homeBtn', 'phaseBadge', 'readCard', 'rcTitle', 'rcTime', 'rcSteps', 'rcThink', 'rcList', 'rcMini', 'rcFoot', 'fly', 'liveHint', 'liveHintText', 'liveHintBtn', 'setupBtn', 'hudStatus', 'hudMode', 'hudBar', 'hudInfo', 'hudStats', 'hudLog', 'zoomBar', 'zoomRange', 'zoomLabel', 'zoomReset',
       'settingsBtn', 'liveControls', 'frozenControls', 'shutterBtn', 'retakeBtn',
-      'resultCard', 'barTools', 'title', 'meta', 'titleBlock', 'tbParts', 'tbWires', 'tbRead', 'clearBtn', 'undoBtn', 'pngBtn', 'svgBtn', 'pdfBtn', 'steadyMark', 'recentBtn', 'recentStartBtn', 'recentDialog', 'recentClose', 'recentList', 'recentEmpty', 'latexBtn', 'latexDialog', 'latexClose', 'latexAnnotations', 'latexCode', 'latexWarnings', 'latexStatus', 'latexCopy', 'simBtn', 'spiceBtn', 'simPanel', 'simControls', 'simError', 'simWarn', 'simTable', 'simAssumeBox', 'simAssume', 'editbar', 'addType', 'addBtn', 'paper', 'errorBox', 'errRetry',
+      'resultCard', 'barTools', 'rail', 'instruments', 'descBox', 'camChip', 'camChipImg', 'camChipState', 'camState', 'camWhy', 'title', 'meta', 'titleBlock', 'tbParts', 'tbWires', 'tbRead', 'clearBtn', 'undoBtn', 'pngBtn', 'svgBtn', 'pdfBtn', 'steadyMark', 'recentBtn', 'recentStartBtn', 'recentDialog', 'recentClose', 'recentList', 'recentEmpty', 'latexBtn', 'latexDialog', 'latexClose', 'latexAnnotations', 'latexCode', 'latexWarnings', 'latexStatus', 'latexCopy', 'simBtn', 'spiceBtn', 'simPanel', 'simControls', 'simError', 'simWarn', 'simTable', 'simAssumeBox', 'simAssume', 'editbar', 'addType', 'addBtn', 'paper', 'errorBox', 'errRetry',
       'inspector', 'inspHint', 'inspComp', 'inspWire', 'popType', 'popId', 'popValue', 'popRole', 'popRotate', 'popDelete', 'wireLabel', 'wireDelete',
       'chat', 'chatLog', 'askbar', 'askInput', 'askBtn', 'askReason', 'problems', 'toast', 'inspLabel', 'popText', 'popSize', 'labelDelete', 'descBox', 'descText', 'descRefresh', 'descInPng', 'descQa', 'descQ', 'descA'].forEach(function (id) { els[id] = document.getElementById(id); });
   }
@@ -1996,7 +1996,7 @@
     els.recentStartBtn.hidden = p !== 'scan';   // the result panel's Recent takes over once it shows
     els.barTools.hidden = p === 'scan';   // the command bar's tools belong to the result: hidden with it (#314)
     m.classList.add('phased'); m.classList.toggle('phase-scan', p === 'scan'); m.classList.toggle('phase-locked', p === 'locked'); m.classList.toggle('phase-trace', p === 'trace');
-    renderBadge();
+    renderBadge(); renderCam();
     var t0 = performance.now();   // the picture, the reticles and the setup outline follow the panels as they resize
     (function follow() { positionTags(); if (SETUP.open) renderSetup(CAM.status); if (performance.now() - t0 < 800) requestAnimationFrame(follow); })();
   }
@@ -2465,6 +2465,39 @@
   function setChip() {
     renderHud();
   }
+  // the camera while editing (#316): with no live camera (a drawing from Recent, or the web) the viewfinder hides and the
+  // camera is one row; below 1280px it is the bar's chip. On the web Back to live can't work: it stays focusable, says why
+  // (aria-describedby on the visible reason) and a click does nothing (#302)
+  function renderCam() {
+    var m = document.querySelector('main'), noLive = !deskView();
+    m.classList.toggle('no-cam', state.frozen && !state.capture && PHASE.now === 'locked');
+    els.camChip.hidden = !(state.frozen && PHASE.now === 'locked');
+    els.camState.innerHTML = '<b>Frozen</b>' + (state.reopened && !state.capture ? ' · from Recent' : '');
+    els.camState.title = els.camState.textContent;   // the rail may end it in an ellipsis: the whole of it here
+    els.camChipState.textContent = 'Frozen';
+    var pic = state.capture && state.capture.dataUrl;
+    if (pic && els.camChipImg.getAttribute('src') !== pic) els.camChipImg.src = pic;
+    els.camChipImg.parentNode.hidden = !pic;
+    els.camWhy.hidden = !noLive;
+    els.retakeBtn.setAttribute('aria-disabled', noLive ? 'true' : 'false');
+    els.camChip.setAttribute('aria-disabled', noLive ? 'true' : 'false');
+    [els.retakeBtn, els.camChip].forEach(function (b) {
+      if (noLive) b.setAttribute('aria-describedby', 'camWhy'); else b.removeAttribute('aria-describedby');
+      b.title = noLive ? 'Live camera needs the Schemata desktop app' : 'Back to live (space)';
+    });
+  }
+  // the notes (#316): in the rail from 1280px, at the foot of the instruments below it. A move, not a copy, so the ids and
+  // listeners stay. Focus inside comes back after the move. By the time the media query's change event runs, CSS has already
+  // hidden the rail and the browser has blurred the field, so the caller passes the last element focused in the notes
+  // (lastFocus); it is restored only when focus went nowhere else (it sits on the body), never taken from another control.
+  function placeNotes(narrow, lastFocus) {
+    var box = els.descBox, to = narrow ? els.instruments : els.rail;
+    if (box.parentNode === to) return;
+    var f = document.activeElement, had = !!f && box.contains(f);
+    var back = had ? f : lastFocus && box.contains(lastFocus) && (!f || f === document.body) ? lastFocus : null;
+    if (narrow) els.instruments.appendChild(els.descBox); else els.rail.appendChild(els.descBox);
+    if (back && document.activeElement !== back) back.focus({ preventScroll: true });
+  }
   function setLive(on) {
     state.live = on;
     try { localStorage.setItem(LIVE_KEY, on ? '1' : '0'); } catch (e) {}
@@ -2828,12 +2861,13 @@
     els.zoomBar.hidden = true; hudLog('■ frozen · edit mode');
     els.liveControls.hidden = true; els.frozenControls.hidden = false;
     setEditable(true);
-    setChip();
+    setChip(); renderCam();
     (keep ? function (f) { f(); } : withStill)(function () {   // the frozen picture is the stacked still when there is one for this view
       if (!state.frozen || state.reopened) return;   // reopened: a recent drawing was opened while this freeze waited
       if (!keep && useStill()) renderFrame();
       state.capture = drawToDataUrl(els.frame, els.frame.width, els.frame.height, STILL_SIDE, STILL_Q);
       var s = sourcePicture(); state.capture.crop = s ? cropRect(s.w, s.h) : null;
+      renderCam();   // the chip's thumbnail, and the viewfinder back
       // If this exact view was just read, there is nothing new to ask; otherwise read it (merging into what is known).
       var t = thumbOf(), alreadyRead = LV.scanned && diff(t, LV.scanned) <= 4 && comps().length;
       clearDesc(); state.chat = []; renderChat();
@@ -2853,7 +2887,7 @@
     state.sel = null; state.wiring = null;
     setEditable(false);
     LV.scanned = LV.last;    // the view has not changed: wait for something new before reading again
-    renderPaper(); renderMeta(); setChip();
+    renderPaper(); renderMeta(); setChip(); renderCam();
     if (state.bitmap) renderFrame();
     if (!state.running) startSource();   // the picture may have gone away while frozen
   }
@@ -2897,7 +2931,7 @@
     if (PHASE.now === 'scan') liveStop();
     els.zoomBar.hidden = true; els.liveControls.hidden = true; els.frozenControls.hidden = false;
     setEditable(true); setChip();
-    renderPaper(); renderMeta(); renderDesc(); renderHud(); setPhase('locked');
+    renderPaper(); renderMeta(); renderDesc(); renderHud(); setPhase('locked'); renderCam();
     els.recentDialog.close();
     toast('Opened ' + item.title);
   }
@@ -3578,6 +3612,13 @@
     els.svgBtn.addEventListener('click', saveSvg);
     els.pdfBtn.hidden = !(desktop && desktop.exportPdf);
     initExportMenu(); initMoreMenu();
+    var narrowMq = window.matchMedia('(max-width: 1279px)');   // the rail goes below 1280px: the notes move to the instruments (#316)
+    var notesFocus = null;   // the last element focused in the notes: the rail's hiding blurs it before the change event runs
+    els.descBox.addEventListener('focusin', function (e) { notesFocus = e.target; });
+    document.addEventListener('pointerdown', function (e) { if (!els.descBox.contains(e.target)) notesFocus = null; }, true);
+    document.addEventListener('focusin', function (e) { if (!els.descBox.contains(e.target)) notesFocus = null; });
+    placeNotes(narrowMq.matches);
+    narrowMq.addEventListener('change', function (e) { placeNotes(e.matches, notesFocus); });
     els.pdfBtn.addEventListener('click', savePdf);
     initLatexExport();
     initSim();
@@ -4185,7 +4226,8 @@
     initDbg();
     initSetup();
     els.shutterBtn.addEventListener('click', freeze);
-    els.retakeBtn.addEventListener('click', retake);
+    els.retakeBtn.addEventListener('click', function () { if (els.retakeBtn.getAttribute('aria-disabled') === 'true') return; retake(); });   // the web: nothing to go back to (#302)
+    els.camChip.addEventListener('click', function () { els.retakeBtn.click(); });
     $('#errSettings').addEventListener('click', function () { openSettings(null); });
     els.paper.addEventListener('click', function (e) { var b = e.target.closest('[data-empty-act]'), a = b && b.getAttribute('data-empty-act'); if (a === 'add') { if (!state.frozen) freeze(); if (state.frozen) els.addType.focus(); } else if (a === 'settings') openSettings(null); });
     els.errRetry.addEventListener('click', function () { if (state.frozen) scan({ frozen: true, thumb: thumbOf() }).then(function () { if (state.frozen && comps().length) autoDescribe(); }); else { LV.failedAt = 0; LV.scanned = null; } showError(null); });
@@ -4203,7 +4245,7 @@
       if (!act && e.repeat && Shortcuts.shortcutFor({ key: e.key, code: e.code, metaKey: e.metaKey, ctrlKey: e.ctrlKey, shiftKey: e.shiftKey, altKey: e.altKey, target: e.target }, ctx)) e.preventDefault();   // held: no page scroll either
       if (!act) return;
       e.preventDefault();
-      if (act === 'freeze') { if (state.frozen) retake(); else freeze(); }
+      if (act === 'freeze') { if (state.frozen) { if (deskView()) retake(); } else freeze(); }   // no live camera on the web (#302)
       else if (act === 'sim') setSim(!state.sim);
       else if (act === 'png') savePng(); else if (act === 'svg') saveSvg(); else if (act === 'pdf') savePdf();
       else if (act === 'recent') els.recentBtn.click();

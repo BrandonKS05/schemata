@@ -362,6 +362,61 @@
     return out.filter(function (p, i) { return i === 0 || Math.abs(p.x - out[i - 1].x) > 0.01 || Math.abs(p.y - out[i - 1].y) > 0.01; });
   }
 
+  // ---- far-out coordinates (#357)
+  // x = 1e9 on one part made the drawing 1e10 wide, every other part shrank to nothing, and the LaTeX export passed TeX's
+  // limit. A part or net label with a coordinate outside FAR_LO..FAR_HI is pulled in just past the edge of the in-range
+  // drawing on that side, each on its own free slot of a 15-unit grid along that edge (further rows outward as the edge
+  // fills), and a wire's `via` point that far out is dropped. pullIn(circuit, inPlace) -> { components, labels, wires,
+  // moved, note }: copies unless inPlace (components only); note is one line naming what was changed, or ''.
+  var FAR_LO = -100, FAR_HI = 2000, FAR_STEP = 15;
+  function pullIn(circuit, inPlace) {
+    var inRange = function (v) { return v >= FAR_LO && v <= FAR_HI; };
+    var finite = function (o) { return o && isFinite(+o.x) && isFinite(+o.y) && o.x !== null && o.y !== null; };
+    var far = function (o) { return finite(o) && (!inRange(+o.x) || !inRange(+o.y)); };
+    var comps = (circuit.components || []).map(function (c) { return inPlace || !far(c) ? c : Object.assign({}, c); });
+    var labels = (circuit.labels || []).map(function (l) { return far(l) ? Object.assign({}, l) : l; });
+    var dropped = 0;
+    var wires = (circuit.wires || []).map(function (w) {
+      if (!w || !Array.isArray(w.via) || !w.via.some(far)) return w;
+      var keep = w.via.filter(function (p) { return !far(p); });
+      dropped += w.via.length - keep.length;
+      return Object.assign({}, w, { via: keep });
+    });
+    var items = comps.filter(function (c) { return c && typeof c === 'object'; }).concat(labels.filter(function (l) { return l && typeof l === 'object'; }));
+    var near = items.filter(function (o) { return finite(o) && !far(o); }), out = items.filter(far);
+    var moved = [];
+    if (out.length) {
+      var xs = near.map(function (o) { return +o.x; }), ys = near.map(function (o) { return +o.y; });
+      var bx0 = xs.length ? Math.min.apply(null, xs) : 50, bx1 = xs.length ? Math.max.apply(null, xs) : 50;
+      var by0 = ys.length ? Math.min.apply(null, ys) : 50, by1 = ys.length ? Math.max.apply(null, ys) : 50;
+      var taken = near.map(function (o) { return { x: +o.x, y: +o.y }; });
+      var free = function (x, y) { return taken.every(function (q) { return Math.abs(q.x - x) >= 8 || Math.abs(q.y - y) >= 8; }); };
+      var clamp = function (v) { return Math.max(FAR_LO, Math.min(FAR_HI, v)); };
+      out.forEach(function (o) {
+        var x = +o.x, y = +o.y, farX = !inRange(x), farY = !inRange(y);
+        // pulled past the edge on each far axis; an in-range axis keeps its place
+        var px = farX ? (x < FAR_LO ? bx0 - 20 : bx1 + 20) : x, py = farY ? (y < FAR_LO ? by0 - 20 : by1 + 20) : y;
+        // slots: along the edge first (the other axis), then a row further out; the outward axis is a far one
+        var outX = farX, sx = outX ? (x < FAR_LO ? -1 : 1) : 0, sy = outX ? 0 : (y < FAR_LO ? -1 : 1);
+        var lo = outX ? by0 : bx0, hi = outX ? by1 : bx1, per = Math.max(4, Math.floor((hi - lo) / FAR_STEP) + 2), spot = null;
+        for (var row = 0; !spot && row < 10000; row++) for (var j = 0; j < per && !spot; j++) {
+          var along = (j === 0 ? 0 : (j % 2 ? 1 : -1) * Math.ceil(j / 2)) * FAR_STEP;
+          var cx = clamp(px + sx * row * FAR_STEP + (outX ? 0 : along)), cy = clamp(py + sy * row * FAR_STEP + (outX ? along : 0));
+          if (free(cx, cy)) spot = { x: cx, y: cy };
+        }
+        spot = spot || { x: clamp(px), y: clamp(py) };
+        taken.push(spot);
+        moved.push({ item: o, from: { x: x, y: y }, to: spot });
+        o.x = spot.x; o.y = spot.y;
+      });
+    }
+    var name = function (m) { return comps.indexOf(m.item) >= 0 ? String(m.item.id) : 'label “' + String(m.item.text || '') + '”'; };
+    var parts = [];
+    if (moved.length) parts.push('moved ' + moved.map(name).join(', ') + ' next to the rest of the drawing: ' + (moved.length > 1 ? 'their positions were' : 'its position was') + ' far outside the page (beyond ' + FAR_LO + '…' + FAR_HI + ')');
+    if (dropped) parts.push('dropped ' + dropped + ' wire bend point' + (dropped > 1 ? 's' : '') + ' far outside the page');
+    return { components: comps, labels: labels, wires: wires, moved: moved.map(function (m) { return { id: name(m), from: m.from, to: m.to }; }), note: parts.join('; ') };
+  }
+
   // ---- main
   function render(circuit, opts) {
     opts = opts || {};
@@ -385,24 +440,11 @@
       byId[id.toLowerCase()] = c;
       list.push(c);
     });
-    // A coordinate far outside the drawing (x = 1e9) shrank every other part to nothing and broke the LaTeX export (TeX
-    // stops at 16384 pt). A part outside -100..2000 is pulled in just past the edge of the rest of the drawing on that side,
-    // each further one a little further out so they don't land on each other, and one problems line names them (#357).
-    var LO = -100, HI = 2000, inRange = function (v) { return v >= LO && v <= HI; };
-    var near = list.filter(function (c) { return inRange(c.x) && inRange(c.y); });
-    var far = list.filter(function (c) { return !inRange(c.x) || !inRange(c.y); });
-    if (far.length) {
-      var bx0 = near.length ? Math.min.apply(null, near.map(function (c) { return c.x; })) : 50, bx1 = near.length ? Math.max.apply(null, near.map(function (c) { return c.x; })) : 50;
-      var by0 = near.length ? Math.min.apply(null, near.map(function (c) { return c.y; })) : 50, by1 = near.length ? Math.max.apply(null, near.map(function (c) { return c.y; })) : 50;
-      var pull = function (v, lo, hi, k) {
-        if (inRange(v)) return v;
-        var step = 20 + Math.min(k, 6) * 12;   // at most 92 past the edge
-        return Math.max(LO, Math.min(HI, v < LO ? lo - step : hi + step));
-      };
-      far.forEach(function (c, k) { c.x = pull(c.x, bx0, bx1, k); c.y = pull(c.y, by0, by1, k); });
-      problems.push('moved ' + far.map(function (c) { return c.id; }).join(', ') + ' next to the rest of the drawing: ' +
-        (far.length > 1 ? 'their positions were' : 'its position was') + ' far outside the page (beyond ' + LO + '…' + HI + ')');
-    }
+    // far-out coordinates pulled in next to the rest (#357); normalize() does this once for a scan, so here it is for a
+    // circuit that came another way (a file, an edit)
+    var pulled = pullIn({ components: list, labels: labels, wires: wires }, true);
+    labels = pulled.labels; wires = pulled.wires;
+    if (pulled.note) problems.push(pulled.note);
 
     var used = Object.create(null);      // id -> { pin: true }
     var counts = Object.create(null);    // "id.pin" -> wire ends
@@ -664,5 +706,5 @@
 
   function exportGeometry(circuit) { return render(circuit, { exportGeometry: true }).geometry; }
 
-  global.Schematic = { render: render, renderResistorBands: renderResistorBands, PINS: PINS, exportGeometry: exportGeometry, canonType: canonType, splitEnd: splitEnd, endSplitter: endSplitter };
+  global.Schematic = { render: render, renderResistorBands: renderResistorBands, PINS: PINS, exportGeometry: exportGeometry, pullIn: pullIn, canonType: canonType, splitEnd: splitEnd, endSplitter: endSplitter };
 })(typeof window !== 'undefined' ? window : globalThis);

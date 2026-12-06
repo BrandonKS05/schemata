@@ -1,0 +1,59 @@
+name: Screenshots
+
+# The standard screenshots of the app for reviewing UI pull requests (#373): scripts/screenshots.js serves public/ on a
+# local port (/api answered with canned replies, no network, no key) and takes every state at three sizes in light and
+# dark in headless Chromium (tests/helpers/browser.js). The PNGs and manifest.json are uploaded as the "screenshots"
+# artifact, kept 7 days. A page error in any state fails the job (the shots are uploaded anyway, to see it).
+# Read-only: it runs our own scripts after npm ci, with no token and no write permission.
+
+on:
+  pull_request:
+    paths:
+      - 'public/**'
+      - 'scripts/screenshots.js'
+      - 'tests/fixtures/desk-page.jpg'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ format('{0}:{1}', github.event.pull_request.head.repo.full_name, github.head_ref) }}
+  cancel-in-progress: true
+
+jobs:
+  screenshots:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - name: Install dependencies
+        env:
+          ELECTRON_SKIP_BINARY_DOWNLOAD: '1'   # Electron is never started; skip its ~100 MB download
+        run: npm ci
+      # the same headless Chromium as the Tests job (#351), from the same cache
+      - name: playwright-core version
+        id: pw
+        run: echo "version=$(node -p "require('playwright-core/package.json').version")" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache@v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: ms-playwright-${{ runner.os }}-${{ steps.pw.outputs.version }}-shell
+      - name: Headless Chromium
+        run: npx playwright-core install --only-shell chromium
+      - name: Screenshots
+        env:
+          SCHEMATA_BROWSER_REQUIRED: '1'   # a missing browser fails here rather than skipping
+        run: node scripts/screenshots.js --out screenshots
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with:
+          name: screenshots
+          path: screenshots
+          if-no-files-found: error
+          retention-days: 7

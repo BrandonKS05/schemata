@@ -121,3 +121,15 @@ test('check-app-build --version: the app\'s version against a tag; the DMG\'s Ap
     assert.equal(cli('--version').status, 2, 'usage');
   } finally { fs.rmSync(tmp, { recursive: true, force: true }); }
 });
+
+test('no check can be skipped past: no continue-on-error in the build job or on any upload step (#407)', () => {
+  const jobs = release().jobs;
+  assert.equal(jobs.build['continue-on-error'], undefined, 'the build job itself');
+  for (const s of jobs.build.steps) assert.equal(s['continue-on-error'], undefined, 'build step: ' + (s.name || s.uses || s.run));
+  for (const [id, job] of Object.entries(jobs)) {
+    for (const s of job.steps || []) {
+      if (/upload-artifact|gh release upload/.test((s.uses || '') + ' ' + (s.run || ''))) assert.equal(s['continue-on-error'], undefined, `${id}: ${s.name || s.uses}`);
+    }
+    if (id === 'upload') assert.equal(job['continue-on-error'], undefined, 'the upload job itself');
+  }
+});

@@ -39,7 +39,7 @@ const fs = require('node:fs');
 const a = process.argv.slice(2), line = a.join(' ');
 const LOG = ${JSON.stringify(path.join(dir, 'calls.log'))};
 const before = fs.existsSync(LOG) ? fs.readFileSync(LOG, 'utf8').split('\\n').filter(Boolean) : [];
-fs.appendFileSync(LOG, line + '\\n');
+fs.appendFileSync(LOG, line.replace(/\\n/g, '\\\\n') + '\\n');   // one line a call: a comment body's newlines as \\n
 const { SHA, PRS, FAIL } = ${JSON.stringify(conf)};
 for (const f of FAIL) {
   const re = new RegExp(f.call);

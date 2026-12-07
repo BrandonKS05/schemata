@@ -1,7 +1,11 @@
 // #408: timing tests that a busy machine can't fail, and flaky tests made visible.
 //   - Guard: a test times code only through tests/helpers/perf.js (budget, measure, elapsed). Outside it, no test file
-//     reads hrtime, and an elapsed Date.now()/performance.now() appears only in a polling loop's condition
-//     (`while (Date.now() - t < ms)`), which is a deadline, not a measurement.
+//     reads hrtime, and an elapsed Date.now()/performance.now() appears only as a polling wait's deadline: a loop's
+//     condition (`while (Date.now() - t < ms)`, `for (...; Date.now() - t < ms; ...)`), or an `if` that leaves the wait
+//     with `return` or `break`. Anything else on elapsed time is a budget: an assert, a comparison that counts, and an
+//     `if (elapsed > ms) throw` too, even one whose message says "never showed". A wait that should fail when its
+//     deadline passes puts the deadline in the loop's condition and throws after the loop, or reads perf.js's
+//     elapsed() stopwatch, so the guard never has to tell a timeout message from a budget.
 //   - npm test writes a JSON report (scripts/test-report.js, a node --test reporter): the slowest 20 tests and every
 //     failure, each with file, name and duration. The Tests workflow uploads it for 14 days.
 //   - scripts/flaky.js (read-only, gh run list/view): tests that failed on one run and passed on a re-run of the same
@@ -25,10 +29,17 @@ function rawTiming(src) {
   src.split('\n').forEach((line, i) => {
     // code only: string literals and (roughly) regex literals out, then the comment
     const code = line.replace(/(['"`])(?:\\.|(?!\1).)*\1/g, '""').replace(/([(,=:!&|?]\s*)\/(?:\\.|[^/\n])+\/[gimsuy]*/g, '$1/x/').replace(/\/\/.*$/, '');
+    // the polling deadlines taken out (a loop's condition; an if that leaves with return or break), whatever is left
+    // on elapsed time is a budget
     const NOW = '(?:Date\\.now\\(\\)|performance\\.now\\(\\))\\s*-\\s*[\\w$.]+';
-    const deadline = new RegExp(`\\bwhile\\s*\\(\\s*${NOW}\\s*<\\s*[\\w$.]+\\s*\\)|\\bif\\s*\\(\\s*${NOW}\\s*>=?\\s*[\\w$.]+\\s*\\)\\s*(?:\\{\\s*)?(?:return|break|throw)\\b`);
+    const deadlines = new RegExp([
+      `\\bwhile\\s*\\(\\s*${NOW}\\s*<=?\\s*[\\w$.]+\\s*\\)`,
+      `;\\s*${NOW}\\s*<=?\\s*[\\w$.]+\\s*;`,
+      `\\bif\\s*\\(\\s*${NOW}\\s*>=?\\s*[\\w$.]+\\s*\\)\\s*(?:\\{\\s*)?(?:return|break)\\b`,
+    ].join('|'), 'g');
+    const left = code.replace(deadlines, ' ');
     if (/\bhrtime\b/.test(code)) hits.push(i + 1);
-    else if (/(Date\.now\(\)|performance\.now\(\))\s*-\s*[A-Za-z_$][\w$.]*/.test(code) && !deadline.test(code)) hits.push(i + 1);
+    else if (/(Date\.now\(\)|performance\.now\(\))\s*-\s*[A-Za-z_$][\w$.]*/.test(left)) hits.push(i + 1);
   });
   return hits;
 }
@@ -45,6 +56,17 @@ test('the guard\'s rule: hrtime and elapsed times outside a polling loop are raw
   assert.deepEqual(rawTiming("assert.doesNotMatch(s, /const within = |hrtime|Date\\.now\\(\\)/, 'still times itself');"), [], 'a pattern that looks for timing is not timing');
   assert.deepEqual(rawTiming("rawTiming('const t = process.hrtime.bigint();')"), [], 'nor is a string');
   assert.deepEqual(rawTiming('if (Date.now() - t0 > 50) slow++;'), [1], 'a comparison that counts is');
+  // #423 round 1: a throw on elapsed time is a budget
+  assert.deepEqual(rawTiming("if (Date.now() - t > 50) throw new Error('slow');"), [1], 'a throw on elapsed time is a budget');
+  assert.deepEqual(rawTiming('assert(Date.now() - t < 50);'), [1], 'so is an assert');
+  assert.deepEqual(rawTiming('if (performance.now() - t > budget) throw new Error(budget);'), [1], 'with performance.now() too');
+  assert.deepEqual(rawTiming("while (Date.now() - t0 < 5000) { if (seen()) break; await wait(50); }"), [], 'a while-loop poll with a deadline is not');
+  assert.deepEqual(rawTiming("for (const t0 = Date.now(); Date.now() - t0 < 20000; await wait(150)) { if (ok()) return; }"), [], 'nor a for-loop poll');
+  // a poll that gives up with a "never showed" error: the deadline in the loop's condition and the throw after it is
+  // a timeout; the throw on elapsed time itself is a budget, whatever its message (see the header)
+  assert.deepEqual(rawTiming("for (const t0 = Date.now(); Date.now() - t0 < 20000; await wait(150)) { if (ok()) return; }\nthrow new Error('never showed');"), []);
+  assert.deepEqual(rawTiming("while (!ok()) { if (Date.now() - t0 > 20000) throw new Error('never showed'); await wait(150); }"), [1]);
+  assert.deepEqual(rawTiming('while (Date.now() - t < ms) { } assert.ok(Date.now() - t0 < 50);'), [1], 'a deadline beside a budget hides nothing');
 });
 
 test('no test times code by hand: only through tests/helpers/perf.js (#408)', () => {

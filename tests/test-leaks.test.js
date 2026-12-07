@@ -1,5 +1,5 @@
 // #391: no test leaves a process running, and no test signals a process it did not start.
-//   - No test file finds processes by name to signal them (pkill, killall): each kills only what it started, by pid or
+//   - No test file finds processes by name to signal them (the p-kill and kill-all tools): each kills only what it started, by pid or
 //     by the process group it started (tests/helpers/poller-sandbox.js).
 //   - npm test (scripts/test.js) gives the tests a TMPDIR of their own for the run; afterwards any process whose command
 //     line still names that folder (a poller from a test that was killed before its cleanup, say) is listed, stopped and
@@ -27,8 +27,8 @@ test('strays lists the processes that name a folder, and stop ends exactly those
   const { strays, stop } = require(path.join(ROOT, 'scripts', 'test-strays.js'));
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'strays-'));
   const other = fs.mkdtempSync(path.join(os.tmpdir(), 'strays-other-'));
-  const mine = spawn('sh', ['-c', 'sleep 60', path.join(dir, 'x')], { stdio: 'ignore', detached: true });
-  const theirs = spawn('sh', ['-c', 'sleep 60', path.join(other, 'x')], { stdio: 'ignore', detached: true });
+  const mine = spawn('sh', ['-c', 'sleep 60; :', path.join(dir, 'x')], { stdio: 'ignore', detached: true });
+  const theirs = spawn('sh', ['-c', 'sleep 60; :', path.join(other, 'x')], { stdio: 'ignore', detached: true });
   try {
     await new Promise((r) => setTimeout(r, 200));
     const found = strays(dir);
@@ -48,7 +48,7 @@ test('strays lists the processes that name a folder, and stop ends exactly those
 
 test('npm test runs the tests with a TMPDIR of their own and fails on anything left running in it (#391)', () => {
   const src = fs.readFileSync(path.join(ROOT, 'scripts', 'test.js'), 'utf8');
-  assert.match(src, /mkdtempSync\([^)]*schemata-test-run-/);
+  assert.match(src, /mkdtempSync\(path\.join\(os\.tmpdir\(\), 'schemata-test-run-'\)\)/);
   assert.match(src, /TMPDIR: runTmp/);
   assert.match(src, /strays\(runTmp\)/);
   assert.match(src, /stop\(left\)/);

@@ -55,13 +55,15 @@ test('no test times code by hand: only through tests/helpers/perf.js (#408)', ()
 });
 
 // ---- the report
+// a nested node --test that inherits NODE_TEST_CONTEXT reports to this run instead of to its own reporters
+const noTestContext = () => { const env = { ...process.env }; delete env.NODE_TEST_CONTEXT; return env; };
 function runWithReport(body) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'test-report-'));
   try {
     fs.writeFileSync(path.join(dir, 'sample.test.js'), body);
     const out = path.join(dir, 'report.json');
     const r = spawnSync(process.execPath, ['--test', '--test-reporter=' + path.join(ROOT, 'scripts', 'test-report.js'), '--test-reporter-destination=' + out,
-      path.join(dir, 'sample.test.js')], { encoding: 'utf8', cwd: dir });
+      path.join(dir, 'sample.test.js')], { encoding: 'utf8', cwd: dir, env: noTestContext() });
     return { status: r.status, report: JSON.parse(fs.readFileSync(out, 'utf8')) };
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 }
@@ -81,7 +83,7 @@ test('broken', () => { assert.equal(1, 2); });
   assert.equal(report.failures[0].name, 'broken');
   assert.match(report.failures[0].file, /sample\.test\.js$/);
   assert.equal(typeof report.failures[0].ms, 'number');
-  assert.match(report.failures[0].error, /1 !== 2|Expected values to be strictly equal|equal/);
+  assert.match(report.failures[0].error, /1 !?==? 2|equal/, "the assertion's message");
   assert.equal(report.counts.pass, 2);
   assert.equal(report.counts.fail, 1);
 });

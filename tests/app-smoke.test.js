@@ -127,6 +127,9 @@ test('nothing in the packaged app or its launchers sets SCHEMATA_SMOKE (#397)', 
   const files = ['electron/main.js', 'electron/preload.js', 'electron/smoke.js']
     .concat(fs.readdirSync(path.join(ROOT, 'scripts')).filter((f) => /^(app-|install)/.test(f)).map((f) => 'scripts/' + f));
   for (const f of files) assert.doesNotMatch(read(f), sets, f);
+  // the one file that sets it is CI's own launcher, which starts a built app for the check (#407)
+  const setters = fs.readdirSync(path.join(ROOT, 'scripts')).filter((f) => sets.test(read('scripts/' + f)));
+  assert.deepEqual(setters, ['ci-launch-check.sh']);
   // and the bundle check rejects an Info.plist that would set it (LSEnvironment)
   const { check } = require(path.join(ROOT, 'scripts', 'check-app-build.js'));
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'app-smoke-plist-'));
@@ -164,10 +167,11 @@ test('the App build workflow starts the built app hidden with the flag and check
   const paths = wf.on.pull_request.paths;
   for (const p of ['public/**', 'lib/**', 'electron/**', 'scripts/check-app-smoke.js']) assert.ok(paths.includes(p), p);
   const steps = wf.jobs['app-build'].steps;
-  const start = steps.findIndex((s) => s.env && s.env.SCHEMATA_SMOKE === '1');
-  assert.ok(start >= 0, 'a step with SCHEMATA_SMOKE=1');
-  assert.ok(steps[start].env.SCHEMATA_SMOKE_RESULT, 'the result path');
-  assert.match(steps[start].run, /Contents\/MacOS\//);
+  // the launch goes through CI's launcher (#407), which runs the app's executable with the flag and a result path
+  const start = steps.findIndex((s) => /sh scripts\/ci-launch-check\.sh /.test(s.run || ''));
+  assert.ok(start >= 0, 'a step that runs scripts/ci-launch-check.sh');
+  const launcher = read('scripts/ci-launch-check.sh');
+  assert.match(launcher, /SCHEMATA_SMOKE=1 SCHEMATA_SMOKE_RESULT="\$result" "\$app\/Contents\/MacOS\/\$exe"/);
   assert.ok(steps.slice(start).some((s) => /node scripts\/check-app-smoke\.js/.test(s.run || '')), 'then check-app-smoke');
   const check = steps.findIndex((s) => /check-app-build\.js/.test(s.run || ''));
   assert.ok(check >= 0 && check < start, 'after the bundle check');

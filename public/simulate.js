@@ -163,10 +163,15 @@
   // stands where the decimal point is, and the unit (F or H) may follow. Only when that is the whole value. Returns the
   // value written out ("0.47nF") and a note, or null.
   function letterFirst(text, unit) {
-    var s = String(text == null ? '' : text).trim(), m = new RegExp('^([pnuµμm])(\\d+)\\s*(?:' + unit + ')?$').exec(s);
+    // a tolerance or rating after the code ("n47 10%", "u47 ±5%", "u1 50V", "u1/50V") is not part of it (review of #405)
+    var s = String(text == null ? '' : text).trim(), code = s, prev;
+    do { prev = code; code = code.replace(/[\s,;\/]+(?:±\s*)?\d+(?:\.\d+)?\s*%$|[\s,;\/]+\d+(?:\.\d+)?\s*(?:WV|V(?:DC|AC)?|volts?)$/i, '').trim(); } while (code && code !== prev);
+    // upper-case N, U and P too ("N47", "U1"); not M, which could be mega. A space after the letter is allowed ("n 47").
+    var m = new RegExp('^([pnuµμmPNU])\\s*(\\d+)\\s*(?:' + unit + '|' + unit.toLowerCase() + ')?$').exec(code);
     if (!m) return null;
-    var out = '0.' + m[2] + m[1] + unit, said = '0.' + m[2] + ' ' + (m[1] === 'u' || m[1] === 'μ' ? 'µ' : m[1]) + unit;
-    return { text: out, note: '“' + s + '” read as RKM: ' + s + ' = ' + said + ' (the letter marks the decimal point)' };
+    var letter = /^[PNU]$/.test(m[1]) ? m[1].toLowerCase() : m[1];
+    var out = '0.' + m[2] + letter + unit, said = '0.' + m[2] + ' ' + (letter === 'u' || letter === 'μ' ? 'µ' : letter) + unit;
+    return { text: out, note: '“' + s + '” read as RKM: ' + code + ' = ' + said + ' (the letter marks the decimal point)' };
   }
   function capText(text) {
     var lf = letterFirst(text, 'F');
@@ -445,6 +450,12 @@
     }
     // a value the simulation cannot do without (a capacitance, an inductance, an AC amplitude): read like val(), and 0
     // (or a negative capacitance or inductance) is no usable value either; each fallback is noted as an assumption
+    // the backstop (review of #405): a capacitance of a farad or more, or an inductance of a henry or more, is rare on a
+    // drawing, so one that no other note has explained gets a note of its own
+    function bigValue(p, v, unit, what, noted) {
+      if (!(Math.abs(v) >= 1) || assumptions.slice(noted).some(function (a) { return a.indexOf(p.id + ':') === 0; })) return;
+      assumptions.push(p.id + ': “' + String(p.value == null ? '' : p.value).trim() + '” reads as ' + format(v, unit) + ', which is unusually large for ' + what + '; check the value');
+    }
     function usable(p, unit, fallback, what) {
       var v = val(p, unit, fallback, what);
       if (v === fallback) return v;
@@ -513,9 +524,11 @@
           break;
         case 'capacitor': case 'capacitor_polarized':
           a = pin(p, '1'); b = pin(p, '2');
-          var ct = capText(p.value);
+          var ct = capText(p.value), noted = assumptions.length;
           if (ct.note) assumptions.push(p.id + ': ' + ct.note);
-          els.push({ kind: 'C', id: p.id, nodes: [a, b], c: usable(Object.assign({}, p, { value: ct.text }), 'F|$', 1e-6, 'F'), pins: ['1', '2'] });   // open at DC
+          var cf = usable(Object.assign({}, p, { value: ct.text }), 'F|$', 1e-6, 'F');
+          bigValue(p, cf, 'F', 'a capacitor', noted);
+          els.push({ kind: 'C', id: p.id, nodes: [a, b], c: cf, pins: ['1', '2'] });   // open at DC
           break;
         case 'switch': {
           a = pin(p, '1'); b = pin(p, '2');
@@ -525,9 +538,11 @@
         }
         case 'inductor': case 'fuse': case 'ammeter':
           a = pin(p, '1'); b = pin(p, '2');
-          var lt = t === 'inductor' ? letterFirst(p.value, 'H') : null;
+          var lt = t === 'inductor' ? letterFirst(p.value, 'H') : null, lnoted = assumptions.length;
           if (lt) assumptions.push(p.id + ': ' + lt.note);
-          els.push({ kind: 'V', id: p.id, nodes: [a, b], v: 0, pins: ['1', '2'], short: true, l: t === 'inductor' ? usable(lt ? Object.assign({}, p, { value: lt.text }) : p, 'H|$', 1e-3, 'H') : 0 });
+          var lh = t === 'inductor' ? usable(lt ? Object.assign({}, p, { value: lt.text }) : p, 'H|$', 1e-3, 'H') : 0;
+          if (t === 'inductor') bigValue(p, lh, 'H', 'an inductor', lnoted);
+          els.push({ kind: 'V', id: p.id, nodes: [a, b], v: 0, pins: ['1', '2'], short: true, l: lh });
           break;
         case 'battery': case 'voltage_source':
           a = pin(p, '1'); b = pin(p, '2');

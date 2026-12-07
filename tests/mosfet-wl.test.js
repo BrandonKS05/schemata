@@ -57,7 +57,7 @@ test('plain W/L values, nothing written, and a part number are unchanged (#276 g
   near(bench('W/L = 10').mA, 4, 1e-6, 'W/L = 10');
   near(bench('W/L = 5').mA, 2, 1e-6, 'W/L = 5');
   near(bench('W/L=2.5').mA, 1, 1e-6, 'W/L=2.5');
-  near(bench('2N7000').mA, 4, 1e-6, 'a part number is not a W/L');
+  near(bench('FQP30N06L').mA, 4, 1e-6, 'a part number is not a W/L (an unlisted one: listed parts set their own k since #438)');
   assert.ok(bench('').assumptions.some((a) => /^MOSFETs/.test(a)), 'the general MOSFET assumption stays');
   assert.deepEqual(bench('W/L = 5').assumptions.filter((a) => /^M1:/.test(a)), [], 'a readable value gets no note');
 });

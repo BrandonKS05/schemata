@@ -88,7 +88,7 @@ jobs:
       pull-requests: write
       issues: write        # to close the issues a merged pull request names with "Fixes #N", and to report a red main
       actions: write       # to dispatch checks on main after a merge and on a branch it updated, and to read runs
-      statuses: read
+      statuses: write      # automerge/checks on a head it brought up to date (#444)
     steps:
       - uses: actions/checkout@v4
         with:
@@ -100,6 +100,7 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GH_REPO: ${{ github.repository }}
           SELF: ${{ github.workflow }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
           set -euo pipefail
           prs=$(gh pr list --state open --label automerge --limit 100 --json number --jq '.[].number' | sort -n)
@@ -130,6 +131,19 @@ jobs:
               MERGEABLE_WAITS=$(( MERGEABLE_WAITS - 1 ))
               sleep 10
             done
+          }
+          # automerge/checks (#444): the commit status this workflow sets on a head it brought up to date, whose own
+          # pull_request runs GitHub holds for approval. mark <pr> <sha> <state>; a refused call is a warning only.
+          mark() {
+            local d
+            case "$3" in
+              pending) d="Checks started by Automerge after it brought this up to date; it merges when they pass" ;;
+              success) d="The checks Automerge started passed" ;;
+              *) d="A check failed: Automerge leaves it to the owner" ;;
+            esac
+            if gh api -X POST "repos/$GH_REPO/statuses/$2" -f state="$3" -f context=automerge/checks -f description="$d" -f target_url="${RUN_URL:-}" >/dev/null 2>&1; then
+              echo "#$1: marked ${2:0:7} automerge/checks $3"
+            else echo "::warning::#$1: could not set automerge/checks to $3 on ${2:0:7}"; fi
           }
           start() {       # start workflows on a ref: start <pr> <ref> <workflow file>...
             local n=$1 ref=$2 w; shift 2
@@ -190,8 +204,10 @@ jobs:
                 mine=$(jq --argjson id "$id" 'map(if .id == $id then .never_started = true else . end)' <<<"$mine")
               fi
             done
-            if ! status=$(gh api "repos/$GH_REPO/commits/$sha/status" --jq '{state, total: .total_count}' 2>/dev/null) ||
-               ! jq -e '.state | type == "string"' >/dev/null 2>&1 <<<"$status"; then
+            # its own automerge/checks status is left out of what the judge sees (#444): see commitStatus
+            if ! rawst=$(gh api "repos/$GH_REPO/commits/$sha/status" 2>/dev/null) ||
+               ! jq -e '.state | type == "string"' >/dev/null 2>&1 <<<"$rawst" ||
+               ! status=$(node scripts/automerge-plan.js status <<<"$rawst"); then
               echo "#$n: could not read its commit status, skipped"; continue
             fi
             flist=$(jq -R . <<<"$files" | jq -s 'map(select(. != ""))')
@@ -199,6 +215,10 @@ jobs:
               '{files: $files, runs: $runs, listed: $listed, status: $status}' | node scripts/automerge-plan.js judge)
             echo "#$n @ ${sha:0:7}: ${behind:-?} behind main ($fresh), checks $(jq -r .checks <<<"$judged"), mergeable $m; commit status $(jq -r '"\(.state) \(.total)"' <<<"$status")"
             node scripts/automerge-plan.js newest <<<"$mine" | jq -r '.[] | "  \(.name): \(.status) \(.conclusion // "")\(if .never_started then " (never ran)" else "" end)"'
+            # a head it marked (#444): automerge/checks follows the judgement, posted only when it changes
+            ownnow=$(jq -r '.own // empty' <<<"$status")
+            ownwant=$(node scripts/automerge-plan.js own-state "$(jq -r .checks <<<"$judged")")
+            if [ -n "$ownnow" ] && [ -n "$ownwant" ] && [ "$ownnow" != "$ownwant" ]; then mark "$n" "$sha" "$ownwant"; fi
             # risk:high: the newest automated review (schemata-red[bot]) says CLEAN, and nothing landed after the commit it
             # saw but this workflow's own update-branch merges (#320). Two calls: the reviews, and one compare.
             rv='{"review":"ok"}'
@@ -278,6 +298,7 @@ jobs:
                 echo "#$n: up to date, but some of its checks never ran"
                 # shellcheck disable=SC2046  # one workflow file a word
                 start "$n" "$(getf "$n" ref)" $(getf "$n" kick)
+                mark "$n" "$(getf "$n" sha)" pending
                 break ;;
               update)
                 sha=$(getf "$n" sha); ref=$(getf "$n" ref)
@@ -305,6 +326,17 @@ jobs:
                   [ "$c" -ge "${#ws[@]}" ] && break
                   sleep 5
                 done
+                # make it visible (#444): GitHub shows this head's pull_request runs as held (action_required), and the
+                # runs started above don't show as the pull request's checks; an owner push "to re-run CI" would land
+                # mid-merge and, on risk:high, need a new review
+                mark "$n" "$new" pending
+                body="Automerge brought this branch up to date with main at ${new:0:7} and started its checks: ${ws[*]} ([runs](${GITHUB_SERVER_URL:-https://github.com}/$GH_REPO/actions?query=branch%3A$ref)).
+
+          GitHub holds this commit's own pull_request runs for approval (they show as action_required), because a push made with GITHUB_TOKEN starts none. The automerge/checks status on this commit follows the runs Automerge started, and it merges once they pass.
+
+          There's no need to push to re-run CI: a push lands in the middle of this, and on a risk:high pull request a push after the review needs a new review."
+                if gh pr comment "$n" --body "$body" >/dev/null 2>&1; then echo "#$n: commented that it was brought up to date"
+                else echo "::warning::#$n: could not comment that it was brought up to date"; fi
                 break ;;
               *) echo "::error::unexpected plan: $act"; failed=1; break ;;
             esac

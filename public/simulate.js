@@ -476,6 +476,52 @@
       if (pins && used.some(function (n) { return n !== pins.in && n !== pins.gnd && n !== pins.out; })) pins = null;
       return { name: m[0].replace(/^[^a-z0-9]/i, '').toUpperCase(), v: (neg ? -1 : 1) * +m[2], pins: pins, used: used };
     }
+    // A zener's voltage (#419): a voltage written on it wins ("5V1", "12V", "5.1 V"); else its part number's: the 1N47xx
+    // (1 W) and 1N52xx (500 mW, and its MMSZ52xx surface-mount twin) series from their datasheet tables, and BZX55 / BZX79 / BZX84 / BZX85 / BZV55 / BZV85 / BZT52 codes
+    // by the voltage after their tolerance letter ("C5V1" = 5.1 V, "B12" = 12 V). The digits of a part number are never a
+    // voltage ("BZX55C5V1" read as 5 V). Both written and disagreeing: the written one, with a note. Null when neither.
+    var N47 = [3.3, 3.6, 3.9, 4.3, 4.7, 5.1, 5.6, 6.2, 6.8, 7.5, 8.2, 9.1, 10, 11, 12, 13, 15, 16, 18, 20, 22, 24, 27, 30, 33, 36, 39, 43, 47, 51, 56, 62, 68, 75, 82, 91, 100];
+    var N52 = [2.4, 2.5, 2.7, 2.8, 3.0, 3.3, 3.6, 3.9, 4.3, 4.7, 5.1, 5.6, 6.0, 6.2, 6.8, 7.5, 8.2, 8.7, 9.1, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 22, 24, 25, 27, 28, 30, 33, 36, 39, 43, 47, 51, 56, 60, 62, 68, 75];
+    function zenerCode(code) {   // "5V1" -> 5.1, "12" -> 12, "3V3" -> 3.3
+      var m = /^(\d+)(?:V(\d*))?$/i.exec(code);
+      return m ? +(m[1] + (m[2] ? '.' + m[2] : '')) : null;
+    }
+    function zenerVolts(p) {
+      var text = String(p.value == null ? '' : p.value).trim(), toks = text.split(/[\s;\/]+|,(?!\d)/).filter(Boolean);
+      var part = null, partV = null, written = null, seriesPart = false, why = '', m;
+      for (var i = 0; i < toks.length; i++) {
+        var t = toks[i], nx = toks[i + 1];
+        if ((m = /^(?:1N(47|52)|MMSZ(52))(\d\d)[A-D]?(?:T\d)?$/i.exec(t))) {
+          m = [m[0], m[1] || m[2], m[3]];
+          var tbl = m[1] === '47' ? N47 : N52, k = +m[2] - (m[1] === '47' ? 28 : 21);
+          if (k >= 0 && k < tbl.length && !seriesPart) { part = t; partV = tbl[k]; seriesPart = true; why = 'its datasheet voltage'; }
+          continue;
+        }
+        if ((m = /^(?:BZX(?:55|79|84|85)|BZV(?:55|85)|BZT52)-?[A-D](\d+(?:V\d*)?)$/i.exec(t))) {
+          // a BZ series part with its tolerance code ("BZX55C5V1", "BZX79-C12"): it wins over any bare code in the text
+          var cv = zenerCode(m[1]);
+          if (cv != null && cv > 0 && cv <= 200 && !seriesPart) { part = t; partV = cv; seriesPart = true; why = 'the voltage code after its tolerance letter'; }
+          continue;
+        }
+        if (partV == null && (m = /^(?:-?[A-D](\d{1,3}V\d+)|-[A-D](\d{1,3})|[BC](\d{2}))$/i.exec(t))) {
+          // a bare tolerance code (review of #421): the V-decimal form ("C5V1", "B4V7"), after a dash ("-C12"), or B or C
+          // with two digits ("B12", "C12"). Never a designator: "D1", "C1", "D12", "Z2" are names, not volts.
+          var bv = zenerCode(m[1] || m[2] || m[3]);
+          if (bv != null && bv > 0 && bv <= 200) { part = t; partV = bv; why = 'a zener voltage code'; }
+          continue;
+        }
+        if (written == null && (m = /^(\d+(?:\.\d+)?)V(\d*)$/i.exec(t.replace(/^(\d+),(\d+)(?=V$)/i, '$1.$2')))) { written = +(m[1] + (m[2] && m[1].indexOf('.') < 0 ? '.' + m[2] : '')); continue; }
+        if (written == null && /^\d+(?:\.\d+)?$/.test(t) && nx != null && /^(?:V|volts?)$/i.test(nx)) { written = +t; i++; continue; }
+      }
+      if (written != null) {
+        if (partV != null && Math.abs(partV - written) > 1e-9) assumptions.push(p.id + ': ' + part + ' is a ' + format(partV, 'V') + ' zener, which disagrees with the ' + format(written, 'V') + ' written: ' + format(written, 'V') + ' used');
+        return written;
+      }
+      if (partV != null) { assumptions.push(p.id + ': ' + part + ' read as a ' + format(partV, 'V') + ' zener (' + why + ')'); return partV; }
+      // anything else: the value reader, unless a word of letters and digits (a part number) is all there is
+      if (toks.some(function (t) { return /[a-z]\d|\d[a-uw-z]/i.test(t) && !/^\d+(?:\.\d+)?[mkM]?[VW]$/i.test(t); })) return null;
+      return parseValue(p.value, 'V');
+    }
     // the backstop (review of #405): a capacitance of a farad or more, or an inductance of a henry or more, is rare on a
     // drawing, so one that no other note has explained gets a note of its own
     function bigValue(p, v, unit, what, noted) {
@@ -692,7 +738,7 @@
             d.n = 2; d.is = 0.01 / Math.exp(vf / (2 * VT)); d.led = true; d.vf = vf;   // vf at 10 mA
           }
           if (t === 'zener') {
-            var bv = parseValue(p.value, 'V');
+            var bv = zenerVolts(p);
             if (bv == null) { bv = 5.1; assumptions.push(p.id + ': zener voltage taken as 5.1 V'); }
             d.bv = Math.abs(bv);
           }

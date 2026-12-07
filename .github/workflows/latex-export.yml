@@ -1,5 +1,10 @@
 name: LaTeX exporter
 
+# Builds the LaTeX export bundle from ocaml/ and checks it is the one checked in (public/latex-export.js). Nobody can
+# build it locally (no OCaml toolchain), so when they differ the built bundle is uploaded as the "latex-export-bundle"
+# artifact (7 days) and the job fails with the command that fetches it (#385; docs/latex-export.md). The job only reads:
+# it never commits or pushes; the owner commits the downloaded bundle.
+
 on:
   # On main only when the OCaml side or this file changes: caches are scoped by branch and a pull request can read
   # main's, so this keeps the OCaml cache warm on main for every new pull request (otherwise each pull request's
@@ -38,6 +43,8 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
@@ -77,10 +84,32 @@ jobs:
         run: |
           sh scripts/build-latex-export.sh
           cp ocaml/_build/latex-export.js "$RUNNER_TEMP/latex-export-results/latex-export.js"
-      - name: Verify checked-in exporter bundle
+      - name: Verify the OCaml source is formatted
+        run: git diff --exit-code -- ocaml
+      # the compare does not fail the job by itself: on a mismatch the built bundle is uploaded first, then the job fails
+      - name: Compare with the checked-in bundle
+        id: bundle
         run: |
-          git diff --exit-code -- ocaml
-          cmp ocaml/_build/latex-export.js public/latex-export.js
+          if cmp -s ocaml/_build/latex-export.js public/latex-export.js; then
+            echo "same=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "same=false" >> "$GITHUB_OUTPUT"
+            mkdir -p "$RUNNER_TEMP/latex-export-bundle"
+            cp ocaml/_build/latex-export.js "$RUNNER_TEMP/latex-export-bundle/latex-export.js"
+          fi
+      - name: Upload the built bundle (it differs from the checked-in one)
+        if: ${{ steps.bundle.outputs.same == 'false' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: latex-export-bundle
+          path: ${{ runner.temp }}/latex-export-bundle/latex-export.js
+          if-no-files-found: error
+          retention-days: 7
+      - name: The checked-in bundle is out of date
+        if: ${{ steps.bundle.outputs.same == 'false' }}
+        run: |
+          echo "::error::public/latex-export.js is not the bundle built from ocaml/. Fetch the built one into public/ with: gh run download ${{ github.run_id }} -n latex-export-bundle -D public   then commit it and push (docs/latex-export.md)."
+          exit 1
       - name: Test geometry
         run: node --test tests/latex-export/geometry.test.js
       - name: Test generated LaTeX

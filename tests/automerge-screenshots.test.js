@@ -7,7 +7,7 @@ const { test } = require('node:test');
 const fs = require('node:fs');
 const path = require('node:path');
 const yaml = require('js-yaml');
-const { runStep } = require('./helpers/automerge-stub');
+const { runStep, STUB_TEST } = require('./helpers/automerge-stub');
 
 const ROOT = path.join(__dirname, '..');
 const WF = path.join(ROOT, '.github', 'workflows');
@@ -66,7 +66,7 @@ test('Screenshots can be dispatched by the gate, read-only, and dispatched runs 
   assert.match(group, /github\.event_name == 'pull_request'/);
 });
 
-test('stub: a UI pull request whose Screenshots run finishes last waits, then merges on the run that it wakes (#380)', () => {
+test('stub: a UI pull request whose Screenshots run finishes last waits, then merges on the run that it wakes (#380)', STUB_TEST, () => {
   const others = [green('Tests'), green('LaTeX exporter')];
   const going = runStep({ prs: { 1: { labels: LOW, files: UI, runs: [...others, { name: 'Screenshots', status: 'in_progress', conclusion: null }] } } });
   assert.equal(going.code, 0, going.log);
@@ -80,7 +80,7 @@ test('stub: a UI pull request whose Screenshots run finishes last waits, then me
   assert.match(done.calls, /^pr merge 1 /m);
 });
 
-test('stub: a red Screenshots run holds a UI pull request; a missing one is dispatched on its branch (#380)', () => {
+test('stub: a red Screenshots run holds a UI pull request; a missing one is dispatched on its branch (#380)', STUB_TEST, () => {
   const others = [green('Tests'), green('LaTeX exporter')];
   const red = runStep({ prs: { 1: { labels: LOW, files: UI, runs: [...others, { name: 'Screenshots', status: 'completed', conclusion: 'failure' }] } } });
   assert.equal(red.code, 0, red.log);

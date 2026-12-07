@@ -87,42 +87,61 @@
   function splitType(type) {
     if (typeof type !== 'string' || type.length > 80) return { type: null, value: '' };
     if (has(PINS, type)) return { type: type, value: '' };
-    var name = type.trim(), value = '', m = /^(.*?)\s*[([]\s*([^()[\]]*?)\s*[)\]]\s*$/.exec(name);
-    if (m && m[1]) { name = m[1]; value = m[2]; } else if ((m = /^(.*\S)\s+(\S*\d\S*)$/.exec(name))) { name = m[1]; value = m[2]; }
+    var name = type.trim(), value = '', trail = [], m = /^(.*?)\s*[([]\s*([^()[\]]*?)\s*[)\]]\s*$/.exec(name);
     // a reference designator beside the type ("Resistor R1", "LED D1", "Q1 NPN") names the part, it is not its value:
     // dropped. Value forms start with a digit ("4R7", "10k"), so they are kept (review of #374)
     var DESIGNATOR = /^[A-Za-z]{1,3}\d+$/;
-    if (DESIGNATOR.test(value)) value = '';
-    // values written before the type ("12V supply", "5V Supply", "1N4148 diode") (#458). A value there has a unit or a
-    // multiplier after its digits: a bare number is not one ("2 way switch", "3 pin header"), and "555 timer" names no
-    // part, so both stay as before. Of several ("12V 2A supply", "1k 5% resistor") the first that fits the part is kept:
-    // volts on a voltage source, amps on a current source, a resistance on a resistor or pot, and for any other part the
-    // first that is not a rating (volts, amps, watts or a tolerance); the others are dropped. A value after the type, or
-    // in brackets ("12V supply (bench)"), wins over them, as before (review of #458).
-    var toks = name.split(/\s+/), nLead = 0;
-    while (nLead < toks.length - 1 && LEAD_VALUE.test(toks[nLead]) && !DESIGNATOR.test(toks[nLead])) nLead++;
-    if (nLead) {
-      var rest = splitType(toks.slice(nLead).join(' '));
-      if (rest.type) {
-        var fit = toks.slice(0, nLead).filter(function (t) { return fitsPart(rest.type, t); })[0] || '';
-        return { type: rest.type, value: value || rest.value || fit };
+    if (m && m[1]) { name = m[1]; value = DESIGNATOR.test(m[2]) ? '' : m[2]; }
+    else {
+      // values after the type: the last word with a digit, and value words before it ("battery 9V 500mAh") (#466)
+      var ws = name.split(/\s+/);
+      if (ws.length > 1 && /\d/.test(ws[ws.length - 1])) {
+        trail.unshift(ws.pop());
+        while (ws.length > 1 && LEAD_VALUE.test(ws[ws.length - 1]) && !DESIGNATOR.test(ws[ws.length - 1])) trail.unshift(ws.pop());
+        name = ws.join(' ');
+        if (trail.length === 1 && DESIGNATOR.test(trail[0])) trail = [];
       }
     }
-    var words = name.split(/\s+/);
-    for (var i = 0; i < words.length; i++) {
-      var k = knownType(words.slice(i).join(' '));
-      if (k === 'battery' && i > 0 && NOT_A_CELL.test(words[i - 1])) break;
-      if (k) return { type: k, value: value };
-      // "555 timer" is not a timer part: no dropping a word with a number, unless it is a designator
-      if (/\d/.test(words[i]) && !DESIGNATOR.test(words[i])) break;
+    // values written before the type ("12V supply", "5V Supply", "1N4148 diode") (#458). A value there has a unit or a
+    // multiplier after its digits: a bare number is not one ("2 way switch", "3 pin header"), and "555 timer" names no
+    // part, so both stay as before. Of all the values around the type ("12V 2A supply", "1k 5% resistor", "10V battery
+    // 2Ah") the first that fits the part is kept: volts on a voltage source, amps on a current source, a resistance on a
+    // resistor or pot, and for any other part the first that is not a rating (volts, amps, watts or a tolerance); the
+    // others are dropped. When none fits, a lone value after the type is kept, as before ("battery 2Ah"). A value in
+    // brackets ("12V supply (bench)") wins over them all (review of #458, #466).
+    var toks = name.split(/\s+/), nLead = 0, k = null;
+    while (nLead < toks.length - 1 && LEAD_VALUE.test(toks[nLead]) && !DESIGNATOR.test(toks[nLead])) nLead++;
+    if (nLead) k = splitType(toks.slice(nLead).join(' ')).type;
+    if (!k) {
+      nLead = 0;
+      for (var i = 0; i < toks.length && !k; i++) {
+        k = knownType(toks.slice(i).join(' '));
+        // "load cell", "solar cell": not a battery (#459)
+        if (k === 'battery' && i > 0 && NOT_A_CELL.test(toks[i - 1])) { k = null; break; }
+        // "555 timer" is not a timer part: no dropping a word with a number, unless it is a designator
+        if (!k && /\d/.test(toks[i]) && !DESIGNATOR.test(toks[i])) break;
+      }
     }
-    return { type: null, value: '' };
+    if (!k) return { type: null, value: '' };
+    // a capacitor's polarity words decide between the two symbols, whichever word matched the part (review of #459):
+    // "electrolytic cap", "tantalum cap", "polarized cap" are polarized; "non-polarized", "non polarized" and "bipolar"
+    // (a bipolar electrolytic has no polarity) are not
+    if (k === 'capacitor' || k === 'capacitor_polarized') {
+      var said = toks.join(' ').toLowerCase().replace(/-/g, ' ');
+      if (/\b(?:non|un)\s*polari[sz]ed\b|\bnon\s*polar\b|\bbipolar\b/.test(said)) k = 'capacitor';
+      else if (/\b(?:electrolytic|tantalum|polari[sz]ed)\b/.test(said)) k = 'capacitor_polarized';
+    }
+    if (value) return { type: k, value: value };
+    var around = toks.slice(0, nLead).concat(trail);
+    var fit = around.filter(function (t) { return fitsPart(k, t); })[0];
+    return { type: k, value: fit || (trail.length === 1 ? trail[0] : '') };
   }
   function canonType(type) {
     if (typeof type !== 'string') return type;
     if (has(PINS, type)) return type;
     return splitType(type).type || type;
   }
+  var SOURCE_GROUND = { gnd: '2', ground: '2', '0v': '2', '0': '2', com: '2', common: '2' };
   var TYPE_ALIASES = {
     // numbers are the 741 / DIP-8 single op-amp pinout that students build: 2 inverting input, 3 non-inverting, 6 output,
     // 7 V+, 4 V-. Pins 1 and 5 (offset null) and 8 (NC) are not in the model, so a wire to them is reported as skipped.
@@ -134,6 +153,9 @@
     // a pot's ends as printed: A / CCW is pin 1 (the end the wiper reaches turned fully counter-clockwise), B / CW is
     // pin 2, W / wiper / tap the wiper (the usual A-W-B and CCW-W-CW labels)
     potentiometer: { '3': 'w', wiper: 'w', tap: 'w', a: '1', ccw: '1', b: '2', cw: '2' },
+    // a source's ground terminal is its negative end: "PSU.GND", "BT1.0V", "V1.com" (#466). Sources only: on a resistor
+    // or a capacitor "gnd" says nothing about which end, so it stays no pin of it
+    battery: SOURCE_GROUND, voltage_source: SOURCE_GROUND, ac_source: SOURCE_GROUND,
   };
   var GENERIC_ALIASES = { '+': '1', '-': '2', '−': '2', a: '1', k: '2', anode: '1', cathode: '2', pos: '1', neg: '2', positive: '1', negative: '2', plus: '1', minus: '2', left: '1', right: '2', in: '1', out: '2', p: '1', n: '2' };
 

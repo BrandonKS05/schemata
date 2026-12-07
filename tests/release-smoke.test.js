@@ -1,6 +1,6 @@
 // #407: before a release gets its files, the release workflow checks the app users install. In the read-only build
 // job it mounts the built DMG read-only, checks the app in it (check-app-build, version = the tag), starts it hidden
-// with SCHEMATA_SMOKE=1 (scripts/app-smoke-run.sh, the runner the App build workflow uses too) and checks the result
+// with SCHEMATA_SMOKE=1 (scripts/ci-launch-check.sh, the runner the App build workflow uses too) and checks the result
 // (check-app-smoke). Only then is the artifact uploaded; the jobs that write wait for the build job and run no repo
 // code. The runner is tested here with a fake .app whose executable is a shell script: nothing real is launched.
 'use strict';
@@ -16,7 +16,7 @@ const ROOT = path.join(__dirname, '..');
 const WF = path.join(ROOT, '.github', 'workflows');
 const release = () => yaml.load(fs.readFileSync(path.join(WF, 'release.yml'), 'utf8'));
 const VERSION = require(path.join(ROOT, 'package.json')).version;
-const RUNNER = path.join(ROOT, 'scripts', 'app-smoke-run.sh');
+const RUNNER = path.join(ROOT, 'scripts', 'ci-launch-check.sh');
 
 const at = (steps, pred, what) => { const i = steps.findIndex(pred); assert.ok(i >= 0, what); return i; };
 const runs = (re) => (s) => re.test(s.run || '');
@@ -26,7 +26,7 @@ test('the build job: build, mount the DMG read-only, check its app against the t
   const build = at(steps, runs(/npm run build:mac/), 'the build');
   const mount = at(steps, runs(/hdiutil attach[^\n]*-readonly/), 'hdiutil attach -readonly');
   const appCheck = at(steps, runs(/node scripts\/check-app-build\.js [^\n]*--version "\$\{TAG#v\}"/), 'check-app-build with the tag\'s version');
-  const smoke = at(steps, runs(/sh scripts\/app-smoke-run\.sh /), 'the hidden launch');
+  const smoke = at(steps, runs(/sh scripts\/ci-launch-check\.sh /), 'the hidden launch');
   const result = at(steps, runs(/node scripts\/check-app-smoke\.js /), 'check-app-smoke');
   const detach = at(steps, runs(/hdiutil detach/), 'hdiutil detach');
   const upload = at(steps, (s) => /^actions\/upload-artifact@/.test(s.uses || '') && s.with && s.with.name === 'mac-app', 'the mac-app upload');
@@ -58,7 +58,7 @@ test('permissions: the build job reads; the jobs that write wait for it and run 
 
 test('the App build workflow uses the same runner (#407)', () => {
   const src = fs.readFileSync(path.join(WF, 'app-build.yml'), 'utf8');
-  assert.match(src, /sh scripts\/app-smoke-run\.sh /);
+  assert.match(src, /sh scripts\/ci-launch-check\.sh /);
 });
 
 // a fake Schemata.app whose executable is a shell script `body`
@@ -72,7 +72,7 @@ function fakeApp(body) {
   return { dir, app, done: () => fs.rmSync(dir, { recursive: true, force: true }) };
 }
 
-test('app-smoke-run.sh starts the app\'s executable with the flag and the result path, and prints its log (#407)', { skip: process.platform === 'win32' }, () => {
+test('ci-launch-check.sh starts the app\'s executable with the flag and the result path, and prints its log (#407)', { skip: process.platform === 'win32' }, () => {
   const a = fakeApp('echo "flag=$SCHEMATA_SMOKE"; printf \'{"ok":true}\' > "$SCHEMATA_SMOKE_RESULT"; exit 0');
   try {
     const result = path.join(a.dir, 'smoke.json'), log = path.join(a.dir, 'smoke.log');
@@ -85,7 +85,7 @@ test('app-smoke-run.sh starts the app\'s executable with the flag and the result
   } finally { a.done(); }
 });
 
-test('app-smoke-run.sh: an app that never quits is killed by the watchdog, and the run still ends (#407)', { skip: process.platform === 'win32', timeout: 30000 }, () => {
+test('ci-launch-check.sh: an app that never quits is killed by the watchdog, and the run still ends (#407)', { skip: process.platform === 'win32', timeout: 30000 }, () => {
   const a = fakeApp('exec sleep 60');
   try {
     const t0 = Date.now();

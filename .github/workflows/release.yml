@@ -9,6 +9,12 @@ name: Release (macOS app)
 # separate upload job, which runs no npm and no third-party actions (only actions/download-artifact), holds the one
 # write permission and attaches them to the release.
 #
+# The app users install is checked before it is attached (#407): the build job mounts the .dmg read-only, checks the
+# app in it (scripts/check-app-build.js: its files, and its version is the tag's), starts it hidden for the launch check
+# (scripts/ci-launch-check.sh with SCHEMATA_SMOKE=1, then scripts/check-app-smoke.js) and unmounts it. A failure stops
+# the job before its artifact is uploaded, so the upload job never runs, and the notes job, which waits for the build
+# job too, leaves the release as it is.
+#
 # Release notes (#367): the draft-notes job drafts notes from the pull requests merged since the previous v* tag
 # (scripts/release-notes.js, grouped by area; it runs our script, so it can only read), and the notes job, which runs no
 # code, sets them as the release body if the release was published with an empty one. Notes written by hand stay.
@@ -63,6 +69,30 @@ jobs:
           files=(dist/*.dmg dist/*.zip)
           if [ ${#files[@]} -eq 0 ]; then echo "::error::no .dmg or .zip in dist/"; ls -la dist || true; exit 1; fi
           ls -la "${files[@]}"
+      - name: Mount the .dmg read-only
+        run: |
+          shopt -s nullglob
+          dmgs=(dist/*.dmg)
+          if [ ${#dmgs[@]} -ne 1 ]; then echo "::error::expected one .dmg in dist/, found ${#dmgs[@]}"; exit 1; fi
+          hdiutil attach -readonly -nobrowse -noautoopen -mountpoint "$RUNNER_TEMP/dmg" "${dmgs[0]}"
+      - name: Check the app in the .dmg (its files, and its version is the tag's)
+        run: node scripts/check-app-build.js "$RUNNER_TEMP/dmg" --version "${TAG#v}"
+      - name: Start the app in the .dmg hidden (launch check)
+        run: sh scripts/ci-launch-check.sh "$RUNNER_TEMP/dmg/$(ls "$RUNNER_TEMP/dmg" | grep '\.app$' | head -1)" "$RUNNER_TEMP/smoke.json" "$RUNNER_TEMP/smoke.log"
+      - name: Check the launch check's result
+        run: node scripts/check-app-smoke.js "$RUNNER_TEMP/smoke.json"
+      - name: Unmount the .dmg
+        if: ${{ always() }}
+        run: hdiutil detach "$RUNNER_TEMP/dmg" -force || true
+      - uses: actions/upload-artifact@v4
+        if: ${{ failure() }}
+        with:
+          name: launch-check
+          path: |
+            ${{ runner.temp }}/smoke.log
+            ${{ runner.temp }}/smoke.json
+          if-no-files-found: ignore
+          retention-days: 7
       - uses: actions/upload-artifact@v4
         with:
           name: mac-app
@@ -124,7 +154,7 @@ jobs:
           retention-days: 3
 
   notes:
-    needs: draft-notes
+    needs: [draft-notes, build]   # a release whose app failed its checks is left as it is (#407)
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:

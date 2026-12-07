@@ -93,7 +93,9 @@
   // kind: 'ok' (✓), 'warn' (!) or 'bad' (×), from the caller; without one the message has no mark (#399)
   function toast(msg, kind) {
     if (!toaster) toaster = Toast.createToast(els.toast, { stay: true, setTimeout: setTimeout.bind(window), clearTimeout: clearTimeout.bind(window) });
-    toaster.show(msg);
+    // the mark is aria-hidden: a failure or a warning also says so in words, and a failure is said at once (#401)
+    els.toast.setAttribute('aria-live', kind === 'bad' ? 'assertive' : 'polite');
+    toaster.show(msg, { prefix: kind === 'bad' ? 'Error: ' : kind === 'warn' ? 'Warning: ' : '' });
     var mk = StatusLine.mark(kind);
     els.stMark.textContent = mk.glyph; els.stMark.className = 'st-mark ' + mk.cls;
     ST_AT = Date.now(); renderAge();
@@ -3485,6 +3487,9 @@
   }
   function select(sel) {
     var was = state.sel; state.sel = sel; HINT_LAST = '';
+    // one voice per step: the focused part says its own name (parts.js). The role=status hint says the keys once, when
+    // a part is selected from nothing selected, and stays quiet while the selection walks from part to part (#401)
+    if (sel && sel.kind === 'comp' && !(was && was.kind === 'comp')) KEYS_PENDING = true;
     if (was && was.kind === 'label' && !(sel && sel.kind === 'label' && sel.i === was.i)) dropEmptyLabelsNow();   // leaving a label
     applySelection(); renderInspector(); paperLabel();
   }
@@ -3508,12 +3513,27 @@
   function paperLabel() {
     var n = navParts().length, s = state.sel, c = s && s.kind === 'comp' ? findComp(s.id) : null, w = s && s.kind === 'wire' ? wires()[s.i] : null;
     var l = 'Schematic' + (n ? ', ' + n + ' part' + (n === 1 ? '' : 's') : '');
-    if (state.frozen && n) l += c ? '. Selected: ' + PartNav.partLabel(c) : w ? '. Selected: ' + WireKeys.wireName(w) : '. Press ] or [ to select a part';
+    if (state.frozen && n) l += c ? '. Selected: ' + PartNav.partLabel(c) : w ? '. Selected: ' + WireKeys.wireName(w) : '. Press Tab or the arrows to select a part';
     if (els.paper.getAttribute('aria-label') !== l) els.paper.setAttribute('aria-label', l);
   }
   function focusPart(id) {
     var g = [].slice.call(els.paper.querySelectorAll('g.comp')).filter(function (x) { return x.getAttribute('data-id') === id; })[0];
     if (g && g.getAttribute('tabindex') != null) g.focus();
+  }
+  // what a selected part's keys are, said once on selection (#401)
+  var KEYS_SEL = 'Tab or arrows: next part. Enter: edit its value. Alt+arrows: nudge. R rotates, ⌫ deletes.', KEYS_PENDING = false;
+  // Tab and Shift+Tab, and the arrows, walk the parts in reading order (the order [ and ] take) and select each; Tab past
+  // the last part (Shift+Tab before the first) leaves the drawing as usual (#401)
+  function walkKey(e) {
+    var arrow = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[e.key];
+    var dir = e.key === 'Tab' ? (e.shiftKey ? -1 : 1) : arrow && !e.shiftKey ? arrow : 0;
+    if (!dir) return false;
+    var list = navParts(); if (!list.length) return false;
+    var s = state.sel, cur = s && s.kind === 'comp' && findComp(s.id) ? s.id : null;
+    if (e.key === 'Tab' && cur && cur === PartNav.nextPart(list, null, -dir)) return false;   // at the end that way: Tab goes on out
+    var id = PartNav.nextPart(list, cur, dir); if (id == null) return false;
+    e.preventDefault(); e.stopPropagation(); select({ kind: 'comp', id: id }); focusPart(id);
+    return true;
   }
   function partNavKey(e) {
     if (!state.frozen || e.metaKey || e.ctrlKey || e.altKey || els.latexDialog.open || els.recentDialog.open) return;
@@ -3532,14 +3552,18 @@
       select({ kind: 'wire', i: wi }); focusPaper();
       return;
     }
+    if (walkKey(e)) return;
     if (e.key === '[' || e.key === ']') {
       var s = state.sel, cur = s && s.kind === 'comp' ? s.id : null;
       var id = PartNav.nextPart(navParts(), cur, e.key === ']' ? 1 : -1);
       if (id == null) return;
       e.preventDefault(); select({ kind: 'comp', id: id }); focusPart(id);
-    } else if (e.key === 'Enter') {
-      var g = e.target.closest && e.target.closest('g.comp'); if (!g) return;
-      e.preventDefault(); select({ kind: 'comp', id: g.getAttribute('data-id') });
+    } else if (e.key === 'Enter') {   // the part with focus (or the selected one): select it and go to its Value (#401)
+      var g = e.target.closest && e.target.closest('g.comp'), sel = state.sel && state.sel.kind === 'comp' ? state.sel.id : null;
+      var pid = g ? g.getAttribute('data-id') : sel; if (!pid || !findComp(pid)) return;
+      e.preventDefault();
+      if (pid !== sel) select({ kind: 'comp', id: pid });
+      els.popValue.focus(); els.popValue.select();
     }
   }
   // What each field shows. A field being typed in is not rewritten, unless the selection has moved to another part or
@@ -3564,7 +3588,8 @@
     // Delete just did is read out (#222)
     var picked = !!(comp || wire || label), said = HINT_SAY; HINT_SAY = ''; if (said) HINT_LAST = said;
     els.inspHint.hidden = false; els.inspHint.classList.toggle('vh', picked);
-    if (picked && said) els.inspHint.textContent = said;   // otherwise left as it is: a redraw must not cut the sentence off
+    if (picked && said) { els.inspHint.textContent = said; KEYS_PENDING = false; }   // otherwise left as it is: a redraw must not cut the sentence off
+    else if (comp && KEYS_PENDING) { els.inspHint.textContent = KEYS_SEL; KEYS_PENDING = false; }
     els.inspComp.hidden = !comp; els.inspWire.hidden = !wire;
     if (comp) {
       fillTypeOptions(els.popType, comp.type);
@@ -3584,10 +3609,12 @@
       els.popSize.value = Number(label.size) >= 1.5 ? '2' : Number(label.size) > 0 && Number(label.size) < 0.85 ? '0.7' : '1';
     } else {
       var keep = HINT_LAST && els.inspHint.textContent === HINT_LAST;   // "Wire deleted…" stays until the selection changes
-      els.inspHint.textContent = said || (keep ? HINT_LAST : comps().length ? 'Click a part to change it.' : 'Add a part to start.');
+      els.inspHint.textContent = said || (keep ? HINT_LAST : comps().length ? 'Click a part, or Tab into the drawing and use the arrows, to change it.' : 'Add a part to start.');
     }
-    renderReadout(); markSimRow();
+    renderReadout(); markSimRow(); renderKeys(!!comp);
   }
+  // the status line's key hints: only keys that work now (#401)
+  function renderKeys(sel) { $$('[data-when]', els.statusLine).forEach(function (k) { k.hidden = (k.getAttribute('data-when') === 'sel') !== sel; }); }
   // the readout under the fields (#317): what the selected part is doing, while Simulate is on and has a result for it.
   // A part with several values (a transistor) or an open switch has its line in the table instead.
   function renderReadout() {
@@ -3640,6 +3667,7 @@
     var snap = History.step(HIST, d);
     if (snap === null) { toast(d < 0 ? 'Nothing to undo' : 'Nothing to redo', 'warn'); return; }
     state.circuit = JSON.parse(snap);
+    if (HINT_LAST) { HINT_LAST = ''; els.inspHint.textContent = ''; }   // "R1 deleted." is not true after an undo (#401); emptying says nothing
     if (state.sel && state.sel.kind === 'comp' && !findComp(state.sel.id)) state.sel = null;
     if (state.sel && state.sel.kind !== 'comp') state.sel = null;
     state.wiring = null;
@@ -3659,15 +3687,22 @@
   }
   function deleteSelection() {
     var s = state.sel; if (!s || !state.circuit) return;
+    // where the focus was when the delete started: the drawing, or the inspector whose controls are about to hide (#413)
+    var ae = document.activeElement, next = null, wasIn = !!(ae && ae.closest && ae.closest('#paper, #inspector'));
     if (s.kind === 'comp') {
+      var list = navParts(), after = PartNav.nextPart(list, s.id, 1);
+      next = after !== s.id ? after : null;   // the next part in reading order goes on being selected (#401)
       var split = Schematic.endSplitter(comps());   // read before the part goes, so its own ends still name it (#292)
       state.circuit.wires = wires().filter(function (w) { return !touches(w, s.id, split); });
       state.circuit.components = comps().filter(function (c) { return c.id !== s.id; });
     } else if (s.kind === 'label') state.circuit.labels = labels().filter(function (l, i) { return i !== s.i; });
     else { HINT_SAY = 'Wire deleted: ' + WireKeys.wireName(wires()[s.i]).replace(/^Wire /, '') + '.'; state.circuit.wires = WireKeys.removeWire(wires(), s.i); }
-    state.sel = null;
+    if (s.kind === 'comp') { HINT_SAY = s.id + ' deleted.'; HINT_LAST = ''; }   // said, then the next part says itself as it takes focus
+    state.sel = next ? { kind: 'comp', id: next } : null;
     changed();
-    if (s.kind === 'wire') focusPaper();   // { or } goes on from here
+    if (next) { if (wasIn) { focusPart(next); setTimeout(function () { if (state.sel && state.sel.id === next) focusPart(next); }, 0); } }   // again after the redraw: parts.js puts focus back near where it was
+    else if (s.kind === 'wire' || wasIn) focusPaper();   // { or } goes on from here; with no part left, the drawing
+    if (wasIn) setTimeout(function () { var a = document.activeElement; if (!a || a === document.body || !a.isConnected) focusPaper(); }, 0);   // never left on <body>
   }
   function touches(w, id, split) { var f = split || Schematic.endSplitter(comps()), a = f(w.from), b = f(w.to); return !!(a && a.id === id) || !!(b && b.id === id); }
   function renameComp(comp, newId) {
@@ -3682,8 +3717,8 @@
   function rotateSelected() { var c = state.sel && state.sel.kind === 'comp' && findComp(state.sel.id); if (c) { c.rotation = (normRot(c.rotation) + 90) % 360; changed(); } }
   function moveSelected(dx, dy) {
     var s = state.sel, l = s && s.kind === 'label' ? labels()[s.i] : null;
-    if (l) { l.x = clamp(l.x + dx, 2, GRID_MAX); l.y = clamp(l.y + dy, 2, GRID_MAX); changed('move:label:' + s.i); return; }
-    var c = s && s.kind === 'comp' && findComp(s.id); if (c) { c.x = clamp(c.x + dx, 4, GRID_MAX); c.y = clamp(c.y + dy, 4, GRID_MAX); changed('move:' + c.id); }
+    if (l) { l.x = clamp(l.x + dx, 2, GRID_MAX); l.y = clamp(l.y + dy, 2, GRID_MAX); changed(); return; }   // each nudge its own undo step (#401)
+    var c = s && s.kind === 'comp' && findComp(s.id); if (c) { c.x = clamp(c.x + dx, 4, GRID_MAX); c.y = clamp(c.y + dy, 4, GRID_MAX); changed(); }
   }
   function unitsPerPx() {
     var svg = $('svg', els.paper); if (!svg) return 0.1;
@@ -3813,7 +3848,7 @@
       if (nx !== c.x || ny !== c.y) { c.x = nx; c.y = ny; renderPaper(); }
     });
     els.paper.setAttribute('tabindex', '0'); els.paper.setAttribute('role', 'group');   // focusable: [ and ] select parts
-    els.paper.addEventListener('keydown', partNavKey);
+    els.paper.addEventListener('keydown', partNavKey, true);   // first: on a frozen drawing the arrows walk the parts (#401)
     var endDrag = function () { if (drag) { drag = null; renderMeta(); histPush(); } };
     els.paper.addEventListener('pointerup', endDrag); els.paper.addEventListener('pointercancel', endDrag);
 

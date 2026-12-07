@@ -479,6 +479,7 @@ select.field { appearance: none; -webkit-appearance: none; background-image: var
 .toast { position: relative; z-index: 41; flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--ink); }   /* in the flow, but drawn above an open sheet's scrim, so a message while it is open is seen */
 .st-age { flex: none; color: var(--ink-2); }
 .st-keys { margin-left: auto; display: flex; gap: var(--s3); flex: none; }
+.st-keys > [hidden] { display: none; }   /* a key that needs a selection, with none (#401) */
 body:not(:has(> main.phase-locked)) .st-keys { display: none; }   /* the editing keys, only while editing */
 .st-keys kbd { display: inline-block; min-width: 1.4em; padding: 0 4px; margin-right: 3px; border: 1px solid var(--rule-strong); border-radius: 3px; font: 500 11px/16px var(--font-mono); text-align: center; color: var(--ink); }
 

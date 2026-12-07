@@ -21,7 +21,11 @@
       var ph = p.ac ? Math.round(p.ac.phase * 10) / 10 : 0;
       if (ph <= -180) ph += 360;   // (−180°, 180°]: an inverted signal reads 180°
       var ac = p.ac ? 'V_peak ' + fmt(p.ac.amp, 'V') + ' / ' + (ph === 0 ? 0 : ph).toFixed(1).replace('-', '−') + '°' + (p.ac.clipped ? ' (clips: not valid)' : '') : '';
-      var hot = warnings.some(function (w) { return typeof w === 'string' && w.indexOf(c.id + ' ') === 0; });
+      // a diode or transistor circuit on AC (#330): the part's figures with the source at its positive peak, labelled so
+      var pk = result && result.peak && result.peak.parts && result.peak.parts[c.id];
+      if (pk && !ac) ac = 'at the positive peak: ' + (pk.lines ? pk.lines.join(', ') : fmt(pk.v, 'V') + ', ' + fmt(Math.abs(pk.i || 0), 'A'));
+      var peakWarnings = (result && result.peak && result.peak.warnings) || [];   // hot at the positive peak too (#330)
+      var hot = warnings.concat(peakWarnings).some(function (w) { return typeof w === 'string' && w.indexOf(c.id + ' ') === 0; });
       if (p.open) return { id: c.id, v: 'open', i: '0 A', p: '', hot: hot, note: '' };
       var power = p.kind === 'E' ? '' : fmt(p.p, 'W');
       if (p.lines) {

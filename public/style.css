@@ -975,6 +975,12 @@ main.phase-trace .phase-badge, main.phase-trace .vf-zoom { display: none !import
   .recent-info small { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 }
 
+/* ---- phone width: the error banner's and the frozen sheet's actions by finger (#461): Try again, Back to live, Add a part, Open settings are the
+   page's next step when nothing is drawn, so they are a real 48px, not just a larger hit area. Nothing here applies above 600px. */
+@media (max-width: 600px) {
+  #errorBox .btn, #errorBox .btn.small, .empty .btn, .empty .btn.small { height: 48px; min-width: 48px; }
+}
+
 /* ---- phone width: the desk set-up flow by finger (#475): Skip, Start scanning and Start anyway are the flow's only actions, so they are a real
    48px tall (Skip was 34px). Nothing here applies above 600px. */
 @media (max-width: 600px) {

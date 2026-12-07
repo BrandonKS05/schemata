@@ -15,7 +15,7 @@
 </head>
 <body>
   <header class="topbar">
-    <div class="brand"><svg viewBox="0 0 28 28" width="20" height="20" aria-hidden="true"><symbol id="logoMark" viewBox="0 0 28 28"><g fill="none" stroke="currentColor" stroke-linecap="round"><rect x="1" y="1" width="26" height="26" rx="3.5" stroke-width="2"/><path d="M14 21L8.5 14M14 21L19.5 14M8.5 14L5.5 7M8.5 14L11.5 7M19.5 14L16.5 7M19.5 14L22.5 7" stroke-width="1.5"/></g><g fill="currentColor"><circle cx="5.5" cy="7" r="1.9"/><circle cx="8.5" cy="14" r="1.9"/><circle cx="11.5" cy="7" r="1.9"/><circle cx="14" cy="21" r="1.9"/><circle cx="16.5" cy="7" r="1.9"/><circle cx="19.5" cy="14" r="1.9"/><circle cx="22.5" cy="7" r="1.9"/></g></symbol><use href="#logoMark"/></svg>Schemata</div>
+    <div class="brand"><svg viewBox="0 0 28 28" width="20" height="20" aria-hidden="true"><symbol id="logoMark" viewBox="0 0 28 28"><g fill="none" stroke="currentColor" stroke-linecap="round"><rect x="1" y="1" width="26" height="26" rx="3.5" stroke-width="2"/><path d="M14 21L8.5 14M14 21L19.5 14M8.5 14L5.5 7M8.5 14L11.5 7M19.5 14L16.5 7M19.5 14L22.5 7" stroke-width="1.5"/></g><g fill="currentColor"><circle cx="5.5" cy="7" r="1.9"/><circle cx="8.5" cy="14" r="1.9"/><circle cx="11.5" cy="7" r="1.9"/><circle cx="14" cy="21" r="1.9"/><circle cx="16.5" cy="7" r="1.9"/><circle cx="19.5" cy="14" r="1.9"/><circle cx="22.5" cy="7" r="1.9"/></g></symbol><use href="#logoMark"/></svg><span class="brand-name">Schemata</span></div>
     <!-- the camera below 1280px (#316): the frozen frame as a chip -->
     <button class="cam-chip" id="camChip" type="button" title="Back to live (space)" hidden><span class="thumb" aria-hidden="true"><img id="camChipImg" alt=""></span><span class="lamp still" aria-hidden="true"></span><span id="camChipState">Frozen</span><span class="chip-act">Back to live</span></button>
     <span class="spacer"></span>
@@ -46,11 +46,12 @@
       </span>
       <div class="menu" id="moreMenu">
         <!-- 800px and less: the history group in one menu; each item clicks the real button -->
-        <button class="icon-btn" id="moreBtn" aria-label="More" aria-haspopup="menu" aria-expanded="false" aria-controls="moreList" title="Recent, Undo edits, Start over"><svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><circle cx="3.5" cy="8" r="1.4"/><circle cx="8" cy="8" r="1.4"/><circle cx="12.5" cy="8" r="1.4"/></svg></button>
+        <button class="icon-btn" id="moreBtn" aria-label="More" aria-haspopup="menu" aria-expanded="false" aria-controls="moreList" title="Recent, Undo edits, Start over, Export"><svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><circle cx="3.5" cy="8" r="1.4"/><circle cx="8" cy="8" r="1.4"/><circle cx="12.5" cy="8" r="1.4"/></svg></button>
         <div class="menu-list" id="moreList" role="menu" aria-label="More" hidden>
           <button class="menu-item" role="menuitem" data-for="recentBtn"><b>Recent</b><small>Reopen a drawing from before</small></button>
           <button class="menu-item" role="menuitem" data-for="undoBtn"><b>Undo edits</b><small>Back to the last read</small></button>
           <button class="menu-item" role="menuitem" data-for="clearBtn"><b>Start over</b><small>Begin a new drawing</small></button>
+          <button class="menu-item more-narrow" role="menuitem" data-for="exportBtn"><b>Export</b><small>SVG, PDF, LaTeX, SPICE</small></button>   <!-- 600px and less, where Export leaves the bar (#400) -->
         </div>
       </div>
     </div>

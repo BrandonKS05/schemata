@@ -148,6 +148,14 @@
         </div>
         <div class="setup-note">Drag a corner of the outline if it is off. A usable outline that holds still for a second is used on its own.</div>
       </div>
+      <!-- no camera (the web, #435): one line and a way in, instead of a black viewfinder -->
+      <div class="web-start" id="webStart" hidden>
+        <p class="web-start-msg">Desk View only works in the Schemata desktop app.</p>
+        <div class="web-start-acts">
+          <button class="btn primary" id="sampleBtn">Open the sample drawing</button>
+          <button class="btn" id="recentDrawingsBtn" hidden>Recent drawings</button>
+        </div>
+      </div>
       <div class="dbg" id="dbg" hidden>
         <div class="dbg-h"><span>Camera tuning</span><span class="dbg-stat" id="dbgStat">—</span><button class="btn small" id="dbgForget" title="Drop the page corners and find the page again">Forget page</button><button class="btn small" id="dbgDefaults">Defaults</button></div>
         <div class="dbg-grid" id="dbgGrid"></div>

@@ -123,6 +123,7 @@ const KINDS = {
   "'Cleared'": "'ok'",
   "c.id + ' checked'": "'ok'",
   "'Nothing to export yet'": "'warn'",
+  "'Could not open the sample drawing'": "'bad'",   // the web start (#435)
   "'Could not build the netlist'": "'bad'",
   "'SPICE netlist saved'": "'ok'",
   'msg': "ok ? 'ok' : 'bad'",

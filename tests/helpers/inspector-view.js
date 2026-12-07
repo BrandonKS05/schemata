@@ -11,6 +11,7 @@ const assert = require('node:assert/strict');
 const { test } = require('node:test');
 const { withBrowser } = require('./browser.js');
 const { startDevServer } = require('./dev-server.js');
+const { ready, settled, until } = require('./settle.js');
 
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 function circuit() {   // 25 resistors in 5 rows: a drawing tall enough that the page is longer than the screen
@@ -27,16 +28,16 @@ async function openApp(browser, srv, vp, { reduced = true } = {}) {
   await ctx.route('**/api/**', (r) => r.fulfill({ status: 200, contentType: 'application/json', body: '{}' }));
   await ctx.addInitScript((c) => { if (sessionStorage.getItem('s')) return; sessionStorage.setItem('s', '1'); localStorage.setItem('cs.recent', JSON.stringify([{ id: 't1', title: 'Test', at: Date.now(), circuit: c, notes: null }])); localStorage.setItem('schemata.sim', '0'); }, circuit());
   const p = await ctx.newPage(); const errs = []; p.on('pageerror', (e) => errs.push(String(e)));
-  await p.goto(srv.url + '/'); await wait(800);
+  await p.goto(srv.url + '/'); await ready(p);
   await p.evaluate(() => {
     const b = ['recentStartBtn', 'recentBtn'].map((i) => document.getElementById(i)).find((e) => e && e.offsetParent !== null);
     if (b) return b.click();
     document.getElementById('moreBtn').click();
     [...document.querySelectorAll('#moreList [role=menuitem]')].find((m) => /Recent/.test(m.textContent)).click();
-  }); await wait(300);
-  await p.evaluate(() => document.querySelector('#recentList .recent-row .btn.primary').click()); await wait(800);
-  await p.keyboard.press('Escape'); await wait(150);
-  await p.evaluate(() => window.scrollTo(0, 0)); await wait(100);
+  }); await until(p, () => document.getElementById('recentDialog').open);
+  await p.evaluate(() => document.querySelector('#recentList .recent-row .btn.primary').click()); await settled(p);
+  await p.keyboard.press('Escape'); await settled(p);
+  await p.evaluate(() => window.scrollTo(0, 0)); await settled(p);
   const k = {
     ctx, p, errs,
     sel: () => p.evaluate(() => (window.__cs && window.__cs.state.sel && window.__cs.state.sel.id) || null),
@@ -48,7 +49,7 @@ async function openApp(browser, srv, vp, { reduced = true } = {}) {
     }).filter(Boolean)),
     partOut: (id) => p.evaluate((id) => { const e = document.querySelector(`g.comp[data-id="${id}"]`), r = e.getBoundingClientRect(); return r.top >= -0.5 && r.bottom <= innerHeight + 0.5 && r.left >= -0.5 && r.right <= innerWidth + 0.5 ? null : `${id} ${[r.top, r.bottom, r.left, r.right].map(Math.round)} (viewport ${innerWidth}x${innerHeight})`; }, id),
     focusPart: () => p.evaluate(() => { const a = document.activeElement, g = a && a.closest && a.closest('g.comp'); if (g) return g.getAttribute('data-id'); const id = document.getElementById('paper').getAttribute('aria-activedescendant'), t = id && document.getElementById(id); const h = t && (t.closest('g.comp') || t); return a && a.id === 'paper' && h ? h.getAttribute('data-id') : null; }),
-    key: async (...keys) => { for (const x of keys) { await p.keyboard.press(x); await wait(120); } },
+    key: async (...keys) => { for (const x of keys) { await p.keyboard.press(x); await settled(p); } },
   };
   return k;
 }
@@ -59,7 +60,7 @@ function inspectorCase(name, fn) { CASES.push({ name, fn }); }
 inspectorCase('a tap on a part brings the inspector header into view', async ({ k, check, vp }) => {
   assert.equal(await k.y(), 0);
   const box = await k.p.locator('#paper g.comp[data-id="R1"]').first().boundingBox();   // a tap at the part's centre, without Playwright scrolling first
-  await k.p.mouse.click(box.x + box.width / 2, box.y + box.height / 2); await wait(900);
+  await k.p.mouse.click(box.x + box.width / 2, box.y + box.height / 2); await settled(k.p);
   check(await k.sel() === 'R1', 'R1 is selected');
   check(await k.p.evaluate(() => document.getElementById('popRef').getBoundingClientRect().top + scrollY > innerHeight), 'the inspector header starts below the first screen of the page (fixture)');
   check((await k.y()) > 0, 'the page scrolled (scrollY ' + (await k.y()) + ')');
@@ -68,10 +69,10 @@ inspectorCase('a tap on a part brings the inspector header into view', async ({ 
 
 inspectorCase('Tab and "]" select a part and bring the inspector header into view', async ({ k, check }) => {
   for (const key of ['Tab', ']']) {
-    await k.p.evaluate(() => { window.scrollTo(0, 0); }); await wait(150);
+    await k.p.evaluate(() => { window.scrollTo(0, 0); }); await settled(k.p);
     await k.p.focus('#paper'); await k.key('Escape'); await k.p.focus('#paper');
-    await k.p.evaluate(() => window.scrollTo(0, 0)); await wait(150);
-    await k.p.keyboard.press(key); await wait(900);
+    await k.p.evaluate(() => window.scrollTo(0, 0)); await settled(k.p);
+    await k.p.keyboard.press(key); await settled(k.p);
     check(!!(await k.sel()), key + ' selects a part');
     check((await k.y()) > 0, key + ': the page scrolled (scrollY ' + (await k.y()) + ')');
     for (const m of await k.headerOut()) check(false, 'after ' + key + ': ' + m);
@@ -79,10 +80,10 @@ inspectorCase('Tab and "]" select a part and bring the inspector header into vie
 });
 
 inspectorCase('a 5-step walk scrolls at most once, and the focus stays on the part, not the inspector', async ({ k, check }) => {
-  await k.p.focus('#paper'); await k.p.evaluate(() => window.scrollTo(0, 0)); await wait(150);
+  await k.p.focus('#paper'); await k.p.evaluate(() => window.scrollTo(0, 0)); await settled(k.p);
   const ys = [], seen = [];
   for (let i = 0; i < 5; i++) {
-    await k.p.keyboard.press('Tab'); await wait(500);
+    await k.p.keyboard.press('Tab'); await settled(k.p);
     ys.push(await k.y()); seen.push(await k.sel());
     check(await k.p.evaluate(() => !!document.activeElement.closest('#paper') && !document.activeElement.closest('#inspector')), `step ${i + 1}: the focus is in the drawing, not the inspector`);
     check((await k.focusPart()) === seen[i], `step ${i + 1}: the focus is on the selected part ${seen[i]}, is on ${await k.focusPart()}`);
@@ -97,22 +98,22 @@ inspectorCase('a 5-step walk scrolls at most once, and the focus stays on the pa
 inspectorCase('Escape from the inspector brings the part back into view with the focus on it', async ({ k, check }) => {
   await k.p.focus('#paper'); await k.key('Tab', 'Tab');
   const id = await k.sel();
-  await k.key('Enter'); await wait(500);
+  await k.key('Enter'); await settled(k.p);
   check(await k.p.evaluate(() => document.activeElement.id) === 'popValue', 'Enter focuses Value');
-  await k.p.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight)); await wait(300);   // the user reads the inspector, the part is out of sight
-  await k.key('Escape'); await wait(900);
+  await k.p.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight)); await settled(k.p);   // the user reads the inspector, the part is out of sight
+  await k.key('Escape'); await settled(k.p);
   check(await k.focusPart() === id, `Escape returns the focus to ${id}, it is on ${await k.focusPart()}`);
   const out = await k.partOut(id); check(!out, 'the part is back in view: ' + out);
 });
 
 inspectorCase('Enter and Escape out of Value bring the part back into view with the focus on it', async ({ k, check }) => {
   for (const leave of ['Enter', 'Escape']) {
-    await k.p.focus('#paper'); await k.key('Escape'); await k.p.focus('#paper'); await k.p.evaluate(() => window.scrollTo(0, 0)); await wait(150);
+    await k.p.focus('#paper'); await k.key('Escape'); await k.p.focus('#paper'); await k.p.evaluate(() => window.scrollTo(0, 0)); await settled(k.p);
     await k.key('Tab', 'Tab');
     const id = await k.sel();
-    await k.p.focus('#popValue'); await wait(400);
-    await k.p.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight)); await wait(300);
-    await k.key(leave); await wait(900);
+    await k.p.focus('#popValue'); await settled(k.p);
+    await k.p.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight)); await settled(k.p);
+    await k.key(leave); await settled(k.p);
     check(await k.focusPart() === id, `${leave} out of Value: the focus is on ${id}, it is on ${await k.focusPart()}`);
     const out = await k.partOut(id); check(!out, `${leave} out of Value: the part is in view: ${out}`);
   }
@@ -136,9 +137,9 @@ function suite(vp) {
       }
       await t.test('with reduced motion the scroll is a jump: the final position is there 60 ms after the key', async () => {
         const k = await openApp(browser, srv, vp, { reduced: true });
-        await k.p.focus('#paper'); await k.p.evaluate(() => window.scrollTo(0, 0)); await wait(150);
-        await k.p.keyboard.press('Tab'); await wait(60);
-        const early = await k.y(); await wait(900); const late = await k.y();
+        await k.p.focus('#paper'); await k.p.evaluate(() => window.scrollTo(0, 0)); await settled(k.p);
+        await k.p.keyboard.press('Tab'); await wait(60);   // a fixed wait on purpose: the test measures timing, 60 ms after the key (#442)
+        const early = await k.y(); await wait(900); /* timing again: early (60 ms) against late (900 ms) is what is measured (#442) */ const late = await k.y();
         assert.ok(late > 0, 'the page scrolled: ' + late);
         assert.ok(Math.abs(early - late) <= 1, `jumped: ${early} at 60 ms, ${late} at rest`);
         assert.deepEqual(await k.headerOut(), []);
@@ -146,8 +147,8 @@ function suite(vp) {
       });
       await t.test('without reduced motion the inspector header still ends up in view', async () => {
         const k = await openApp(browser, srv, vp, { reduced: false });
-        await k.p.focus('#paper'); await k.p.evaluate(() => window.scrollTo(0, 0)); await wait(300);
-        await k.p.keyboard.press('Tab'); await wait(1500);
+        await k.p.focus('#paper'); await k.p.evaluate(() => window.scrollTo(0, 0)); await settled(k.p);
+        await k.p.keyboard.press('Tab'); await wait(1500);   // a fixed wait on purpose: without reduced motion the scroll is smooth and takes its time; the test gives it 1.5 s (#442)
         assert.ok((await k.y()) > 0, 'the page scrolled');
         assert.deepEqual(await k.headerOut(), []);
         await k.ctx.close();
@@ -166,10 +167,10 @@ function wideSuite() {
         const xy = () => k.p.evaluate(() => [Math.round(window.scrollX), Math.round(window.scrollY)]);
         const start = await xy();
         const box = await k.p.locator('#paper g.comp[data-id="R1"]').first().boundingBox();
-        await k.p.mouse.click(box.x + box.width / 2, box.y + box.height / 2); await wait(700);
+        await k.p.mouse.click(box.x + box.width / 2, box.y + box.height / 2); await settled(k.p);
         assert.deepEqual(await xy(), start, `${width}: a tap does not scroll`);
         await k.p.focus('#paper'); await k.key('Escape'); await k.p.focus('#paper');
-        for (const key of ['Tab', ']', 'Tab', 'Tab']) { await k.p.keyboard.press(key); await wait(500); assert.deepEqual(await xy(), start, `${width}: ${key} does not scroll`); }
+        for (const key of ['Tab', ']', 'Tab', 'Tab']) { await k.p.keyboard.press(key); await settled(k.p); assert.deepEqual(await xy(), start, `${width}: ${key} does not scroll`); }
         const measureAll = `(() => [...document.querySelectorAll('body *')].filter((e) => e.getClientRects().length).map((e) => { const r = e.getBoundingClientRect(); return [(e.id ? '#' + e.id : e.tagName.toLowerCase() + '.' + String(e.getAttribute('class') || '').replace(/\\s+/g, '.')), r.left, r.top, r.width, r.height]; }))()`;
         const before = await k.p.evaluate(measureAll);
         const removed = await k.p.evaluate(() => {
@@ -179,7 +180,7 @@ function wideSuite() {
           for (const sh of document.styleSheets) { try { strip(sh.cssRules, (j) => sh.deleteRule(j)); } catch (e) { /* cross-origin sheet */ } }
           return n;
         });
-        await wait(200);
+        await settled(k.p);
         const after = await k.p.evaluate(measureAll);
         assert.ok(removed >= 1, `${width}: the page has max-width: 600px rules to take out (found ${removed})`);
         assert.equal(after.length, before.length, `${width}: the same elements are on screen without the phone rules`);

@@ -955,6 +955,25 @@ main.phase-trace .phase-badge, main.phase-trace .vf-zoom { display: none !import
   *, *::before, *::after { animation: none !important; transition: none !important; }
 }
 
+/* ---- phone width: the live camera rail by finger (#460). The zoom bar keeps its compact look: each button gets a transparent 48 x 48 hit area
+   (::after, as the topbar buttons do), the range is 48px tall without moving the bar, and the round shutter's hit area is its square, not its circle.
+   Nothing here applies above 600px. */
+@media (max-width: 600px) {
+  .vf-zoom button { position: relative; }
+  .vf-zoom button::after { content: ''; position: absolute; inset: min(0px, calc(50% - 24px)); }   /* 48 x 48 around the centre, or the button itself when larger: insets, not a translate, so no sub-pixel spill */
+  .vf-zoom input[type=range] { height: 48px; margin: -12px 0; }
+  /* the hit areas abut, never overlap (#460 review 1): a 24px button's area reaches 12px out, so the bar's gap is 12px; the wider buttons are a real
+     48px wide, so theirs reach no further than they are drawn */
+  .vf-zoom { gap: 12px; }
+  .vf-zoom button#zoomReset, .vf-zoom button#setupBtn, .vf-zoom button#homeBtn { min-width: 48px; }
+  .shutter { position: relative; }
+  .shutter::after { content: ''; position: absolute; inset: -3px; border-radius: 0; }
+  /* a press shrinks the inner disc, not the shutter, so the hit area stays its whole square while held */
+  .shutter:active { transform: none; }
+  .shutter span { transition: transform .1s; }
+  .shutter:active span { transform: scale(.94); }
+}
+
 /* ---- phone width: Recent, LaTeX and Settings by finger (#449). Every control's hit area is at least 48 x 48; a Recent row is two rows,
    the picture and the title (two lines at most, then "…") over Open and Remove, so the title has room. Nothing here applies above 600px. */
 @media (max-width: 600px) {
@@ -973,4 +992,12 @@ main.phase-trace .phase-badge, main.phase-trace .vf-zoom { display: none !import
   .recent-row > .icon-btn { grid-area: del; }
   .recent-info b { white-space: normal; overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; }
   .recent-info small { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+}
+
+/* ---- phone width: the desk set-up flow by finger (#475): Skip, Start scanning and Start anyway are the flow's only actions, so they are a real
+   48px tall (Skip was 34px). Nothing here applies above 600px. */
+@media (max-width: 600px) {
+  .sflow-skip, .sflow-start, .sflow-anyway { min-height: 48px; }
+  .sflow-skip { position: relative; }   /* a pill: hit testing follows its round ends, so its hit area is its square */
+  .sflow-skip::after { content: ''; position: absolute; inset: -1px; border-radius: 0; }
 }

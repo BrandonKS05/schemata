@@ -47,7 +47,7 @@ test('each wire to an extra box pin starts on the box edge and runs to where the
     const pts = end === wire.from ? wire.points : wire.points.slice().reverse();
     const n = g.components[end.component];
     assert.deepEqual([pts[0].x, pts[0].y], [n.x, n.y], 'the wire starts at the node');
-    assert.ok(Math.abs(pts[0].y - box.y) < 2.5 && Math.abs(pts[0].x - box.x) <= 4, 'the node is on the box');
+    assert.ok(Math.abs(pts[0].y - box.y) <= 2.5 + 1e-9 && Math.abs(pts[0].x - box.x) <= 4, 'the node is on the box');   // on its edge since #386
   }
 });
 

@@ -75,7 +75,9 @@
     var a = end(w && w.from), b = end(w && w.to);
     return a && b ? 'Wire ' + a + ' to ' + b : 'Wire';
   }
-  var WireKeys = { create: create, nextWire: nextWire, removeWire: removeWire, wireName: wireName };
+  // pinName('U1.8'): "U1 pin 8", the name a screen reader gives a pin (#345), as wireName says each end
+  function pinName(ref) { return end(ref); }
+  var WireKeys = { create: create, nextWire: nextWire, removeWire: removeWire, wireName: wireName, pinName: pinName };
   if (typeof module !== 'undefined' && module.exports) module.exports = WireKeys;
   else global.WireKeys = WireKeys;
 })(typeof window !== 'undefined' ? window : globalThis);

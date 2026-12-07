@@ -1,0 +1,73 @@
+name: App build
+
+# An unsigned macOS build of the desktop app on pull requests that touch what builds it (#383): the app is otherwise
+# built only from main after a merge and by release.yml, so a broken build would show up only there. It builds the
+# .app alone (electron-builder --mac --dir: no .dmg, no .zip, nothing published) into a temporary folder, then
+# scripts/check-app-build.js checks the bundle: its Info.plist version is package.json's, and the app's files include
+# public/index.html and electron/main.js. The electron-builder config is package.json's "build" key.
+# Read-only, no secrets and no token. No signing identity is looked up (afterPack signs ad hoc, as on any machine
+# without the local certificate). On failure the builder log is uploaded for 3 days; nothing else is.
+# Automerge waits for it on pull requests that touch these paths, wakes when it finishes, and dispatches it on a branch
+# whose checks never ran.
+
+on:
+  pull_request:
+    paths:
+      - 'electron/**'
+      - 'package.json'
+      - 'package-lock.json'
+      - 'native/**'
+      - 'build/**'
+      - 'scripts/check-app-build.js'
+      - '.github/workflows/app-build.yml'
+  workflow_dispatch:   # Automerge starts it on a branch it updated (its own pushes start no workflow) and on main after a merge
+
+permissions:
+  contents: read
+
+concurrency:
+  # as in Tests: a pull request's run and a dispatched one on the same branch share it; a fork's branch never shares ours
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && format('{0}:{1}', github.event.pull_request.head.repo.full_name, github.head_ref) || format('{0}:{1}', github.repository, github.ref_name) }}
+  cancel-in-progress: true
+
+jobs:
+  app-build:
+    runs-on: macos-15
+    timeout-minutes: 20
+    env:
+      CSC_IDENTITY_AUTO_DISCOVERY: 'false'   # never look for a signing certificate
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      # Electron's zip and electron-builder's tools, by the lockfile that pins them
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/Library/Caches/electron
+            ~/Library/Caches/electron-builder
+          key: electron-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('package-lock.json') }}
+          restore-keys: electron-${{ runner.os }}-${{ runner.arch }}-
+      - name: Install dependencies
+        env:
+          ELECTRON_SKIP_BINARY_DOWNLOAD: '1'   # electron-builder fetches (and caches) the Electron zip it packs
+        run: npm ci --no-audit --no-fund
+      - name: Desk View helper
+        run: npm run build:deskview   # build/deskview, which the app bundles (extraFiles)
+      - name: Build the app (unsigned, --dir, nothing published)
+        run: |
+          set -o pipefail
+          npx electron-builder --mac --dir --publish never -c.directories.output="$RUNNER_TEMP/app-build" 2>&1 | tee "$RUNNER_TEMP/builder.log"
+      - name: Check the bundle
+        run: node scripts/check-app-build.js "$RUNNER_TEMP/app-build"
+      - uses: actions/upload-artifact@v4
+        if: ${{ failure() }}
+        with:
+          name: builder-log
+          path: ${{ runner.temp }}/builder.log
+          if-no-files-found: ignore
+          retention-days: 3

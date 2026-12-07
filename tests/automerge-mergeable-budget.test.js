@@ -6,7 +6,7 @@ const assert = require('node:assert/strict');
 const { test } = require('node:test');
 const fs = require('node:fs');
 const path = require('node:path');
-const { runStep } = require('./helpers/automerge-stub');
+const { runStep, STUB_TEST } = require('./helpers/automerge-stub');
 
 const LOW = ['ui', 'automerge', 'risk:low'];
 const five = Object.fromEntries([1, 2, 3, 4, 5].map((n) => [n, { labels: LOW, green: true }]));
@@ -21,7 +21,7 @@ test('the workflow sets one budget of mergeable waits, at most 2 minutes of them
   assert.ok(budget() > 0 && budget() * 10 <= 120, 'MERGEABLE_WAITS=' + budget());
 });
 
-test('an outage: every mergeable read fails for 5 green pull requests; the run waits at most the budget, says so once, exits 0 (#360)', () => {
+test('an outage: every mergeable read fails for 5 green pull requests; the run waits at most the budget, says so once, exits 0 (#360)', STUB_TEST, () => {
   // the look reads mergeable once a pull request (calls 1 to 5): those work, every later one fails
   const fail = Array.from({ length: 60 }, (_, i) => ({ call: /^pr view \d /, nth: 6 + i }));
   const r = runStep({ prs: five, fail });
@@ -32,7 +32,7 @@ test('an outage: every mergeable read fails for 5 green pull requests; the run w
   for (const n of [1, 2, 3, 4, 5]) assert.match(r.log, new RegExp(`#${n}: mergeable is UNKNOWN, skipped`), r.log);
 });
 
-test('one failed mergeable read, then MERGEABLE: it waits once and merges, as before (#360)', () => {
+test('one failed mergeable read, then MERGEABLE: it waits once and merges, as before (#360)', STUB_TEST, () => {
   const r = runStep({ prs: { 1: { labels: LOW, green: true } }, fail: [{ call: /^pr view 1 /, nth: 2 }] });
   assert.equal(r.code, 0, r.log);
   assert.equal(sleeps(r.calls), 1);

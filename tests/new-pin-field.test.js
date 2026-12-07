@@ -16,11 +16,11 @@ const app = fs.readFileSync(path.join(root, 'public', 'app.js'), 'utf8');
 const body = (name) => { const i = app.indexOf('function ' + name + '('); assert.ok(i >= 0, name); return app.slice(i, app.indexOf('\n  }', i)); };
 
 test('the new-pin field sits in the edit bar: a box, a name, a submit button', () => {
-  const bar = /<div class="editbar" id="editbar"[^>]*>([\s\S]*?)<span class="editbar-hint"/.exec(html);
+  const bar = /<div class="editbar" id="editbar"[^>]*>([\s\S]*?<\/form>)/.exec(html);   // the hint moved to the status line (#318)
   assert.ok(bar, 'the edit bar');
   const form = /<form class="newpin" id="newPin" hidden>([\s\S]*?)<\/form>/.exec(bar[1]);
   assert.ok(form, 'a hidden #newPin form in it');
-  assert.match(form[1], /<select id="newPinPart" aria-label="[^"]+">/);
+  assert.match(form[1], /<select id="newPinPart"[^>]*aria-label="[^"]+">/);
   assert.match(form[1], /<input id="newPinName"[^>]*aria-label="New pin name"/);
   assert.match(form[1], /<button class="btn small" type="submit">Use pin<\/button>/);
 });

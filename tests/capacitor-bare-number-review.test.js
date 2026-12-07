@@ -7,6 +7,7 @@ const assert = require('node:assert/strict');
 const { test } = require('node:test');
 require('../public/schematic');
 require('../public/simulate');
+const { measure } = require('./helpers/perf');
 const { render } = globalThis.Schematic;
 const { solve, toSpice } = globalThis.Simulate;
 
@@ -122,9 +123,8 @@ test('no written form without the word or unit farad ever reads as 1 F or more',
 test('a 10,000-character value reads quickly, the same as its 200-character prefix, with a note that it was cut', () => {
   const timed = (v) => {
     const d = render({ components: [c('V1', 'battery', 10, 30, '5V'), c('C1', 'capacitor', 30, 10, v), c('G', 'ground', 10, 50)], wires: [w('V1.1', 'C1.1'), w('C1.2', 'G.1'), w('V1.2', 'G.1')] });
-    const ts = [];
-    for (let i = 0; i < 3; i++) { const t = process.hrtime.bigint(); toSpice(d); solve(d); ts.push(Number(process.hrtime.bigint() - t) / 1e6); }
-    return ts.sort((a, b) => a - b)[1];
+    // the median of 3 runs, on the reference machine's scale (tests/helpers/perf.js, #408)
+    return measure(() => { toSpice(d); solve(d); }, { runs: 3, warm: 0 }).scaledMs;
   };
   for (const v of ['0'.repeat(10000) + 'uF', '1'.repeat(10000), ' '.repeat(10000) + '16V', '1'.repeat(9990) + ' 16VAC']) {
     const fast = timed(v) < 50;

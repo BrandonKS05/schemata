@@ -7,7 +7,7 @@
 //   compareOp(expected, text, o)  -> { ok, problems: [string] }   expected = { node: volts }; o = { rel: 0.02, abs: 0.01 };
 //                                    a node passes within 2% or 10 mV; problems name the node, expected and got values, an
 //                                    ngspice error line, or a node missing from the output
-//   namedCircuits()               -> { divider, led, zener, opamp, regulator7805, regulator7905 }   circuits (Schematic input) that the job always checks
+//   namedCircuits()               -> { divider, led, zener, opamp, regulator7805, regulator7905, schottky }   circuits (Schematic input) that the job always checks
 //   deckFor(name)                 -> the toSpice deck of a named circuit
 //   expectedVoltages(circuit)     -> { node: volts }   solve()'s answer for every non-ground node of the deck, keyed by the
 //                                    deck's node names (lower-case)
@@ -136,7 +136,7 @@ test('empty output fails and names the nodes it did not find', () => {
 });
 
 // ---- the named circuits ----
-const NAMES = ['divider', 'led', 'zener', 'opamp', 'regulator7805', 'regulator7905'];
+const NAMES = ['divider', 'led', 'zener', 'opamp', 'regulator7805', 'regulator7905', 'schottky'];
 
 test('the four named circuits are there, each exports to a deck with .op and .end', () => {
   const { namedCircuits, deckFor } = lib();

@@ -89,6 +89,10 @@ function namedCircuits() {
       components: [c('V1', 'battery', 10, 30, '5 V', 90), c('U1', 'ic', 40, 30, 'AMS1117-3.3'), c('RL', 'resistor', 70, 30, '100', 90), c('G', 'ground', 30, 56)],
       wires: [w('V1.1', 'U1.in'), w('V1.2', 'G.1'), w('U1.gnd', 'G.1'), w('U1.out', 'RL.1'), w('RL.2', 'G.1')],
     },
+    nmos: {   // 5 V through 10 ohm into an IRLZ44N with its gate at 5 V: about 22 mOhm on, the drain near 0 (#438)
+      components: [c('V1', 'battery', 10, 30, '5 V', 90), c('RD', 'resistor', 40, 10, '10', 90), c('M1', 'nmos', 40, 30, 'IRLZ44N'), c('G', 'ground', 30, 56)],
+      wires: [w('V1.1', 'RD.1'), w('RD.2', 'M1.d'), w('V1.1', 'M1.g'), w('M1.s', 'G.1'), w('V1.2', 'G.1')],
+    },
   };
 }
 

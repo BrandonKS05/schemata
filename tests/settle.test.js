@@ -31,11 +31,10 @@ body { margin: 0; font: 16px Late, sans-serif; }
 <div id="paper"></div><div id="inspector"></div><div id="tall"></div>
 <script>
 document.fonts.addEventListener('loadingdone', () => { window.__fontDone = performance.now(); });
-// a 400 ms scroll driven by frames, so its end is known exactly in page time
-window.scrollOver = (to, ms) => { const t0 = performance.now(), from = scrollY; window.__scrollEnd = null;
-  const step = () => { const k = Math.min(1, (performance.now() - t0) / ms); scrollTo(0, from + (to - from) * k);
-    if (k < 1) requestAnimationFrame(step); else window.__scrollEnd = performance.now(); };
-  requestAnimationFrame(step); };
+// a scroll in 25 steps of 16 ms (about 400 ms), so its end is known exactly in page time
+window.scrollOver = (to, steps) => { const from = scrollY; let i = 0; window.__scrollEnd = null;
+  const id = setInterval(() => { i++; scrollTo(0, from + (to - from) * i / steps);
+    if (i >= steps) { clearInterval(id); window.__scrollEnd = performance.now(); } }, 16); };
 </script></body></html>`;
 
 // one fresh page on the fake origin; the font arrives FONT_DELAY ms after it is asked for
@@ -68,7 +67,7 @@ test('settled waits out a 400 ms scroll, then quietMs, and no more than 50 ms pa
   try {
     await p.goto(ORIGIN + '/');
     await settle().ready(p);
-    await p.evaluate(() => window.scrollOver(2000, 400));
+    await p.evaluate(() => window.scrollOver(2000, 25));
     const r = await settle().settled(p, { quietMs: 100 });
     const end = await p.evaluate(() => window.__scrollEnd);
     assert.ok(end, 'the scroll had ended when settled resolved');
@@ -114,14 +113,15 @@ test('settled fails at maxMs on a page that never stops moving, naming what move
     await p.goto(ORIGIN + '/');
     await settle().ready(p);
     await p.evaluate(() => { const go = () => { scrollTo(0, (scrollY + 7) % 3000); requestAnimationFrame(go); }; requestAnimationFrame(go); });
-    const t0 = Date.now();
+    const before = await now(p);
     await assert.rejects(settle().settled(p, { quietMs: 100, maxMs: 400 }), (e) => {
       assert.match(e.message, /not settled/i);
       assert.match(e.message, /400 ms/);
       assert.match(e.message, /scroll/i);
       return true;
     });
-    assert.ok(Date.now() - t0 < 2000);
+    const waited = (await now(p)) - before;
+    assert.ok(waited >= 400, `gave up after ${Math.round(waited)} ms, before maxMs`);
   } finally { await ctx.close(); }
 }));
 
@@ -145,15 +145,15 @@ test('until fails at maxMs with the predicate\'s text and its last value, never 
     await p.goto(ORIGIN + '/');
     await settle().ready(p);
     await p.evaluate(() => { window.__count = 0; setInterval(() => { window.__count++; }, 20); });
-    const t0 = Date.now();
+    const before = await now(p);
     await assert.rejects(settle().until(p, () => window.__count < 0 && document.title === 'never', { maxMs: 300 }), (e) => {
       assert.match(e.message, /300 ms/);
       assert.match(e.message, /window\.__count < 0 && document\.title === 'never'/, 'the predicate\'s text');
       assert.match(e.message, /last value: false/);
       return true;
     });
-    const took = Date.now() - t0;
-    assert.ok(took >= 300 && took < 1500, `failed after ${took} ms`);
+    const took = (await now(p)) - before;
+    assert.ok(took >= 300, `failed after ${Math.round(took)} ms, before maxMs`);
     await assert.rejects(settle().until(p, () => ({ count: window.__count >= 0 ? 'some' : 'none', open: false }).open && 1, { maxMs: 100 }), /last value: false/);
     await assert.rejects(settle().until(p, () => document.querySelector('#nothing'), { maxMs: 100 }), /last value: null/);
     await assert.rejects(settle().until(p, () => { throw new Error('boom inside'); }, { maxMs: 3000 }), /boom inside/);

@@ -80,6 +80,15 @@ function namedCircuits() {
       components: [c('V1', 'voltage_source', 10, 30, '-12 V', 90), c('U1', 'ic', 40, 30, '7905'), c('RL', 'resistor', 70, 30, '470', 90), c('G', 'ground', 30, 56)],
       wires: [w('V1.1', 'U1.in'), w('V1.2', 'G.1'), w('U1.gnd', 'G.1'), w('U1.out', 'RL.1'), w('RL.2', 'G.1')],
     },
+    lm317: {   // 12 V into an LM317 set by 240 ohm out->adj and 720 ohm adj->gnd, 1k load: 1.25 V x (1 + 720/240) + 50 uA x 720 = 5.04 V (#416)
+      components: [c('V1', 'battery', 10, 30, '12 V', 90), c('U1', 'ic', 40, 30, 'LM317'), c('R1', 'resistor', 55, 15, '240'), c('R2', 'resistor', 70, 30, '720', 90),
+        c('RL', 'resistor', 85, 30, '1k', 90), c('G', 'ground', 30, 56)],
+      wires: [w('V1.1', 'U1.in'), w('V1.2', 'G.1'), w('U1.out', 'R1.1'), w('R1.2', 'U1.adj'), w('U1.adj', 'R2.1'), w('R2.2', 'G.1'), w('U1.out', 'RL.1'), w('RL.2', 'G.1')],
+    },
+    ams1117: {   // 5 V into an AMS1117-3.3 with a 100 ohm load: 3.3 V out (#416)
+      components: [c('V1', 'battery', 10, 30, '5 V', 90), c('U1', 'ic', 40, 30, 'AMS1117-3.3'), c('RL', 'resistor', 70, 30, '100', 90), c('G', 'ground', 30, 56)],
+      wires: [w('V1.1', 'U1.in'), w('V1.2', 'G.1'), w('U1.gnd', 'G.1'), w('U1.out', 'RL.1'), w('RL.2', 'G.1')],
+    },
   };
 }
 

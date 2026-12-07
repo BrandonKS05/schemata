@@ -97,6 +97,10 @@ function namedCircuits() {
       components: [c('V1', 'battery', 10, 30, '5 V', 90), c('RD', 'resistor', 40, 10, '10', 90), c('M1', 'nmos', 40, 30, 'IRLZ44N'), c('G', 'ground', 30, 56)],
       wires: [w('V1.1', 'RD.1'), w('RD.2', 'M1.d'), w('V1.1', 'M1.g'), w('M1.s', 'G.1'), w('V1.2', 'G.1')],
     },
+    darlington: {   // 9 V through 10k into a TIP120's base, a 100 ohm load from 9 V on its collector: saturated (#439)
+      components: [c('V1', 'battery', 10, 30, '9 V', 90), c('RB', 'resistor', 25, 30, '10k'), c('RL', 'resistor', 50, 10, '100', 90), c('Q1', 'npn', 50, 30, 'TIP120'), c('G', 'ground', 30, 56)],
+      wires: [w('V1.1', 'RB.1'), w('RB.2', 'Q1.b'), w('V1.1', 'RL.1'), w('RL.2', 'Q1.c'), w('Q1.e', 'G.1'), w('V1.2', 'G.1')],
+    },
   };
 }
 

@@ -947,6 +947,9 @@ main.phase-trace .phase-badge, main.phase-trace .vf-zoom { display: none !import
   .sheet-field input, .sheet-field select { min-height: 48px; }   /* Settings's fields, like #414's */
 }
 
+.empty .empty-acts { display: flex; flex-wrap: wrap; justify-content: center; gap: var(--s2); }   /* Try again, Back to live (#436) */
+.empty p:focus, .empty p:focus-visible { outline: none; box-shadow: none; }   /* focus lands here after a retry that reads nothing; it is not a Tab stop */
+
 /* ---- motion (#318, spec §2): with reduced motion nothing moves at all: the current dots stop, the lamp holds, no transition */
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; }

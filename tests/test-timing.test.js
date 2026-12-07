@@ -23,9 +23,12 @@ const files = (dir) => fs.readdirSync(dir, { withFileTypes: true }).flatMap((e) 
 function rawTiming(src) {
   const hits = [];
   src.split('\n').forEach((line, i) => {
-    const code = line.replace(/\/\/.*$/, '');
+    // code only: string literals and (roughly) regex literals out, then the comment
+    const code = line.replace(/(['"`])(?:\\.|(?!\1).)*\1/g, '""').replace(/([(,=:!&|?]\s*)\/(?:\\.|[^/\n])+\/[gimsuy]*/g, '$1/x/').replace(/\/\/.*$/, '');
+    const NOW = '(?:Date\\.now\\(\\)|performance\\.now\\(\\))\\s*-\\s*[\\w$.]+';
+    const deadline = new RegExp(`\\bwhile\\s*\\(\\s*${NOW}\\s*<\\s*[\\w$.]+\\s*\\)|\\bif\\s*\\(\\s*${NOW}\\s*>=?\\s*[\\w$.]+\\s*\\)\\s*(?:\\{\\s*)?(?:return|break|throw)\\b`);
     if (/\bhrtime\b/.test(code)) hits.push(i + 1);
-    else if (/(Date\.now\(\)|performance\.now\(\))\s*-\s*[A-Za-z_$][\w$.]*/.test(code) && !/\bwhile\s*\(\s*(Date\.now\(\)|performance\.now\(\))\s*-\s*[\w$.]+\s*<\s*[\w$.]+\s*\)/.test(code)) hits.push(i + 1);
+    else if (/(Date\.now\(\)|performance\.now\(\))\s*-\s*[A-Za-z_$][\w$.]*/.test(code) && !deadline.test(code)) hits.push(i + 1);
   });
   return hits;
 }
@@ -37,6 +40,11 @@ test('the guard\'s rule: hrtime and elapsed times outside a polling loop are raw
   assert.deepEqual(rawTiming('async function until(fn, ms) { const t = Date.now(); while (Date.now() - t < ms) { if (fn()) return true; } }'), []);
   assert.deepEqual(rawTiming('const old = new Date(Date.now() - 3600e3);'), [], 'a timestamp in the past is not a measurement');
   assert.deepEqual(rawTiming('// Date.now() - t0 in a comment'), []);
+  assert.deepEqual(rawTiming('async function until(fn, ms) { const t = Date.now(); while (!fn()) { if (Date.now() - t > ms) return false; await wait(50); } }'), [],
+    'a deadline that gives up is not a measurement');
+  assert.deepEqual(rawTiming("assert.doesNotMatch(s, /const within = |hrtime|Date\\.now\\(\\)/, 'still times itself');"), [], 'a pattern that looks for timing is not timing');
+  assert.deepEqual(rawTiming("rawTiming('const t = process.hrtime.bigint();')"), [], 'nor is a string');
+  assert.deepEqual(rawTiming('if (Date.now() - t0 > 50) slow++;'), [1], 'a comparison that counts is');
 });
 
 test('no test times code by hand: only through tests/helpers/perf.js (#408)', () => {

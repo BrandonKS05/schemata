@@ -2978,8 +2978,19 @@
       box.appendChild(row);
     });
   }
+  // A dialog gives focus back to what opened it (#412). The control is recorded when the dialog opens; when it is not drawn
+  // any more (a menu item whose list has closed, a bar button that phone width hides), the focus goes to its menu's
+  // button, then More, then the drawing: never to <body>.
+  function rememberOpener(dlg) { dlg.__opener = document.activeElement; }
+  function returnFocus(dlg) {
+    var op = dlg.__opener, menu = op && op.closest && op.closest('.menu'); dlg.__opener = null;
+    var shown = function (e) { return e && e.isConnected && e.getClientRects().length && !e.disabled; };
+    var to = [op, menu && menu.querySelector('[aria-haspopup="menu"]'), document.getElementById('moreBtn'), els.paper].filter(shown)[0];
+    if (to) to.focus();
+  }
   function initRecent() {
-    function showRecent() { saveRecent(); renderRecent(); els.recentDialog.showModal(); }
+    function showRecent() { rememberOpener(els.recentDialog); saveRecent(); renderRecent(); els.recentDialog.showModal(); }
+    els.recentDialog.addEventListener('close', function () { returnFocus(els.recentDialog); });
     els.recentBtn.addEventListener('click', showRecent);
     els.recentStartBtn.addEventListener('click', showRecent);   // the first screen's way to Recent: the panel's own button is hidden there (#221)
     els.recentClose.addEventListener('click', function () { els.recentDialog.close(); });
@@ -4031,9 +4042,9 @@
   // A menu button and its role=menu list (Export, and the command bar's ⋯ at 800px and less). The menu only opens, closes
   // (a pick, Escape, Tab, a click elsewhere) and moves focus with the arrow keys, Home and End; each item keeps its own
   // click handler. onOpen runs before the list shows (the ⋯ menu copies its buttons' state there).
-  function wireMenu(btn, list, rootSel, onOpen) {
+  function wireMenu(btn, list, rootSel, onOpen, fallback) {
     if (!btn || !list) return null;
-    var items = function () { return [].slice.call(list.querySelectorAll('.menu-item')).filter(function (b) { return !b.hidden && !b.disabled; }); };
+    var items = function () { return [].slice.call(list.querySelectorAll('.menu-item')).filter(function (b) { return !b.hidden && !b.disabled && b.getClientRects().length; }); };
     function open(focusFirst) {
       if (onOpen) onOpen();
       list.hidden = false; btn.setAttribute('aria-expanded', 'true');
@@ -4043,7 +4054,7 @@
     function close(refocus) {
       if (list.hidden) return;
       list.hidden = true; btn.setAttribute('aria-expanded', 'false');
-      if (refocus) btn.focus();
+      if (refocus) { var back = btn.getClientRects().length || !fallback ? btn : fallback(); if (back) back.focus(); }
     }
     btn.addEventListener('click', function () { if (list.hidden) open(false); else close(false); });
     btn.addEventListener('keydown', function (e) {
@@ -4062,10 +4073,12 @@
     return { open: open, close: close };
   }
   // Export menu: SVG / PDF / LaTeX / SPICE under one button, the secondary half of the Save PNG split.
+  var EXPORT_MENU = null;   // opened from More's Export item at 600px and less (#400)
   function initExportMenu() {
     var btn = document.getElementById('exportBtn'), list = document.getElementById('exportList');
     if (!btn || !list) return;
-    wireMenu(document.getElementById('exportBtn'), document.getElementById('exportList'), '#exportMenu');
+    var exportMenu = wireMenu(document.getElementById('exportBtn'), document.getElementById('exportList'), '#exportMenu', null, function () { return document.getElementById('moreBtn'); });
+    EXPORT_MENU = exportMenu;
     // Copy LaTeX / SPICE straight to the clipboard; the button says whether it worked (never a ✓ that didn't happen).
     var label = btn.querySelector('.menu-label'), flashTimer = 0;
     function flash(msg, ok) {   // the button keeps its size (a short word on it); the toast, announced, says it in full
@@ -4108,7 +4121,12 @@
     wireMenu(document.getElementById('moreBtn'), document.getElementById('moreList'), '#moreMenu', function () {
       [].forEach.call(list.querySelectorAll('[data-for]'), function (it) { var b = target(it); it.hidden = !b || b.hidden; it.disabled = !b || b.disabled; });
     });
-    list.addEventListener('click', function (e) { var it = e.target.closest('[data-for]'), b = it && target(it); if (b && !b.disabled) b.click(); });
+    list.addEventListener('click', function (e) {
+      var it = e.target.closest('[data-for]'), b = it && target(it);
+      if (!b || b.disabled) return;
+      if (b.id === 'exportBtn' && EXPORT_MENU) EXPORT_MENU.open(true);   // its button is off the bar: open its list, the first item focused
+      else b.click();
+    });
   }
   function savePng() {
     if (!state.circuit || !comps().length) { toast('Nothing to save yet', 'warn'); return; }
@@ -4188,12 +4206,13 @@
       try { snapshot = Schematic.exportGeometry(state.circuit); }
       catch (e) { toast('Could not read schematic for export', 'bad'); return; }
       update();
+      rememberOpener(els.latexDialog);
       els.latexDialog.showModal();
     });
     els.latexClose.addEventListener('click', function () { els.latexDialog.close(); });
     els.latexDialog.addEventListener('close', function () {
       if (!els.latexDialog.open) { snapshot = null; revision++; }
-      var ex = document.getElementById('exportBtn'); if (ex && ex.getClientRects().length) ex.focus();   // where it was opened from (#226)
+      returnFocus(els.latexDialog);   // where it was opened from: Export, or More at phone width (#226, #412)
     });
     els.latexAnnotations.addEventListener('change', update);
     els.latexCopy.addEventListener('click', async function () {
@@ -4353,6 +4372,12 @@
     setWordsChip();
     els.descInPng.addEventListener('change', function () { try { localStorage.setItem(DESC_PNG_KEY, els.descInPng.checked ? '1' : '0'); } catch (e) {} });
     setInterval(renderAge, 30000);   // the status line's "2 min ago" (#318)
+    (function () {   // #400: the ask bar's placeholder fits a phone
+      var q = window.matchMedia ? window.matchMedia('(max-width: 600px)') : null, long = els.askInput.getAttribute('placeholder');
+      els.askInput.setAttribute('aria-label', long.replace(/\s*\(.*$/, '') + ', or change the schematic');
+      function fit() { els.askInput.setAttribute('placeholder', q && q.matches ? 'Ask, or “R2 is 30 kΩ”' : long); }
+      fit(); if (q) (q.addEventListener ? q.addEventListener('change', fit) : q.addListener(fit));
+    })();
     state.live = true;   // always live: there is no pause switch any more
     document.addEventListener('keydown', function (e) {
       if (els.latexDialog.open || els.recentDialog.open) return;

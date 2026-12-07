@@ -7,7 +7,7 @@ const { test } = require('node:test');
 const fs = require('node:fs');
 const path = require('node:path');
 const yaml = require('js-yaml');
-const { runStep } = require('./helpers/automerge-stub');
+const { runStep, STUB_TEST } = require('./helpers/automerge-stub');
 
 const ROOT = path.join(__dirname, '..');
 const WF = path.join(ROOT, '.github', 'workflows');
@@ -30,14 +30,14 @@ test('Screenshots is a check the plan knows, with its own path filter (#380)', (
 
 test('judge: a UI pull request is pending while Screenshots runs, green once it passes, red if it fails, unrun without it (#380)', () => {
   const { judge } = plan();
-  const others = [{ id: 1, ...green('Tests') }, { id: 2, ...green('LaTeX exporter') }];
+  const others = [{ id: 1, ...green('Tests') }, { id: 2, ...green('LaTeX exporter') }, { id: 4, ...green('App build') }];   // App build: #397
   const j = (shot) => judge({ files: UI, runs: shot ? [...others, { id: 3, name: 'Screenshots', ...shot }] : others, status: { state: 'pending', total: 0 } });
   assert.equal(j({ status: 'in_progress', conclusion: null }).checks, 'pending');
   assert.equal(j({ status: 'completed', conclusion: 'success' }).checks, 'green');
   assert.equal(j({ status: 'completed', conclusion: 'failure' }).checks, 'red');
   assert.deepEqual(j(null), { checks: 'unrun', kick: ['screenshots.yml'] });
   // a pull request that doesn't touch public/ needs no Screenshots run
-  assert.equal(judge({ files: ['lib/x.js'], runs: [{ id: 1, ...green('Tests') }], status: { state: 'pending', total: 0 } }).checks, 'green');
+  assert.equal(judge({ files: ['scripts/x.js'], runs: [{ id: 1, ...green('Tests') }], status: { state: 'pending', total: 0 } }).checks, 'green');
 });
 
 test('a finished Screenshots run wakes the gate; every check the plan knows is in its workflow_run list (#380)', () => {
@@ -66,8 +66,8 @@ test('Screenshots can be dispatched by the gate, read-only, and dispatched runs 
   assert.match(group, /github\.event_name == 'pull_request'/);
 });
 
-test('stub: a UI pull request whose Screenshots run finishes last waits, then merges on the run that it wakes (#380)', () => {
-  const others = [green('Tests'), green('LaTeX exporter')];
+test('stub: a UI pull request whose Screenshots run finishes last waits, then merges on the run that it wakes (#380)', STUB_TEST, () => {
+  const others = [green('Tests'), green('LaTeX exporter'), green('App build')];   // App build runs on public/ since #397
   const going = runStep({ prs: { 1: { labels: LOW, files: UI, runs: [...others, { name: 'Screenshots', status: 'in_progress', conclusion: null }] } } });
   assert.equal(going.code, 0, going.log);
   assert.match(going.log, /#1 @ \w+: .*checks pending/, going.log);
@@ -80,7 +80,7 @@ test('stub: a UI pull request whose Screenshots run finishes last waits, then me
   assert.match(done.calls, /^pr merge 1 /m);
 });
 
-test('stub: a red Screenshots run holds a UI pull request; a missing one is dispatched on its branch (#380)', () => {
+test('stub: a red Screenshots run holds a UI pull request; a missing one is dispatched on its branch (#380)', STUB_TEST, () => {
   const others = [green('Tests'), green('LaTeX exporter')];
   const red = runStep({ prs: { 1: { labels: LOW, files: UI, runs: [...others, { name: 'Screenshots', status: 'completed', conclusion: 'failure' }] } } });
   assert.equal(red.code, 0, red.log);

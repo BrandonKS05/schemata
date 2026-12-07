@@ -11,6 +11,16 @@
   var ZENER_IBV = 1e-3;        // a zener's reverse current at exactly its rated voltage
   var GMIN = 1e-12;            // tiny conductance from every node to ground, so nothing is left floating in the matrix
   var OPAMP_GAIN = 1e6;
+  // a fixed 78xx / 79xx regulator (#404): it needs its input 2 V beyond its output, and draws 5 mA itself
+  var REG_DROPOUT = 2, REG_QUIESCENT = 5e-3;
+  // whether a regulator's mode holds at node voltages V: regulating needs the input 2 V beyond the output it is set to,
+  // dropout the input 2 V beyond gnd (its output sits 2 V short of the input, so no nearer than gnd); off always holds
+  function regCheck(e, V) {
+    var vin = V[e.nodes[0]] - V[e.nodes[2]], s = e.neg ? -1 : 1;
+    if (e.mode === 'regulating') return { ok: s * (vin - e.vset) >= REG_DROPOUT - 1e-6 };
+    if (e.mode === 'dropout') return { ok: s * vin >= REG_DROPOUT - 1e-6 };
+    return { ok: true };
+  }
 
   // ---- values
   var PREFIX = { f: 1e-15, p: 1e-12, n: 1e-9, u: 1e-6, 'µ': 1e-6, 'μ': 1e-6, m: 1e-3, k: 1e3, K: 1e3, M: 1e6, G: 1e9, R: 1, r: 1 };
@@ -21,6 +31,8 @@
   var THOUSANDS_COMMA = /(^|[^\d.,])([1-9]\d{0,2}),(\d{3})(?![\d.,])/g;
   var MIXED_COMMA_POINT = /(^|[^\d.,])([1-9]\d{0,2}(?:,\d{3})+)\.(\d+)(?![\d.,])/g;
   var MIXED_POINT_COMMA = /(^|[^\d.,])([1-9]\d{0,2}(?:\.\d{3})+),(\d+)(?![\d.,])/g;
+  // the multipliers and ohm spellings parseValue reads; designatorFirst builds its word tests from the same lists
+  var MULT = 'meg|Meg|MEG|[fpnuµμmkKMGRr]', OHM = 'Ω|Ω|ohms?';
   function parseValue(text, unit) {
     if (text == null) return null;
     var s = String(text).replace(/[−–]/g, '-')
@@ -51,7 +63,7 @@
     var lead = /^\s*([+-]?)\s*[Rr](\d+)\s*(?:Ω|Ω|ohms?)?\s*$/i.exec(s);
     if (lead) s = lead[1] + '0.' + lead[2];
     // sign; a fraction (numerator, denominator) or a number with an optional exponent; prefix; RKM digits; unit
-    var re = new RegExp('([+-]?)\\s*(?:(\\d+)\\s*/\\s*(\\d+)|(\\d*\\.?\\d+(?:[eE][+-]?\\d+)?))\\s*(?:(meg|Meg|MEG|[fpnuµμmkKMGRr])(\\d+)?)?\\s*' +
+    var re = new RegExp('([+-]?)\\s*(?:(\\d+)\\s*/\\s*(\\d+)|(\\d*\\.?\\d+(?:[eE][+-]?\\d+)?))\\s*(?:(' + MULT + ')(\\d+)?)?\\s*' +
       (unit ? '(?:' + unit + ')' : ''), unit ? 'gi' : 'g');
     var m, rating = null;
     while ((m = re.exec(s))) {
@@ -157,7 +169,23 @@
   var CAP_RATING = /(?<![\s,;\/@])[\s,;\/@]*(?<![\d.])\b(?:\d+(?:\.\d*)?|\.\d+)\s*(?:WV|k?V(?:olts?)?)(?:\s*(?:AC|DC))?(?![a-z0-9])/gi;
   // a farad or more is written as one ("1 F", "2.2mF", "0.5 farad"): any other reading that large is not what was meant
   var CAP_SAYS_FARADS = /\d\s*(?:[kmuµμ]\s*)?(?:F|farads?)(?![a-z])/i;
+  // RKM with the multiplier letter first (#403): "n47" is 0.47 nF, "p68" 0.68 pF, "u1" 0.1 µF, "u47H" 0.47 µH. The letter
+  // stands where the decimal point is, and the unit (F or H) may follow. Only when that is the whole value. Returns the
+  // value written out ("0.47nF") and a note, or null.
+  function letterFirst(text, unit) {
+    // a tolerance or rating after the code ("n47 10%", "u47 ±5%", "u1 50V", "u1/50V") is not part of it (review of #405)
+    var s = String(text == null ? '' : text).trim(), code = s, prev;
+    do { prev = code; code = code.replace(/[\s,;\/]+(?:±\s*)?\d+(?:\.\d+)?\s*%$|[\s,;\/]+\d+(?:\.\d+)?\s*(?:WV|V(?:DC|AC)?|volts?)$/i, '').trim(); } while (code && code !== prev);
+    // upper-case N, U and P too ("N47", "U1"); not M, which could be mega. A space after the letter is allowed ("n 47").
+    var m = new RegExp('^([pnuµμmPNU])\\s*(\\d+)\\s*(?:' + unit + '|' + unit.toLowerCase() + ')?$').exec(code);
+    if (!m) return null;
+    var letter = /^[PNU]$/.test(m[1]) ? m[1].toLowerCase() : m[1];
+    var out = '0.' + m[2] + letter + unit, said = '0.' + m[2] + ' ' + (letter === 'u' || letter === 'μ' ? 'µ' : letter) + unit;
+    return { text: out, note: '“' + s + '” read as RKM: ' + code + ' = ' + said + ' (the letter marks the decimal point)' };
+  }
   function capText(text) {
+    var lf = letterFirst(text, 'F');
+    if (lf) return lf;
     var s = String(text == null ? '' : text), all = s.replace(CAP_RATING, ' ').trim(), code = CAP_CODE.exec(all || s);
     if (code) {
       var d = +code[2], pf = Number((+code[1] * (d <= 7 ? Math.pow(10, d) : d === 8 ? 0.01 : 0.1)).toPrecision(6));
@@ -315,14 +343,38 @@
     // and inductors read their unit, so "C3 100n" was never misread and is left alone.
     function designatorFirst(p) {
       if (!/^(resistor|potentiometer)$/.test(p.type)) return p;
-      var text = String(p.value), m = /^\s*([A-Za-z]{1,3}\d+)(?![\w.])\s*[:=]?\s*([\d.].*)$/.exec(text);
-      // only when what follows reads as a value: a number with an optional multiplier or unit ("10k", "2k2", "4.7 kΩ").
-      // A tolerance or rating ("R47 5%", "R10 1/4W") leaves the token as the RKM value, as before (review of #365)
-      if (m && !/^(?:\d+(?:\.\d+)?|\.\d+)(?:meg\d*|[kmgunpµr]\d*)?\s*(?:Ω|Ω|ohms?)?(?=$|[\s,;])/i.test(m[2])) m = null;
+      var text = String(p.value), m = /^\s*([A-Za-z]{1,3})(\d+)(?![\w.])\s*[:=]?\s*(\S.*)$/.exec(text);
+      // after the designator, the first word that reads as a value: a number with an optional exponent, multiplier or unit
+      // ("10k", "2k2", "1e3", "4.7kΩ"; "10K/1%" with its tolerance). Ratings and tolerances before it ("0.5W", "5%", "1/4W")
+      // are passed over (#376). With only those, or nothing, after it, the token is the RKM value (review of #365)
+      var VALUE = new RegExp('^(?:\\d+(?:\\.\\d+)?|\\.\\d+)(?:e[+-]?\\d+)?(?:(?:' + MULT + ')\\d*)?(?:' + OHM + ')?$', 'i');
+      var RATING = /^(?:[\d.]+(?:\/[\d.]+)?\s*(?:w|watts?|v|volts?)|[\d.]+\s*%|±[\d.]+%?)$/i;
+      var found = null, what = '';
       if (m) {
-        var other = parts.some(function (q) { return q && q !== p && q.id != null && String(q.id).toLowerCase() === m[1].toLowerCase(); });
-        assumptions.push(p.id + ': “' + text.trim() + '” starts with ' + m[1] + (other ? ', another part’s name' : ', a part name') + ', which is ignored: read as “' + m[2].trim() + '”');
-        return Object.assign({}, p, { value: m[2] });
+        // a number and the word after it are one word when together they are a rating ("0.25 W", "5 %", "16 V") or
+        // parseValue reads them as a different value from the number alone ("10 k", "1 mega", "10 kilo", "2.2 Mohm"): the
+        // reader itself decides, so the join takes exactly what it takes (review of #381)
+        var raw = m[3].split(/[\s,;]+/), words = [], joined = [];
+        for (var j = 0; j < raw.length; j++) {
+          var w0 = raw[j], w1 = raw[j + 1];
+          if (w1 != null && /^(?:[\d.]+(?:\/[\d.]+)?|±[\d.]+)$/.test(w0)) {
+            var alone = parseValue(w0), both = parseValue(w0 + w1);
+            if (RATING.test(w0 + w1) || (alone != null && both != null && both !== alone)) { words.push(w0 + w1); joined.push(true); j++; continue; }
+          }
+          words.push(w0); joined.push(false);
+        }
+        for (var i = 0; i < words.length && found == null; i++) {
+          var word = words[i].replace(/\/[\d.]+\s*%$/, '');
+          if (VALUE.test(word) || (joined[i] && !RATING.test(word) && parseValue(word) != null)) { found = word; what = m[1] + m[2]; }
+          // "R10 k": a bare multiplier takes the designator's number, the letters before it the designator (#376)
+          else if (i === 0 && /^(?:k|meg|m)$/i.test(word) && m[1].toLowerCase() === 'r') { found = m[2] + word; what = m[1] + m[2]; }
+          else if (!RATING.test(word)) break;
+        }
+      }
+      if (found != null) {
+        var other = parts.some(function (q) { return q && q !== p && q.id != null && String(q.id).toLowerCase() === what.toLowerCase(); });
+        assumptions.push(p.id + ': “' + text.trim() + '” starts with ' + what + (other ? ', another part’s name' : ', a part name') + ', which is ignored: read as “' + found + '”');
+        return Object.assign({}, p, { value: found });
       }
       var rkm = /^\s*[Rr](\d+)(?![\w.])\s*(?:Ω|Ω|ohms?)?(?:\s+\S.*)?$/i.exec(text);
       if (!rkm) return p;
@@ -406,6 +458,76 @@
       if (/^(18650|21700|14500)$/.test(k)) return 3.7;
       return null;
     }
+    // A box that names a fixed 78xx (positive) or 79xx (negative) regulator in its value or id: "7805", "LM7805", "L7812",
+    // "MC78M05", "78L05", "7905" (#404). xx is the output in volts. Its pins by the names its wires use (in/vin/i,
+    // gnd/com/g, out/vout/o, any case) or by number in the TO-220 order (78xx: 1 in, 2 gnd, 3 out; 79xx: 1 gnd, 2 in, 3 out).
+    // Returns { name, v, pins: { in, gnd, out } | null, used } or null for any other box.
+    function regulator(p) {
+      var RE = /(?:^|[^a-z0-9])[a-z]{0,3}(78|79)[a-z]?(\d{2})(?![0-9])/i, m = RE.exec(String(p.value || '')) || RE.exec(String(p.id || ''));
+      if (!m || +m[2] === 0) return null;
+      var neg = m[1] === '79', used = [];
+      conns.forEach(function (c) { [c.from, c.to].forEach(function (k) { if (k.indexOf(p.id + '.') === 0 && used.indexOf(k.slice(p.id.length + 1)) < 0) used.push(k.slice(p.id.length + 1)); }); });
+      var by = function (re) { var f = used.filter(function (n) { return re.test(n); }); return f.length === 1 ? f[0] : null; };
+      var pins = { in: by(/^(in|vin|i)$/i), gnd: by(/^(gnd|com|g)$/i), out: by(/^(out|vout|o)$/i) };
+      if (!(pins.in && pins.gnd && pins.out)) {
+        var num = used.every(function (n) { return /^[123]$/.test(n); }) && used.length === 3;
+        pins = num ? (neg ? { gnd: '1', in: '2', out: '3' } : { in: '1', gnd: '2', out: '3' }) : null;
+      }
+      if (pins && used.some(function (n) { return n !== pins.in && n !== pins.gnd && n !== pins.out; })) pins = null;
+      return { name: m[0].replace(/^[^a-z0-9]/i, '').toUpperCase(), v: (neg ? -1 : 1) * +m[2], pins: pins, used: used };
+    }
+    // A zener's voltage (#419): a voltage written on it wins ("5V1", "12V", "5.1 V"); else its part number's: the 1N47xx
+    // (1 W) and 1N52xx (500 mW, and its MMSZ52xx surface-mount twin) series from their datasheet tables, and BZX55 / BZX79 / BZX84 / BZX85 / BZV55 / BZV85 / BZT52 codes
+    // by the voltage after their tolerance letter ("C5V1" = 5.1 V, "B12" = 12 V). The digits of a part number are never a
+    // voltage ("BZX55C5V1" read as 5 V). Both written and disagreeing: the written one, with a note. Null when neither.
+    var N47 = [3.3, 3.6, 3.9, 4.3, 4.7, 5.1, 5.6, 6.2, 6.8, 7.5, 8.2, 9.1, 10, 11, 12, 13, 15, 16, 18, 20, 22, 24, 27, 30, 33, 36, 39, 43, 47, 51, 56, 62, 68, 75, 82, 91, 100];
+    var N52 = [2.4, 2.5, 2.7, 2.8, 3.0, 3.3, 3.6, 3.9, 4.3, 4.7, 5.1, 5.6, 6.0, 6.2, 6.8, 7.5, 8.2, 8.7, 9.1, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 22, 24, 25, 27, 28, 30, 33, 36, 39, 43, 47, 51, 56, 60, 62, 68, 75];
+    function zenerCode(code) {   // "5V1" -> 5.1, "12" -> 12, "3V3" -> 3.3
+      var m = /^(\d+)(?:V(\d*))?$/i.exec(code);
+      return m ? +(m[1] + (m[2] ? '.' + m[2] : '')) : null;
+    }
+    function zenerVolts(p) {
+      var text = String(p.value == null ? '' : p.value).trim(), toks = text.split(/[\s;\/]+|,(?!\d)/).filter(Boolean);
+      var part = null, partV = null, written = null, seriesPart = false, why = '', m;
+      for (var i = 0; i < toks.length; i++) {
+        var t = toks[i], nx = toks[i + 1];
+        if ((m = /^(?:1N(47|52)|MMSZ(52))(\d\d)[A-D]?(?:T\d)?$/i.exec(t))) {
+          m = [m[0], m[1] || m[2], m[3]];
+          var tbl = m[1] === '47' ? N47 : N52, k = +m[2] - (m[1] === '47' ? 28 : 21);
+          if (k >= 0 && k < tbl.length && !seriesPart) { part = t; partV = tbl[k]; seriesPart = true; why = 'its datasheet voltage'; }
+          continue;
+        }
+        if ((m = /^(?:BZX(?:55|79|84|85)|BZV(?:55|85)|BZT52)-?[A-D](\d+(?:V\d*)?)$/i.exec(t))) {
+          // a BZ series part with its tolerance code ("BZX55C5V1", "BZX79-C12"): it wins over any bare code in the text
+          var cv = zenerCode(m[1]);
+          if (cv != null && cv > 0 && cv <= 200 && !seriesPart) { part = t; partV = cv; seriesPart = true; why = 'the voltage code after its tolerance letter'; }
+          continue;
+        }
+        if (partV == null && (m = /^(?:-?[A-D](\d{1,3}V\d+)|-[A-D](\d{1,3})|[BC](\d{2}))$/i.exec(t))) {
+          // a bare tolerance code (review of #421): the V-decimal form ("C5V1", "B4V7"), after a dash ("-C12"), or B or C
+          // with two digits ("B12", "C12"). Never a designator: "D1", "C1", "D12", "Z2" are names, not volts.
+          var bv = zenerCode(m[1] || m[2] || m[3]);
+          if (bv != null && bv > 0 && bv <= 200) { part = t; partV = bv; why = 'a zener voltage code'; }
+          continue;
+        }
+        if (written == null && (m = /^(\d+(?:\.\d+)?)V(\d*)$/i.exec(t.replace(/^(\d+),(\d+)(?=V$)/i, '$1.$2')))) { written = +(m[1] + (m[2] && m[1].indexOf('.') < 0 ? '.' + m[2] : '')); continue; }
+        if (written == null && /^\d+(?:\.\d+)?$/.test(t) && nx != null && /^(?:V|volts?)$/i.test(nx)) { written = +t; i++; continue; }
+      }
+      if (written != null) {
+        if (partV != null && Math.abs(partV - written) > 1e-9) assumptions.push(p.id + ': ' + part + ' is a ' + format(partV, 'V') + ' zener, which disagrees with the ' + format(written, 'V') + ' written: ' + format(written, 'V') + ' used');
+        return written;
+      }
+      if (partV != null) { assumptions.push(p.id + ': ' + part + ' read as a ' + format(partV, 'V') + ' zener (' + why + ')'); return partV; }
+      // anything else: the value reader, unless a word of letters and digits (a part number) is all there is
+      if (toks.some(function (t) { return /[a-z]\d|\d[a-uw-z]/i.test(t) && !/^\d+(?:\.\d+)?[mkM]?[VW]$/i.test(t); })) return null;
+      return parseValue(p.value, 'V');
+    }
+    // the backstop (review of #405): a capacitance of a farad or more, or an inductance of a henry or more, is rare on a
+    // drawing, so one that no other note has explained gets a note of its own
+    function bigValue(p, v, unit, what, noted) {
+      if (!(Math.abs(v) >= 1) || assumptions.slice(noted).some(function (a) { return a.indexOf(p.id + ':') === 0; })) return;
+      assumptions.push(p.id + ': “' + String(p.value == null ? '' : p.value).trim() + '” reads as ' + format(v, unit) + ', which is unusually large for ' + what + '; check the value');
+    }
     // a value the simulation cannot do without (a capacitance, an inductance, an AC amplitude): read like val(), and 0
     // (or a negative capacitance or inductance) is no usable value either; each fallback is noted as an assumption
     function usable(p, unit, fallback, what) {
@@ -441,8 +563,73 @@
     }
     // a power rating written with the value ("1W 10", "10 1/2W", "250mW 1k"): watts, or null when none is readable
     function rating(p) { var w = parseValue(p.value, 'W'); return w > 0 ? w : null; }
+    // A potentiometer's or trimmer's marking (#415). The value is the marking anywhere in the text, not the first number,
+    // which is often the part number: "WH148 B10K", "RK09 B10K", "3296W-1-103", "trim 104". Part numbers are skipped: the
+    // known pot and trimmer series (3296, 3362, 3386 and other four-digit trimmer series by number), and any word of
+    // letters and digits that is not a value ("WH148", "RK097", "R0904N", "PTV09", "3296W"). A taper letter (A, B, C, W)
+    // before the value is the taper, noted. A bare 3-digit code is EIA (103 = 10 kΩ), noted: always when its third digit
+    // is 1-9, and "100", "470" and the like only on a trimmer ("trim", or a trimmer series), else plain ohms.
+    // Returns null when the text needs none of this, { value, notes } to read instead, or { none, notes } when only a
+    // part number is written.
+    var POT_SERIES = /^(?:3006|3266|3296|3299|3306|3329|3362|3386)$/, TRIMMER_SERIES = /^(?:3006|3266|3296|3299|3306|3329|3362|3386)/;
+    var TAPER = { A: 'logarithmic (audio)', B: 'linear', C: 'reverse logarithmic', W: 'W' };
+    function potMarking(p) {
+      var text = String(p.value == null ? '' : p.value).trim();
+      if (!text) return null;
+      var VALUE = new RegExp('^(?:(?:\\d+(?:\\.\\d+)?|\\.\\d+)(?:(?:' + MULT + ')\\d*)?|\\d*(?:' + MULT + ')\\d+)(?:' + OHM + ')?$');
+      var UNIT = new RegExp('^(?:(?:' + MULT + ')(?:' + OHM + ')?|(?:' + OHM + '))$');
+      var isSeries = function (t) {
+        // a designator ("RV1", "VR2", "POT1") is not a part number: the readers after this one say so (#355)
+        if (/^[A-Za-z]{1,3}[1-9]\d?$/.test(t)) return false;
+        return POT_SERIES.test(t) || /^\d{4}[A-Za-z]+$/.test(t) && !VALUE.test(t) || /^[A-Za-z]{2,}\d[A-Za-z\d]*$/.test(t) && !VALUE.test(t) ||
+          /^[A-Za-z]\d+[A-Za-z]+$/.test(t) && !VALUE.test(t) && !/^[ABCW]/i.test(t);
+      };
+      var words = text.split(/[\s,;]+/), toks = [], skipped = [], trimmer = /\btrim/i.test(text);
+      words.forEach(function (wd) {
+        var parts = wd.split('-');
+        if (parts.length > 1 && isSeries(parts[0])) {
+          // a hyphenated part number ("3296W-1-103", "WH148-1A"): its last piece is the value when it reads as one
+          var last = parts[parts.length - 1], tail = parts.length > 2 || /^\d{3}$/.test(last) || /[kKmMRrΩ]/.test(last) && VALUE.test(last);
+          skipped.push(tail && VALUE.test(last) ? parts.slice(0, -1).join('-') : wd);
+          if (TRIMMER_SERIES.test(parts[0])) trimmer = true;
+          if (tail && VALUE.test(last)) toks.push(last);
+          return;
+        }
+        toks.push(wd);
+      });
+      var value = null, taper = null, i, at = -1;
+      for (i = 0; i < toks.length && value == null; i++) {
+        var t = toks[i], nx = toks[i + 1];
+        if (isSeries(t)) { skipped.push(t); if (TRIMMER_SERIES.test(t)) trimmer = true; continue; }
+        var tp = /^([ABCWabcw])(.*)$/.exec(t);
+        if (tp && tp[2] && VALUE.test(tp[2]) && /\d/.test(tp[2])) { taper = tp[1].toUpperCase(); value = tp[2]; at = i; break; }
+        if (tp && !tp[2] && nx != null && VALUE.test(nx) && /\d/.test(nx)) { taper = tp[1].toUpperCase(); value = nx; at = i; i++; if (toks[i + 1] != null && UNIT.test(toks[i + 1]) && /^[\d.]+$/.test(value)) value += toks[++i]; break; }
+        if (VALUE.test(t) && /\d/.test(t)) { value = t; at = i; if (nx != null && UNIT.test(nx) && /^[\d.]+$/.test(t)) value += toks[++i]; break; }
+      }
+      var notes = [], said = '“' + text + '”', rest = toks.slice(i + 1).filter(function (t) { return !isSeries(t); });
+      if (value == null) return skipped.length ? { none: true, ohms: 10000, rest: '', notes: [p.id + ': ' + said + ' is only a part number (' + skipped.join(', ') + '), with no value: assumed ' + format(10000, 'Ω')] } : null;
+      // the rest of the text after the value can name a series too ("B10K WH148", "103 3296")
+      toks.slice(i + 1).forEach(function (t) { if (POT_SERIES.test(t) || TRIMMER_SERIES.test(t) && isSeries(t)) trimmer = true; });
+      var eia = /^\d{3}$/.test(value) && (value.charAt(2) !== '0' || trimmer);
+      // a plain value is left to the readers after this one, unless words follow it: they are never read as its multiplier
+      // ("100 pot", "100 multiturn" are 100 Ω, not pico or milli; review of #415). One before it is a designator, theirs too.
+      if (!eia && !taper && !skipped.length && (at > 0 || !rest.length)) return null;
+      if (skipped.length) notes.push(p.id + ': ' + said + ': ' + skipped.join(', ') + ' is the part number, not the value');
+      if (taper) notes.push(p.id + ': ' + said + ': taper ' + taper + (TAPER[taper] !== taper ? ' (' + TAPER[taper] + ')' : '') + ', value ' + value);
+      if (eia) {
+        var ohms = +value.slice(0, 2) * Math.pow(10, +value.charAt(2));
+        notes.push(p.id + ': ' + said + ': the 3-digit EIA code ' + value + ' = ' + format(ohms, 'Ω'));
+        value = String(ohms);
+      }
+      // the value itself goes on as a number, never as text to be read again: "10000 pot" would read "p" as pico (review
+      // of #415). What else is written after it (a rating, a tolerance) is kept, apart, for the rating reader.
+      return { ohms: parseValue(value), value: value, rest: rest.join(' '), notes: notes };
+    }
     parts.forEach(function (p) {
-      p = withoutOwnId(p);
+      // a pot's marking first (#415): its part number is not its value, nor a designator
+      var potRead = p.type === 'potentiometer' ? potMarking(p) : null;
+      if (potRead) { potRead.notes.forEach(function (n) { assumptions.push(n); }); p = Object.assign({}, p, { value: potRead.rest, potOhms: potRead.ohms }); }
+      else p = withoutOwnId(p);
       var t = p.type, a, b, first = els.length;
       switch (t) {
         case 'resistor':
@@ -451,7 +638,7 @@
           break;
         case 'potentiometer': {
           a = pin(p, '1'); b = pin(p, '2'); var w = pin(p, 'w');
-          var total = Math.max(1e-3, Math.abs(val(p, null, 10000, 'Ω')));
+          var total = Math.max(1e-3, Math.abs(p.potOhms != null ? p.potOhms : val(p, null, 10000, 'Ω')));
           var pos = opts.wipers && opts.wipers[p.id] != null ? opts.wipers[p.id] : 0.5;
           pos = Math.min(0.999, Math.max(0.001, pos));
           els.push({ kind: 'R', id: p.id, part: 'a', nodes: [a, w], r: total * pos, pins: ['1', 'w'] });
@@ -476,9 +663,11 @@
           break;
         case 'capacitor': case 'capacitor_polarized':
           a = pin(p, '1'); b = pin(p, '2');
-          var ct = capText(p.value);
+          var ct = capText(p.value), noted = assumptions.length;
           if (ct.note) assumptions.push(p.id + ': ' + ct.note);
-          els.push({ kind: 'C', id: p.id, nodes: [a, b], c: usable(Object.assign({}, p, { value: ct.text }), 'F|$', 1e-6, 'F'), pins: ['1', '2'] });   // open at DC
+          var cf = usable(Object.assign({}, p, { value: ct.text }), 'F|$', 1e-6, 'F');
+          bigValue(p, cf, 'F', 'a capacitor', noted);
+          els.push({ kind: 'C', id: p.id, nodes: [a, b], c: cf, pins: ['1', '2'] });   // open at DC
           break;
         case 'switch': {
           a = pin(p, '1'); b = pin(p, '2');
@@ -488,7 +677,11 @@
         }
         case 'inductor': case 'fuse': case 'ammeter':
           a = pin(p, '1'); b = pin(p, '2');
-          els.push({ kind: 'V', id: p.id, nodes: [a, b], v: 0, pins: ['1', '2'], short: true, l: t === 'inductor' ? usable(p, 'H|$', 1e-3, 'H') : 0 });
+          var lt = t === 'inductor' ? letterFirst(p.value, 'H') : null, lnoted = assumptions.length;
+          if (lt) assumptions.push(p.id + ': ' + lt.note);
+          var lh = t === 'inductor' ? usable(lt ? Object.assign({}, p, { value: lt.text }) : p, 'H|$', 1e-3, 'H') : 0;
+          if (t === 'inductor') bigValue(p, lh, 'H', 'an inductor', lnoted);
+          els.push({ kind: 'V', id: p.id, nodes: [a, b], v: 0, pins: ['1', '2'], short: true, l: lh });
           break;
         case 'battery': case 'voltage_source':
           a = pin(p, '1'); b = pin(p, '2');
@@ -545,7 +738,7 @@
             d.n = 2; d.is = 0.01 / Math.exp(vf / (2 * VT)); d.led = true; d.vf = vf;   // vf at 10 mA
           }
           if (t === 'zener') {
-            var bv = parseValue(p.value, 'V');
+            var bv = zenerVolts(p);
             if (bv == null) { bv = 5.1; assumptions.push(p.id + ': zener voltage taken as 5.1 V'); }
             d.bv = Math.abs(bv);
           }
@@ -586,9 +779,18 @@
         }
         case 'ground': pin(p, '1'); break;
         case 'junction': case 'node': case 'terminal': pin(p, '1'); break;
-        default:
+        default: {
+          // a box naming a fixed 78xx / 79xx regulator, with its in, gnd and out pins matched, is simulated as one (#404)
+          var reg = t === 'other' ? regulator(p) : null;
+          if (reg && reg.pins) {
+            els.push({ kind: 'U', id: p.id, nodes: [pin(p, reg.pins.in), pin(p, reg.pins.out), pin(p, reg.pins.gnd)], pins: [reg.pins.in, reg.pins.out, reg.pins.gnd],
+              vset: reg.v, neg: reg.v < 0, name: reg.name, heatsink: /heat\s*sink/i.test(String(p.notes || '') + ' ' + String(p.value || '')) });
+            break;
+          }
+          if (reg) assumptions.push(p.id + ': ' + reg.name + ' is a regulator, but its pins (' + reg.used.join(', ') + ') are not in, gnd and out (or 1, 2, 3 in TO-220 order): not simulated');
           pin(p, '1'); pin(p, '2');
           skipped.push(p.id);
+        }
       }
       for (var k = first; k < els.length; k++) els[k].type = t;
     });
@@ -665,7 +867,7 @@
   // one [[Ar, -Ai], [Ai, Ar]] [xr; xi] = [b; 0]. Returns V as [re, im] per net, or null.
   function phasor(net, freq) {
     var els = net.els, N = net.nets.length - 1, ref = net.refNet, w = 2 * Math.PI * freq;
-    var branches = els.filter(function (e) { return e.kind === 'V' || e.kind === 'E'; });
+    var branches = els.filter(function (e) { return e.kind === 'V' || e.kind === 'E' || e.kind === 'U'; });
     var size = N + branches.length, i, j;
     var Ar = [], Ai = [], b = new Array(size).fill(0);
     for (i = 0; i < size; i++) { Ar.push(new Array(size).fill(0)); Ai.push(new Array(size).fill(0)); }
@@ -688,6 +890,12 @@
         if (c >= 0) { Ar[c][r] -= 1; Ar[r][c] -= 1; }
         if (e.l) Ai[r][r] -= w * e.l;   // an inductor: V(a) − V(b) = jωL · I
         b[r] = e.ac != null && e.freq === freq ? e.ac : 0;
+      } else if (e.kind === 'U') {   // no AC at its output: V(out) = V(gnd), or V(out) = V(in) in dropout
+        var ui = row(n[0]), uo = row(n[1]), ug = row(n[2]);
+        if (ui >= 0) Ar[ui][r] += 1;
+        if (uo >= 0) Ar[uo][r] -= 1;
+        if (e.drop && e.drop !== 'off') { if (ui >= 0) Ar[r][ui] += 1; if (uo >= 0) Ar[r][uo] -= 1; }
+        else { if (uo >= 0) Ar[r][uo] += 1; if (ug >= 0) Ar[r][ug] -= 1; }
       } else {
         var o = row(n[0]), pp = row(n[1]), m = row(n[2]);
         if (o >= 0) { Ar[o][r] += 1; Ar[r][o] += 1; }
@@ -728,7 +936,7 @@
   // Newton's method on the MNA equations. `scale` multiplies every source (for source stepping).
   function newton(net, V0, scale) {
     var els = net.els, N = net.nets.length - 1, ref = net.refNet;
-    var branches = els.filter(function (e) { return e.kind === 'V' || e.kind === 'E'; });
+    var branches = els.filter(function (e) { return e.kind === 'V' || e.kind === 'E' || e.kind === 'U'; });
     var size = N + branches.length;
     var V = V0 ? V0.slice() : new Array(N + 1).fill(0), Ib = new Array(branches.length).fill(0);
     // node index in the matrix: net n -> row n-1; the reference net is pinned to 0 V by a row of its own
@@ -743,6 +951,7 @@
         var n = e.nodes;
         if (e.kind === 'R') g(n[0], n[1], 1 / e.r);
         else if (e.kind === 'I') { inj(n[0], -e.i * scale); inj(n[1], e.i * scale); }   // current runs from pin 1 to pin 2 inside, out of pin 2
+        else if (e.kind === 'U') { var q = (e.neg ? -REG_QUIESCENT : REG_QUIESCENT) * scale; inj(n[0], -q); inj(n[2], q); }   // in -> gnd
         else if (e.kind === 'D' || e.kind === 'Q' || e.kind === 'M') {
           // linearise: I(V) ≈ I0 + J (V - V0), with J by finite differences
           var I0 = deviceCurrents(e, V), h = 1e-6;
@@ -764,6 +973,16 @@
           if (a >= 0) { A[a][r] += 1; A[r][a] += 1; }
           if (c >= 0) { A[c][r] -= 1; A[r][c] -= 1; }
           b[r] = e.v * scale;
+        } else if (e.kind === 'U') {
+          // a fixed regulator (#404): the branch current runs in -> out through it, so the input carries the output's
+          // current; regulating, V(out) - V(gnd) = vset; in dropout, out sits 2 V short of in
+          var ui = row(n[0]), uo = row(n[1]), ug = row(n[2]);
+          if (ui >= 0) A[ui][r] += 1;
+          if (uo >= 0) A[uo][r] -= 1;
+          // off (too little input to give any output): out sits at gnd
+          if (e.drop === 'off') { if (uo >= 0) A[r][uo] += 1; if (ug >= 0) A[r][ug] -= 1; b[r] = 0; }
+          else if (e.drop) { if (ui >= 0) A[r][ui] += 1; if (uo >= 0) A[r][uo] -= 1; b[r] = (e.neg ? -REG_DROPOUT : REG_DROPOUT) * scale; }
+          else { if (uo >= 0) A[r][uo] += 1; if (ug >= 0) A[r][ug] -= 1; b[r] = e.vset * scale; }
         } else {   // ideal op-amp: V(out) = A (V(inp) - V(inn)), current into out is the branch unknown
           var o = row(n[0]), p = row(n[1]), m = row(n[2]);
           if (o >= 0) { A[o][r] += 1; A[r][o] += 1; }
@@ -853,9 +1072,21 @@
     // Op-amps with their supply pins wired clip at those rails: solve, pin any output that went past a rail to it,
     // and let it go again once its inputs say it would come back inside (an active set, a few rounds at most).
     var opamps = net.els.filter(function (e) { return e.kind === 'E' && (e.vp != null || e.vn != null); });
+    var regs = net.els.filter(function (e) { return e.kind === 'U'; });
     var sol = operatingPoint();
-    for (var round = 0; sol && opamps.length && round < 8; round++) {
+    // A regulator's mode only steps down within one solve, regulating -> dropout -> off (review of #409): stepping straight
+    // from regulating to off, or back up, let a weak supply cycle between the two and end on an answer that holds for
+    // neither. Each step happens once at most, so the rounds are capped by that and the op-amps' own few.
+    var REG_RANK = { regulating: 0, dropout: 1, off: 2 };
+    regs.forEach(function (e) { e.mode = 'regulating'; e.drop = false; });
+    for (var round = 0; sol && (opamps.length || regs.length) && round < 8 + 2 * regs.length; round++) {
       var moved = false;
+      regs.forEach(function (e) {
+        var c = regCheck(e, sol.V);
+        // regulating with too little headroom: dropout. In dropout with the input not even 2 V beyond gnd: off.
+        var next = e.mode === 'regulating' && !c.ok ? 'dropout' : e.mode === 'dropout' && !c.ok ? 'off' : e.mode;
+        if (REG_RANK[next] > REG_RANK[e.mode]) { e.mode = next; e.drop = next === 'off' ? 'off' : true; moved = true; }
+      });
       opamps.forEach(function (e) {
         var Vs = sol.V, out = Vs[e.nodes[0]], vd = Vs[e.nodes[1]] - Vs[e.nodes[2]];
         if (!e.sat) {
@@ -867,6 +1098,8 @@
       sol = operatingPoint();
     }
     if (!sol) return { ok: false, error: whyNoSolution(net.els) || 'The solver could not find a DC operating point for this circuit.', assumptions: net.assumptions };
+    // the mode each regulator ended in must hold for the voltages solved with it; off is the last resort
+    regs.forEach(function (e) { if (e.mode !== 'off' && !regCheck(e, sol.V).ok) warnings.push(e.id + ' (' + e.name + '): the simulation couldn’t settle on whether it regulates, so its voltages may be wrong'); });
     var V = sol.V, live = connected(net);
     var nets = net.nets.map(function (n, i) { return { name: n.name, v: V[i], floating: !live[i], pins: n.pins }; });
 
@@ -891,6 +1124,7 @@
       else if (e.kind === 'V') { i = Math.abs(e._i) < leak ? 0 : e._i; into(e.id, e.pins[0], i); if (e.pins[1]) into(e.id, e.pins[1], -i); }
       else if (e.kind === 'I') { i = e.i; into(e.id, '1', i); into(e.id, '2', -i); }
       else if (e.kind === 'E') { into(e.id, 'out', e._i); into(e.id, 'inp', 0); into(e.id, 'inn', 0); }
+      else if (e.kind === 'U') { var uq = e.neg ? -REG_QUIESCENT : REG_QUIESCENT; into(e.id, e.pins[0], e._i + uq); into(e.id, e.pins[1], -e._i); into(e.id, e.pins[2], -uq); }
       else if (e.kind === 'D' || e.kind === 'Q' || e.kind === 'M') { var I = deviceCurrents(e, V); e.pins.forEach(function (p, k) { into(e.id, p, I[k]); }); }
       else e.pins.forEach(function (p) { into(e.id, p, 0); });
       e._v = V[n[0]] - V[n[1] || 0];
@@ -913,6 +1147,14 @@
         r.region = vgs < e.vt ? 'cut off' : vds < vgs - e.vt ? 'triode' : 'saturation';
         r.p = id * (V[n[0]] - V[n[2]]);
         r.i = id;
+      } else if (e.kind === 'U') {
+        var vo = V[n[1]] - V[n[2]], vi = V[n[0]] - V[n[2]];
+        r.v = vo; r.i = e._i; r.p = (V[n[0]] - V[n[1]]) * e._i;   // (Vin - Vout) x Iout
+        r.lines = ['V_out ' + format(vo, 'V'), 'I_out ' + format(Math.abs(e._i), 'A'), 'P ' + format(Math.abs(r.p), 'W')];
+        r.region = e.drop === 'off' ? 'off' : e.drop ? 'dropout' : 'regulating';
+        if (e.drop === 'off') warnings.push(e.id + ' (' + e.name + ') is off: its input is ' + format(vi, 'V') + ', not enough to give any output');
+        else if (e.drop) warnings.push(e.id + ' (' + e.name + ') is in dropout: its input is ' + format(vi, 'V') + ', less than 2 V beyond its ' + format(e.vset, 'V') + ' output, so the output is ' + format(vo, 'V'));
+        if (Math.abs(r.p) > 1.5 && !e.heatsink) warnings.push(e.id + ' (' + e.name + ') dissipates ' + format(Math.abs(r.p), 'W') + ': above about 1.5 W it needs a heatsink');
       } else if (e.kind === 'E') {
         r.lines = ['V_out ' + format(V[n[0]], 'V'), 'I_out ' + format(-e._i, 'A')];
         r.v = V[n[0]];
@@ -1171,6 +1413,21 @@
           var mm = e.pmos ? 'PMOS_SQ' : 'NMOS_SQ';
           models[mm] = '.model ' + mm + ' ' + (e.pmos ? 'PMOS' : 'NMOS') + '(Level=1 Vto=' + (e.pmos ? -e.vt : e.vt) + ' Kp=200u)';
           lines.push(ref('M', e.id) + ' ' + nn(n[0]) + ' ' + nn(n[1]) + ' ' + nn(n[2]) + ' ' + nn(n[2]) + ' ' + mm + ' W=' + Number(e.wl.toPrecision(6)) + 'u L=1u'); break;
+        }
+        case 'U': {
+          // a behavioural source holds out against gnd: at its setting, at most 2 V short of in, and never past gnd (review
+          // of #409). A 0 V source senses the output current and an F source draws the same from in, with the 5 mA quiescent.
+          var vin = 'V(' + nn(n[0]) + ',' + nn(n[2]) + ')';
+          var lim = e.neg ? 'min(0,max(' + e.vset + ',' + vin + '+2))' : 'max(0,min(' + e.vset + ',' + vin + '-2))';
+          var inner = String(e.id).replace(/[^A-Za-z0-9_]/g, '_') + '_reg', kk = 2, innerBase = /^\d/.test(inner) ? 'N' + inner : inner;
+          inner = innerBase; while (taken[inner.toLowerCase()]) inner = innerBase + '_' + (kk++);
+          taken[inner.toLowerCase()] = true;
+          var sense = ref('V', e.id, 'sense');
+          lines.push('* ' + e.id + ': ' + e.name + ' regulator: out held at ' + e.vset + ' V, at most 2 V short of in and never past gnd; in carries the output current and 5 mA');
+          lines.push(ref('B', e.id) + ' ' + inner + ' ' + nn(n[2]) + ' V=' + lim);
+          lines.push(sense + ' ' + inner + ' ' + nn(n[1]) + ' 0');
+          lines.push(ref('F', e.id) + ' ' + nn(n[0]) + ' ' + nn(n[2]) + ' ' + sense + ' 1');
+          lines.push(ref('I', e.id) + ' ' + nn(n[0]) + ' ' + nn(n[2]) + ' DC ' + spiceNum(e.neg ? -REG_QUIESCENT : REG_QUIESCENT)); break;
         }
         case 'E': {
           // the supply pins, when wired, go to the subcircuit so the output clips at them as it does in the app

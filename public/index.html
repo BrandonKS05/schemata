@@ -15,7 +15,7 @@
 </head>
 <body>
   <header class="topbar">
-    <div class="brand"><svg viewBox="0 0 28 28" width="20" height="20" aria-hidden="true"><symbol id="logoMark" viewBox="0 0 28 28"><g fill="none" stroke="currentColor" stroke-linecap="round"><rect x="1" y="1" width="26" height="26" rx="3.5" stroke-width="2"/><path d="M14 21L8.5 14M14 21L19.5 14M8.5 14L5.5 7M8.5 14L11.5 7M19.5 14L16.5 7M19.5 14L22.5 7" stroke-width="1.5"/></g><g fill="currentColor"><circle cx="5.5" cy="7" r="1.9"/><circle cx="8.5" cy="14" r="1.9"/><circle cx="11.5" cy="7" r="1.9"/><circle cx="14" cy="21" r="1.9"/><circle cx="16.5" cy="7" r="1.9"/><circle cx="19.5" cy="14" r="1.9"/><circle cx="22.5" cy="7" r="1.9"/></g></symbol><use href="#logoMark"/></svg>Schemata</div>
+    <div class="brand"><svg viewBox="0 0 28 28" width="20" height="20" aria-hidden="true"><symbol id="logoMark" viewBox="0 0 28 28"><g fill="none" stroke="currentColor" stroke-linecap="round"><rect x="1" y="1" width="26" height="26" rx="3.5" stroke-width="2"/><path d="M14 21L8.5 14M14 21L19.5 14M8.5 14L5.5 7M8.5 14L11.5 7M19.5 14L16.5 7M19.5 14L22.5 7" stroke-width="1.5"/></g><g fill="currentColor"><circle cx="5.5" cy="7" r="1.9"/><circle cx="8.5" cy="14" r="1.9"/><circle cx="11.5" cy="7" r="1.9"/><circle cx="14" cy="21" r="1.9"/><circle cx="16.5" cy="7" r="1.9"/><circle cx="19.5" cy="14" r="1.9"/><circle cx="22.5" cy="7" r="1.9"/></g></symbol><use href="#logoMark"/></svg><span class="brand-name">Schemata</span></div>
     <!-- the camera below 1280px (#316): the frozen frame as a chip -->
     <button class="cam-chip" id="camChip" type="button" title="Back to live (space)" hidden><span class="thumb" aria-hidden="true"><img id="camChipImg" alt=""></span><span class="lamp still" aria-hidden="true"></span><span id="camChipState">Frozen</span><span class="chip-act">Back to live</span></button>
     <span class="spacer"></span>
@@ -46,11 +46,12 @@
       </span>
       <div class="menu" id="moreMenu">
         <!-- 800px and less: the history group in one menu; each item clicks the real button -->
-        <button class="icon-btn" id="moreBtn" aria-label="More" aria-haspopup="menu" aria-expanded="false" aria-controls="moreList" title="Recent, Undo edits, Start over"><svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><circle cx="3.5" cy="8" r="1.4"/><circle cx="8" cy="8" r="1.4"/><circle cx="12.5" cy="8" r="1.4"/></svg></button>
+        <button class="icon-btn" id="moreBtn" aria-label="More" aria-haspopup="menu" aria-expanded="false" aria-controls="moreList" title="Recent, Undo edits, Start over, Export"><svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><circle cx="3.5" cy="8" r="1.4"/><circle cx="8" cy="8" r="1.4"/><circle cx="12.5" cy="8" r="1.4"/></svg></button>
         <div class="menu-list" id="moreList" role="menu" aria-label="More" hidden>
           <button class="menu-item" role="menuitem" data-for="recentBtn"><b>Recent</b><small>Reopen a drawing from before</small></button>
           <button class="menu-item" role="menuitem" data-for="undoBtn"><b>Undo edits</b><small>Back to the last read</small></button>
           <button class="menu-item" role="menuitem" data-for="clearBtn"><b>Start over</b><small>Begin a new drawing</small></button>
+          <button class="menu-item more-narrow" role="menuitem" data-for="exportBtn"><b>Export</b><small>SVG, PDF, LaTeX, SPICE</small></button>   <!-- 600px and less, where Export leaves the bar (#400) -->
         </div>
       </div>
     </div>
@@ -164,7 +165,8 @@
         <span class="cam-why" id="camWhy" hidden>Live camera needs the desktop app</span>
       </div>
       <div class="desc" id="descBox" hidden>
-        <div class="desc-h"><span class="desc-title">Notes</span><span class="desc-stale" id="descStale" hidden>The schematic changed since these were written</span><label class="check"><input type="checkbox" id="descInPng" checked> Include in PNG</label><button class="btn small quiet" id="descRefresh" title="Write the notes again for the current schematic">Refresh</button></div>
+        <div class="desc-h"><span class="desc-title">Notes</span><button class="btn small quiet" id="descRefresh" title="Write the notes again for the current schematic">Refresh</button><label class="check"><input type="checkbox" id="descInPng" checked> Include in PNG</label></div>
+        <p class="desc-stale" id="descStale" hidden>The schematic changed since these were written</p>   <!-- under the header, not in it: the header keeps one row (#388) -->
         <div class="desc-text" id="descText"></div>
         <div class="desc-qa" id="descQa" hidden>
           <div><span class="desc-k">Question on the page</span><div class="desc-q" id="descQ"></div></div>
@@ -176,9 +178,14 @@
 
     <section class="panel result" id="resultCard">
       <div class="editbar" id="editbar" hidden>
-        <label>Add <select id="addType" aria-label="Part to add"></select></label>
+        <label>Add <select id="addType" class="field" aria-label="Part to add"></select></label>
         <button class="btn small" id="addBtn">Add part</button>
-        <span class="editbar-hint">Click a part to change it, drag to move. R rotates, ⌫ deletes.</span>
+        <!-- while wiring, a box part (a 555, an IC) can take a pin it doesn't have yet (#345) -->
+        <form class="newpin" id="newPin" hidden>
+          <label>New pin on <select id="newPinPart" class="field" aria-label="Box part for the new pin"></select></label>
+          <input id="newPinName" class="field mono" size="6" maxlength="12" placeholder="8 or vcc" aria-label="New pin name" autocomplete="off" spellcheck="false">
+          <button class="btn small" type="submit">Use pin</button>
+        </form>
       </div>
       <div class="error" id="errorBox" role="alert" hidden><span class="err-ic" aria-hidden="true"></span><span class="err-body"><b class="err-h"></b><span class="err-text"></span><span class="err-help" hidden></span></span><span class="err-acts"><button class="btn small" id="errSettings" type="button" hidden>Open settings</button><button class="btn small" id="errRetry">Try again</button></span></div>
       <!-- the sheet (#315): the drawing, and the title strip along its foot, never over it -->
@@ -207,27 +214,37 @@
     <aside class="instruments" id="instruments" aria-label="Instruments">
       <div class="inspector" id="inspector" hidden>
         <span class="insp-hint" id="inspHint" role="status"></span>
-        <div class="insp-tools" id="inspComp" hidden>
-          <label>Type <select id="popType"></select></label>
-          <label>ID <input id="popId" autocomplete="off" spellcheck="false"></label>
-          <label>Value <input id="popValue" autocomplete="off" placeholder="e.g. 220 Ω"></label>
+        <!-- the selected part (#317, spec §2 Inspector): a header line, Check, the fields, and the readout while simulating -->
+        <div class="insp-tools insp-comp" id="inspComp" hidden>
+          <div class="insp-head">
+            <span class="insp-ref" id="popRef"></span><span class="insp-kind" id="popKind"></span>
+            <span class="insp-acts"><button class="btn quiet sm" id="popRotate" title="Rotate 90° (R)">Rotate</button><button class="btn quiet sm danger" id="popDelete" title="Delete (⌫)">Delete</button></span>
+          </div>
           <span class="insp-role" id="popRole" hidden></span>
           <span class="insp-unsure" id="popUnsure" hidden><span id="popUnsureText"></span><button class="btn small" id="popSure" title="The value on the paper matches">Looks right</button></span>
-          <button class="btn small" id="popRotate" title="Rotate 90° (R)">Rotate</button>
-          <button class="btn small danger" id="popDelete" title="Delete (⌫)">Delete</button>
+          <div class="insp-grid">
+            <label for="popType">Type</label><select id="popType" class="field"></select>
+            <label for="popId">ID</label><input id="popId" class="field mono" autocomplete="off" spellcheck="false">
+            <label for="popValue">Value</label><input id="popValue" class="field mono" autocomplete="off" placeholder="e.g. 220 Ω">
+          </div>
+          <div class="insp-read" id="popRead" hidden>
+            <div><span class="k">Across</span><span class="v" id="readV"></span></div>
+            <div><span class="k">Through</span><span class="v" id="readI"></span></div>
+            <div><span class="k">Power</span><span class="v" id="readP"></span></div>
+          </div>
         </div>
         <div class="insp-tools" id="inspWire" hidden>
           <span class="mono" id="wireLabel"></span>
           <button class="btn small danger" id="wireDelete">Delete wire</button>
         </div>
         <div class="insp-tools" id="inspLabel" hidden>
-          <label>Text <input id="popText" class="wide" autocomplete="off"></label>
-          <label>Size <select id="popSize"><option value="0.7">Small</option><option value="1">Normal</option><option value="2">Heading</option></select></label>
+          <label>Text <input id="popText" class="field wide" autocomplete="off"></label>
+          <label>Size <select id="popSize" class="field"><option value="0.7">Small</option><option value="1">Normal</option><option value="2">Heading</option></select></label>
           <button class="btn small danger" id="labelDelete" title="Delete (⌫)">Delete</button>
         </div>
       </div>
       <div class="sim" id="simPanel" hidden>
-        <div class="sim-h"><span class="sim-title">DC operating point</span><span class="sim-legend"><i class="neg"></i>− <i class="zero"></i>0 V <i class="pos"></i>+</span></div>
+        <div class="sim-h"><span class="sim-title">DC operating point</span><span class="sim-ramp" title="Wire colour: the voltage, from the most negative to the most positive"><span id="simVmin">−</span><i aria-hidden="true"></i><span id="simVmax">+</span></span></div>
         <div class="sim-controls" id="simControls" hidden></div>
         <div class="sim-error" id="simError" hidden></div>
         <ul class="sim-warn" id="simWarn" hidden></ul>
@@ -238,7 +255,13 @@
   </main>
 
   <canvas class="fly" id="fly" aria-hidden="true"></canvas>
-  <div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
+  <!-- the status line (#318, spec §2): the last message until the next one, never over the drawing; the keys on the right -->
+  <footer class="statusline" id="statusLine">
+    <span class="st-mark" id="stMark" aria-hidden="true"></span>
+    <div class="toast" id="toast" role="status" aria-live="polite"></div>
+    <span class="st-age" id="stAge"></span>
+    <span class="st-keys"><span data-when="none"><kbd>Tab</kbd> pick a part</span><span data-when="sel" hidden><kbd>Tab</kbd><kbd>→</kbd> next part</span><span data-when="sel" hidden><kbd>Enter</kbd> edit</span><span data-when="sel" hidden><kbd>Alt</kbd><kbd>←</kbd><kbd>→</kbd> nudge</span><span data-when="sel" hidden><kbd>R</kbd> rotate</span><span data-when="sel" hidden><kbd>⌫</kbd> delete</span><span><kbd>S</kbd> simulate</span><span id="stKeyLive"><kbd>Space</kbd> back to live</span></span>
+  </footer>
 
   <div class="sheet" id="settingsSheet" role="dialog" aria-modal="true" aria-labelledby="settingsTitle" hidden>
     <div class="sheet-card">
@@ -251,7 +274,7 @@
           <li><b>Test</b> it, then <b>Save</b></li>
         </ol>
         <h3 class="set-h">Anthropic</h3>
-        <label class="field">API key
+        <label class="sheet-field">API key
           <span class="key-row">
             <input id="setKey" type="password" autocomplete="off" spellcheck="false" placeholder="sk-ant-…" aria-describedby="keyHint">
             <button class="btn small" id="setTest" type="button" title="Check the key with Anthropic (no tokens are used)">Test</button>
@@ -262,19 +285,19 @@
         <div class="key-test" id="keyTest" hidden></div>
 
         <h3 class="set-h">Reading</h3>
-        <label class="field">Model
+        <label class="sheet-field">Model
           <select id="setModel">
             <option value="claude-opus-5-5">Claude Opus 5.5 — most accurate, recommended</option>
             <option value="claude-sonnet-5-5">Claude Sonnet 5.5</option>
           </select>
         </label>
-        <label class="field">Live scans
+        <label class="sheet-field">Live scans
           <select id="setLive">
             <option value="0">Same model</option>
             <option value="1">Claude Sonnet 5.5 for live scans</option>
           </select>
         </label>
-        <label class="field">Effort
+        <label class="sheet-field">Effort
           <select id="setEffort">
             <option value="low">Low — quickest, recommended</option>
             <option value="medium">Medium — more careful</option>
@@ -388,6 +411,7 @@
   <script src="/partnav.js"></script>
   <script src="/history.js"></script>
   <script src="/toast.js"></script>
+  <script src="/statusline.js"></script>
   <script src="/simrows.js"></script>
   <script src="/setupflow.js"></script>
   <script src="/deskvision.js"></script>

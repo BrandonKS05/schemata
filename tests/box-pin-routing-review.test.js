@@ -69,10 +69,42 @@ test('3. detours of different nets take their own lanes: no two share a line nea
   }
 });
 
-test('no wire runs through the box\'s value text (under the box, or in its top corner when it stands on end)', () => {
+test('no wire runs through the box\'s value text (past its top-right corner, #379)', () => {
   for (const rot of [0, 90, 180, 270]) for (const pin of ['a', 'b', '1', '2']) for (const [x, y] of [[40, 10], [40, 70], [10, 40], [70, 40], [20, 60], [60, 20]]) {
-    const v = rot % 180 !== 0, text = v ? { x0: 44.4, x1: 51.4, y0: 34.2, y1: 36.6 } : { x0: 36.5, x1: 43.5, y0: 43.4, y1: 45.8 };
+    const v = rot % 180 !== 0, text = v ? { x0: 43, x1: 50.2, y0: 33, y1: 36 } : { x0: 44.5, x1: 51.7, y0: 34.5, y1: 37.5 };   // the value past the top-right corner (#379)
     const r = draw(rot, [{ from: 'U1.a', to: 'Z1.1' }, { from: 'U1.b', to: 'Z1.2' }, { from: 'U1.' + pin, to: 'R1.1' }], [R('R1', x, y), R('Z1', 300, 300)]);
     for (const k of r.connections) for (let i = 0; i + 1 < k.pts.length; i++) assert.ok(!crosses(k.pts[i], k.pts[i + 1], text), `rotation ${rot}, U1.${pin} to (${x},${y}): ${JSON.stringify(k.pts)}`);
+  }
+});
+
+// Review of #387 (#379), round 2, updated for #386: in the LaTeX geometry a wide box's extra-pin stubs run straight from
+// the screen box edge, where the exported rectangle now is, out to the pins as drawn; no two nets' stubs touch.
+test('LaTeX stubs of a 14- and a 24-pin box run straight from the box edge to the pin, and no two stubs touch (review of #387, #386)', () => {
+  const { exportGeometry } = globalThis.Schematic;
+  const segHit = (a, b, c, d) => {   // closed segments a-b and c-d (axis-parallel) share any point
+    const ix = Math.max(Math.min(a.x, b.x), Math.min(c.x, d.x)) <= Math.min(Math.max(a.x, b.x), Math.max(c.x, d.x)) + 1e-9;
+    const iy = Math.max(Math.min(a.y, b.y), Math.min(c.y, d.y)) <= Math.min(Math.max(a.y, b.y), Math.max(c.y, d.y)) + 1e-9;
+    return ix && iy;
+  };
+  for (const n of [14, 24]) for (const rotation of [0, 90, 180, 270]) {
+    const extra = Array.from({ length: n - 2 }, (_, i) => 'p' + (i + 1));
+    const parts = [{ id: 'U1', type: 'ic', x: 60, y: 60, rotation, value: '' }].concat(extra.map((k, i) => ({ id: 'Z' + i, type: 'resistor', x: 200 + 20 * i, y: 200, rotation: 0, value: '1k' })));
+    const g = exportGeometry({ components: parts, wires: extra.map((k, i) => ({ from: 'U1.' + k, to: 'Z' + i + '.1' })) });
+    const nodes = g.components.filter((x) => /^_box_pin_/.test(x.id)), at = new Map(g.components.map((x, i) => [i, x]));
+    // each stub: from its edge node to its pin, i.e. the points of the wire before the screen route starts
+    const stubs = g.wires.map((w) => {
+      const node = at.get(w.from.component), pts = w.points;
+      assert.ok(/^_box_pin_/.test(node.id), 'the wire starts on an edge node');
+      const k = pts.findIndex((p) => Math.abs(rotation % 180 ? p.x - 60 : p.y - 60) >= 6 - 1e-9);   // the pin, 6 out
+      assert.ok(k > 0, 'the stub reaches its pin');
+      return pts.slice(0, k + 1);
+    });
+    stubs.forEach((st) => assert.equal(st.length, 2, 'a straight stub from the screen edge to the pin (#386)'));
+    for (let a = 0; a < stubs.length; a++) for (let b = a + 1; b < stubs.length; b++) {
+      for (let i = 0; i + 1 < stubs[a].length; i++) for (let j = 0; j + 1 < stubs[b].length; j++) {
+        assert.ok(!segHit(stubs[a][i], stubs[a][i + 1], stubs[b][j], stubs[b][j + 1]), `${n} pins at ${rotation}: stubs of ${extra[a]} and ${extra[b]} touch: ${JSON.stringify([stubs[a], stubs[b]])}`);
+      }
+    }
+    assert.equal(nodes.length, n - 2);
   }
 });

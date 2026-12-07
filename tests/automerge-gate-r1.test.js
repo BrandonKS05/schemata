@@ -62,9 +62,9 @@ test('every check that applies to the pull request must have run on its head, no
   const { requiredChecks } = plan();
   // SPICE export applies only to what it checks since #307
   assert.deepEqual(requiredChecks(['README.md']).sort(), ['Tests']);
-  assert.deepEqual(requiredChecks(['native/x.swift', 'public/app.js', 'public/simulate.js']).sort(), ['Desk helper (macOS)', 'LaTeX exporter', 'SPICE export', 'Screenshots', 'Tests']);
+  assert.deepEqual(requiredChecks(['native/x.swift', 'public/app.js', 'public/simulate.js']).sort(), ['App build', 'Desk helper (macOS)', 'LaTeX exporter', 'SPICE export', 'Screenshots', 'Tests']);
   const out = spawnSync(process.execPath, [SCRIPT, 'required'], { input: 'native/x.swift\n', encoding: 'utf8' }).stdout.trim().split('\n').sort();
-  assert.deepEqual(out, ['Desk helper (macOS)', 'Tests']);
+  assert.deepEqual(out, ['App build', 'Desk helper (macOS)', 'Tests']);   // + App build (#383)
   // since #307 automerge-plan.js judge checks them: a required check with no run is "unrun" (tests in automerge-minutes)
   assert.equal(plan().judge({ files: ['native/x.swift'], runs: [{ id: 1, name: 'Tests', status: 'completed', conclusion: 'success' }], listed: 1 }).checks, 'unrun');
   assert.match(job('merge'), /automerge-plan\.js judge/);

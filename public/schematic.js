@@ -45,16 +45,43 @@
     npn_transistor: 'npn', pnp_transistor: 'pnp', gnd: 'ground', earth: 'ground', variable_resistor: 'potentiometer',
     schottky: 'diode', schottky_diode: 'diode', push_button: 'switch', pushbutton: 'switch',
     n_channel_mosfet: 'nmos', p_channel_mosfet: 'pmos',
+    // short names and source kinds (#356)
+    res: 'resistor', r: 'resistor', cap: 'capacitor', c: 'capacitor', sine_source: 'ac_source', sine_wave_source: 'ac_source',
+    sinusoidal_source: 'ac_source', sine: 'ac_source', ac_supply: 'ac_source',
   };
   // Every lookup by a name that came from a drawing goes through has(): a plain `map[name]` also finds what every object
   // inherits, so a part typed "constructor", "toString" or "__proto__" (or a pin named so) would be taken as known.
   function has(map, key) { return !!map && typeof key === 'string' && Object.prototype.hasOwnProperty.call(map, key); }
+  function knownType(text) {
+    var k = text.trim().toLowerCase().replace(/[-\s]+/g, '_');
+    if (has(TYPE_SYNONYMS, k)) k = TYPE_SYNONYMS[k];
+    return has(PINS, k) ? k : null;
+  }
+  // splitType("LED (red)") -> { type: 'led', value: 'red' }: a type as written, with a value it carries in brackets
+  // ("potentiometer (10k)") or as a last word with a digit ("battery 9V"), and descriptor words before the type word
+  // dropped ("SPST switch") (#356). type null when no part is named, so "transformer", "speaker", "555" stay boxes.
+  function splitType(type) {
+    if (typeof type !== 'string' || type.length > 80) return { type: null, value: '' };
+    if (has(PINS, type)) return { type: type, value: '' };
+    var name = type.trim(), value = '', m = /^(.*?)\s*[([]\s*([^()[\]]*?)\s*[)\]]\s*$/.exec(name);
+    if (m && m[1]) { name = m[1]; value = m[2]; } else if ((m = /^(.*\S)\s+(\S*\d\S*)$/.exec(name))) { name = m[1]; value = m[2]; }
+    // a reference designator beside the type ("Resistor R1", "LED D1", "Q1 NPN") names the part, it is not its value:
+    // dropped. Value forms start with a digit ("4R7", "10k"), so they are kept (review of #374)
+    var DESIGNATOR = /^[A-Za-z]{1,3}\d+$/;
+    if (DESIGNATOR.test(value)) value = '';
+    var words = name.split(/\s+/);
+    for (var i = 0; i < words.length; i++) {
+      var k = knownType(words.slice(i).join(' '));
+      if (k) return { type: k, value: value };
+      // "555 timer" is not a timer part: no dropping a word with a number, unless it is a designator
+      if (/\d/.test(words[i]) && !DESIGNATOR.test(words[i])) break;
+    }
+    return { type: null, value: '' };
+  }
   function canonType(type) {
     if (typeof type !== 'string') return type;
     if (has(PINS, type)) return type;
-    var k = type.trim().toLowerCase().replace(/[-\s]+/g, '_');
-    if (has(TYPE_SYNONYMS, k)) k = TYPE_SYNONYMS[k];
-    return has(PINS, k) ? k : type;
+    return splitType(type).type || type;
   }
   var TYPE_ALIASES = {
     // numbers are the 741 / DIP-8 single op-amp pinout that students build: 2 inverting input, 3 non-inverting, 6 output,
@@ -245,28 +272,38 @@
   SYM.supply_arrow = function () { return arrow(0, 0, 0, -4.8); };                               // arrowhead
   // A box part's pins, from the names its wires use: 1 and 2 on the left and right as before, every other name along
   // the top and then the bottom edge, spread evenly, in the order first used.
+  // The box grows with its pins (#379): an edge with k pins is at least 2k long, a pitch of 2 with 1 from each corner,
+  // and the box never narrower than 8 (so up to 4 pins an edge it is today's 8 x 5). 1 and 2 stay 2 units out from
+  // its sides.
+  function boxSplit(names) {
+    var extra = names.filter(function (n) { return n !== '1' && n !== '2'; }), top = extra.slice(0, Math.ceil(extra.length / 2));
+    return { top: top, bottom: extra.slice(top.length) };
+  }
+  function boxWidth(names) { var sp = boxSplit(names); return Math.max(8, 2 * Math.max(sp.top.length, sp.bottom.length)); }
   function boxPins(names) {
-    var table = Object.create(null), extra = names.filter(function (n) { return n !== '1' && n !== '2'; });
-    var top = extra.slice(0, Math.ceil(extra.length / 2)), bottom = extra.slice(top.length);
-    table['1'] = TWO[1]; table['2'] = TWO[2];   // own keys only: a pin may be called "constructor" or "__proto__"
-    [[top, -6, 'n'], [bottom, 6, 's']].forEach(function (side) {
-      side[0].forEach(function (n, i) { table[n] = { x: side[0].length === 1 ? 0 : -3 + 6 * i / (side[0].length - 1), y: side[1], d: side[2] }; });
+    var table = Object.create(null), sp = boxSplit(names), hw = boxWidth(names) / 2;
+    // own keys only: a pin may be called "constructor" or "__proto__"
+    table['1'] = hw === 4 ? TWO[1] : { x: -hw - 2, y: 0, d: 'w' }; table['2'] = hw === 4 ? TWO[2] : { x: hw + 2, y: 0, d: 'e' };
+    [[sp.top, -6, 'n'], [sp.bottom, 6, 's']].forEach(function (side) {
+      side[0].forEach(function (n, i) { table[n] = { x: side[0].length === 1 ? 0 : -(hw - 1) + 2 * (hw - 1) * i / (side[0].length - 1), y: side[1], d: side[2] }; });
     });
     return table;
   }
   function pinsOf(c) { return c.type === 'other' && c.boxPins ? c.boxPins : PINS[c.type]; }
+  function boxHalfWidth(c) { return (c.boxW || 8) / 2; }   // the body's half width, before rotation
 
   SYM.other = function (c) {
     var label = String(c.id || '').slice(0, 7);
     // the id reads upright (#280), so across the box it has 8 units at 0 and 180 and 5 standing on end; bold is about 0.64 em a
     // letter: a long id is set smaller rather than run out of the box
-    var across = (((Math.round(Number(c.rotation) || 0) % 180) + 180) % 180) === 90 ? 4.4 : 7.4;
+    var across = (((Math.round(Number(c.rotation) || 0) % 180) + 180) % 180) === 90 ? 4.4 : 2 * boxHalfWidth(c) - 0.6;
     var fs = Math.min(2.2, across / (Math.max(1, label.length) * 0.64));
     var stubs = Object.keys(pinsOf(c)).filter(function (n) { return n !== '1' && n !== '2'; }).map(function (n) {
       var q = pinsOf(c)[n];
       return line(q.x, q.y < 0 ? -2.5 : 2.5, q.x, q.y);
     }).join('');
-    return leads(4) + stubs + rect(-4, -2.5, 8, 5, WHITE) + text(0, fs * 0.38, label, { 'font-size': u(fs), 'font-weight': '700' });
+    var hw = boxHalfWidth(c);
+    return line(-hw - 2, 0, -hw, 0) + line(hw, 0, hw + 2, 0) + stubs + rect(-hw, -2.5, 2 * hw, 5, WHITE) + text(0, fs * 0.38, label, { 'font-size': u(fs), 'font-weight': '700' });
   };
 
   function labelSize(l) { return Math.max(1.6, Math.min(6, 2.4 * (num(l.size, 1) || 1))); }
@@ -296,8 +333,10 @@
         if (r === 90) return drawText(c.x - 4.4, c.y - 0.8, id, Object.assign({}, idStyle, end)) + drawText(c.x - 4.4, c.y + 2.4, val, Object.assign({}, valStyle, end));
         return drawText(c.x + 4.4, c.y - 0.8, id, Object.assign({}, idStyle, start)) + drawText(c.x + 4.4, c.y + 2.4, val, Object.assign({}, valStyle, start));
       case 'other':
-        // standing on end, its pins leave both sides: the value sits in the corner above them, clear of their wires (#363)
-        return vertical ? drawText(c.x + 4.4, c.y - 4, val, Object.assign({}, valStyle, start)) : drawText(c.x, c.y + 5.2, val, valStyle);
+        // past the top-right corner of the box, at any rotation: no pin lead reaches there, the top pins stop 1 short of
+        // the corner and the side pins leave at the middle (#379)
+        var vb = valueBox(c);
+        return vb ? drawText((vb.x0 + vb.x1) / 2, vb.y1 - 0.6, val, valStyle) : '';
       case 'led':
         // The light arrows sit top-right at rotation 0, so keep the text away from them.
         if (vertical) return drawText(c.x + 6.6, c.y - 0.8, id, Object.assign({}, idStyle, start)) + drawText(c.x + 6.6, c.y + 2.4, val, Object.assign({}, valStyle, start));
@@ -331,7 +370,8 @@
         if (vertical) return { x1: c.x + 6.6, y1: c.y - 3.5, x2: c.x + 6.6 + w, y2: c.y + 3 };
         return c.rotation === 180 ? { x1: c.x - w / 2, y1: c.y - 8.5, x2: c.x + w / 2, y2: c.y + 6 } : { x1: c.x - w / 2, y1: c.y - 6, x2: c.x + w / 2, y2: c.y + 9 };
       case 'other':
-        return vertical ? { x1: c.x - 6, y1: c.y - 6, x2: Math.max(c.x + 6, c.x + 4.4 + w), y2: c.y + 6 } : { x1: Math.min(c.x - 6, c.x - w / 2), y1: c.y - 6, x2: Math.max(c.x + 6, c.x + w / 2), y2: c.y + 6 };
+        var vb = valueBox(c), hx = (vertical ? 6 : boxHalfWidth(c) + 2), hy = (vertical ? boxHalfWidth(c) + 2 : 6);
+        return { x1: c.x - hx, y1: Math.min(c.y - hy, vb ? vb.y0 : c.y), x2: Math.max(c.x + hx, vb ? vb.x1 : c.x), y2: c.y + hy };
       default:
         return vertical ? { x1: c.x + 4.4, y1: c.y - 3.5, x2: c.x + 4.4 + w, y2: c.y + 3 } : { x1: c.x - w / 2, y1: c.y - 6, x2: c.x + w / 2, y2: c.y + 6 };
     }
@@ -453,22 +493,29 @@
   // as before.
   var BOX_STUB = 2, BOX_LANE = 3, BOX_CLEAR = 1;
   function boxRect(c, margin) {   // the body and pin leads, out to the pin tips, widened by margin; in drawing coordinates
-    var m = margin || 0, pins = pinsOf(c) || {}, hx = 4, hy = 2.5;
+    var m = margin || 0, pins = pinsOf(c) || {}, hx = boxHalfWidth(c), hy = 2.5;
     Object.keys(pins).forEach(function (n) { hx = Math.max(hx, Math.abs(pins[n].x)); hy = Math.max(hy, Math.abs(pins[n].y)); });
     var xs = [], ys = [];
     [[-hx - m, -hy - m], [hx + m, -hy - m], [-hx - m, hy + m], [hx + m, hy + m]].forEach(function (q) { var p = rot({ x: q[0], y: q[1] }, c.rotation); xs.push(c.x + p.x); ys.push(c.y + p.y); });
     return { x0: Math.min.apply(null, xs), x1: Math.max.apply(null, xs), y0: Math.min.apply(null, ys), y1: Math.max.apply(null, ys) };
   }
-  // the box's value text (labelsFor: under the box, or beside it when the box stands on end), a unit around it
-  function valueRect(c) {
+  // where a box's value text sits (labelsFor): just past the top-right corner of the box as drawn, 2.4 high
+  function valueBox(c) {
     var v = String(c.value || '');
     if (!v) return null;
-    var w = v.length * 1.4, vertical = c.rotation === 90 || c.rotation === 270;
-    return vertical ? { x0: c.x + 4.4 - 0.5, x1: c.x + 4.4 + w + 1, y0: c.y - 5.8 - 0.5, y1: c.y - 3.4 + 0.3 } : { x0: c.x - w / 2 - 1, x1: c.x + w / 2 + 1, y0: c.y + 3.4 - 1, y1: c.y + 5.8 + 1 };
+    var vertical = c.rotation === 90 || c.rotation === 270, hw = vertical ? 2.5 : boxHalfWidth(c), hh = vertical ? boxHalfWidth(c) : 2.5;
+    var w = v.length * 2.4 * 0.6, x0 = c.x + hw + 0.5, y1 = c.y - hh;
+    return { x0: x0, x1: x0 + w, y0: y1 - 2.4 - 0.6, y1: y1 };
+  }
+  // the value text and a margin around it, which routes keep clear of
+  function valueRect(c) {
+    var b = valueBox(c);
+    return b && { x0: b.x0 - 0.5, x1: b.x1 + 0.5, y0: b.y0 - 0.5, y1: b.y1 + 0.3 };
   }
   function bodyRect(c) {   // the box body alone
     var xs = [], ys = [];
-    [[-4, -2.5], [4, -2.5], [-4, 2.5], [4, 2.5]].forEach(function (q) { var p = rot({ x: q[0], y: q[1] }, c.rotation); xs.push(c.x + p.x); ys.push(c.y + p.y); });
+    var hw = boxHalfWidth(c);
+    [[-hw, -2.5], [hw, -2.5], [-hw, 2.5], [hw, 2.5]].forEach(function (q) { var p = rot({ x: q[0], y: q[1] }, c.rotation); xs.push(c.x + p.x); ys.push(c.y + p.y); });
     return { x0: Math.min.apply(null, xs), x1: Math.max.apply(null, xs), y0: Math.min.apply(null, ys), y1: Math.max.apply(null, ys) };
   }
   function crossesRect(p, q, r) {   // does the segment p-q run through the open inside of r?
@@ -531,7 +578,9 @@
     var detours = [];
     ends.forEach(function (e) {
       var id = e.comp.id, lane = (lanes && lanes[id]) || 0, r = boxRect(e.comp, BOX_LANE + lane);
-      [[r.x0, r.y0], [r.x1, r.y0], [r.x0, r.y1], [r.x1, r.y1]].forEach(function (k) {
+      // and just outside the value text past the box's corner (#379), so a wire from a side pin passes it closely
+      var vr = valueRect(e.comp), g = 1 + lane, around = vr ? [[Math.max(vr.x1 + g, r.x1), Math.min(vr.y0 - g, r.y0)], [Math.max(vr.x1 + g, r.x1), Math.max(vr.y1 + g, r.y1)]] : [];   // never inside the box's lane
+      [[r.x0, r.y0], [r.x1, r.y0], [r.x0, r.y1], [r.x1, r.y1]].concat(around).forEach(function (k) {
         var corner = { x: k[0], y: k[1] };
         [true, false].forEach(function (h1) { [true, false].forEach(function (h2) { detours.push({ id: id, pts: whole(L(sa, corner, h1).concat(L(corner, sb, h2).slice(1))) }); }); });
       });
@@ -595,7 +644,7 @@
         if (names.indexOf(e.pin) < 0) names.push(e.pin);
       });
     });
-    list.forEach(function (c) { if (c.type === 'other') c.boxPins = boxPins(boxNames[c.id] || []); });
+    list.forEach(function (c) { if (c.type === 'other') { c.boxPins = boxPins(boxNames[c.id] || []); c.boxW = boxWidth(boxNames[c.id] || []); } });
     function endpoint(ref) {
       var e = splitEndWith(ref, findPart, typeOfPart);
       if (!e) return null;
@@ -732,9 +781,11 @@
         if (c.type !== 'other' || !c.boxPins) return;
         var names = Object.keys(c.boxPins).filter(function (n) { return n !== '1' && n !== '2'; });
         names.forEach(function (n) {
-          var q = c.boxPins[n], edge = rot({ x: q.x, y: q.y < 0 ? -1.15 : 1.15 }, c.rotation);
+          // the LaTeX box is drawn the size of the screen box (#386), so an edge node sits on the screen edge at its pin's
+          // place along it, and its stub runs straight out to the pin
+          var q = c.boxPins[n], p = rot({ x: q.x, y: q.y < 0 ? -2.5 : 2.5 }, c.rotation);
           extraAt[c.id + '.' + n] = list.length + boxExtra.length;
-          boxExtra.push({ x: c.x + edge.x, y: c.y + edge.y, pin: { x: c.x + rot(q, c.rotation).x, y: c.y + rot(q, c.rotation).y } });
+          boxExtra.push({ x: c.x + p.x, y: c.y + p.y, pin: { x: c.x + rot(q, c.rotation).x, y: c.y + rot(q, c.rotation).y } });
         });
         if (names.length) boxNotes.push(c.id + ': pin' + (names.length > 1 ? 's ' : ' ') + names.join(', ') + ' drawn as wires to the edge of its box (not exported exactly)');
       });
@@ -840,5 +891,21 @@
 
   function exportGeometry(circuit) { return render(circuit, { exportGeometry: true }).geometry; }
 
-  global.Schematic = { render: render, renderResistorBands: renderResistorBands, PINS: PINS, exportGeometry: exportGeometry, pullIn: pullIn, markPulled: markPulled, EDIT_BOUNDS: EDIT_BOUNDS, canonType: canonType, splitEnd: splitEnd, endSplitter: endSplitter };
+  // The pins the editor's pin picker offers for a part (#345), read-only: a drawn part's own pins; a box (a part with no
+  // symbol here) 1 and 2, then every other name its wires use, in the order first used, which is the box's own pin order
+  // (#328). The editor passes its wires plus a wire to a name being added, so a new pin is offered before it is wired.
+  function pickerPins(comp, wires) {
+    var type = canonType(comp && comp.type);
+    if (has(PINS, type) && type !== 'other') return Object.keys(PINS[type]);
+    var id = String(comp && comp.id != null ? comp.id : ''), split = endSplitter(comp ? [comp] : []), names = ['1', '2'];
+    (Array.isArray(wires) ? wires : []).forEach(function (w) {
+      [w && w.from, w && w.to].forEach(function (ref) {
+        var e = split(ref);
+        if (e && e.known && e.id === id && e.pin && names.indexOf(e.pin) < 0) names.push(e.pin);
+      });
+    });
+    return names;
+  }
+
+  global.Schematic = { render: render, renderResistorBands: renderResistorBands, PINS: PINS, exportGeometry: exportGeometry, pullIn: pullIn, markPulled: markPulled, EDIT_BOUNDS: EDIT_BOUNDS, canonType: canonType, splitType: splitType, splitEnd: splitEnd, endSplitter: endSplitter, pickerPins: pickerPins, boxPins: boxPins };
 })(typeof window !== 'undefined' ? window : globalThis);

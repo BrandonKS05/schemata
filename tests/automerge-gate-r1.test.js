@@ -26,7 +26,8 @@ test('no workflow-level grant: permissions: {} at the top, and each job asks for
   assert.match(head, /^permissions: \{\}\s*(#.*)?$/m);
   assert.doesNotMatch(head, /^  (contents|actions|issues|pull-requests|statuses): /m, 'nothing granted to every job');
   const merge = perms(job('merge'));
-  assert.deepEqual(merge, { contents: 'write', 'pull-requests': 'write', issues: 'write', actions: 'write', statuses: 'read' });
+  // statuses: write since #444: the automerge/checks status on a head it brought up to date, and nothing wider
+  assert.deepEqual(merge, { contents: 'write', 'pull-requests': 'write', issues: 'write', actions: 'write', statuses: 'write' });
   // main-red is a step of the merge job since #307: one job, so one set of grants
   assert.deepEqual(am().split('\njobs:\n')[1].match(/^  [\w-]+:\s*$/gm), ['  merge:']);
 });

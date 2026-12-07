@@ -59,3 +59,36 @@ test('a listed part drops the generic "no gain written" note; an unlisted one be
   assert.ok(!pair('2N3904', 'BC547').r.assumptions.includes(GENERIC));
   assert.ok(pair('2N3904', 'ZTX450').r.assumptions.includes(GENERIC));
 });
+
+// ---- round 2: a Darlington's saturation, and the hyphenated gain group
+// 9 V through RB into the base, a 100 ohm load from 9 V on the collector (the ngspice 'darlington' circuit at RB = 10k)
+function sw(value, rb) {
+  const d = render({
+    components: [c('V1', 'battery', 10, 30, '9 V', 90), c('RB', 'resistor', 25, 30, rb), c('RL', 'resistor', 50, 10, '100', 90), c('Q1', 'npn', 50, 30, value), c('G', 'ground', 30, 56)],
+    wires: [w('V1.1', 'RB.1'), w('RB.2', 'Q1.b'), w('V1.1', 'RL.1'), w('RL.2', 'Q1.c'), w('Q1.e', 'G.1'), w('V1.2', 'G.1')],
+  });
+  const r = solve(d);
+  assert.ok(r.ok, r.error);
+  return r.parts.Q1;
+}
+
+test('a Darlington driven hard reads saturated, though its V_CE stays near 0.85 V; with a large base resistor it is active (review of #439)', () => {
+  assert.equal(sw('TIP120', '10k').region, 'saturated');
+  assert.equal(sw('TIP120', '10Meg').region, 'active');
+  // a single transistor is classified as before: by V_CE alone
+  assert.equal(sw('2N3904', '10k').region, 'saturated');
+  assert.equal(sw('2N3904', '10Meg').region, 'active');
+  // a generic beta-100 transistor at 10k carries beta x I_B (82 mA, V_CE 0.77 V): active, not saturated, as on main
+  assert.equal(sw('', '10k').region, 'active');
+});
+
+test('"BC547-C" is the C group (520), "BC557-A" the A group (180); "BC547-X" and "BC547-CC" are no part (review of #439)', () => {
+  const gain = (v) => { const { r } = pair(v, ''); return { g: Math.abs(r.parts.RC1.i) / Math.abs(r.parts.RB1.i), r }; };
+  assert.ok(Math.abs(gain('BC547-C').g - 520) < 16, String(gain('BC547-C').g));
+  assert.ok(Math.abs(gain('bc548-b').g - 290) < 9, String(gain('bc548-b').g));
+  assert.ok(Math.abs(gain('BC557-A').g - 180) < 6, String(gain('BC557-A').g));   // a pnp drawn as an npn: it warns, the gain is still the A group's
+  for (const v of ['BC547-X', 'BC547-CC']) {
+    const { g, r } = gain(v);
+    assert.ok(Math.abs(g - 100) < 3 && !r.assumptions.some((a) => /^Q1: BC547/.test(a)), `${v}: ${g}`);
+  }
+});

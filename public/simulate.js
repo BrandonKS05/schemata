@@ -598,7 +598,7 @@
     // either side, so "BC5470", "X2N3904", "TIP1200" are none. BC54x / BC55x take their gain group (A 180, B 290, C 520,
     // none 290); BC337 / BC327 need theirs (-16 160, -25 250, -40 400). A Darlington is beta 1000 and two junctions.
     var BJT_PARTS = [[/2N3904/, false, 150], [/2N3906/, true, 150], [/2N2222A?/, false, 150], [/2N2907A?/, true, 150],
-      [/BC54[789]([ABC]?)/, false, 'group'], [/BC55[789]([ABC]?)/, true, 'group'], [/BC337-(16|25|40)/, false, 'dash'], [/BC327-(16|25|40)/, true, 'dash'],
+      [/BC54[789](?:-?([ABC]))?(?!-[A-Za-z0-9])/, false, 'group'], [/BC55[789](?:-?([ABC]))?(?!-[A-Za-z0-9])/, true, 'group'], [/BC337-(16|25|40)/, false, 'dash'], [/BC327-(16|25|40)/, true, 'dash'],
       [/BD139/, false, 100], [/BD140/, true, 100], [/S8050/, false, 200], [/S8550/, true, 200],
       [/TIP12[012]/, false, 1000, true], [/TIP12[567]/, true, 1000, true], [/BC517/, false, 1000, true], [/MPSA1[34]/, false, 1000, true], [/2N6045/, false, 1000, true]];
     var DARLINGTON_IS = 0.01 / Math.exp(1.35 / (2 * VT));   // V_BE(on) 1.35 V at 10 mA with nf = 2
@@ -1260,7 +1260,10 @@
         var ic = pinI[e.id + '.c'], ib = pinI[e.id + '.b'], s = e.pnp ? -1 : 1;
         var vbe = s * (V[n[1]] - V[n[2]]), vce = s * (V[n[0]] - V[n[2]]);
         r.lines = ['I_C ' + format(Math.abs(ic), 'A'), 'I_B ' + format(Math.abs(ib), 'A'), 'V_CE ' + format(vce, 'V')];
-        r.region = vbe < 0.5 * (e.nf || 1) ? 'cut off' : vce < 0.25 ? 'saturated' : 'active';
+        // a Darlington's output never pulls below about one V_BE, so V_CE alone can't say it saturated: it is saturated when its
+        // collector carries well under beta times its base current (forced beta below half). A single transistor is as before (review of #439)
+        var sat = vce < 0.25 || ((e.nf || 1) > 1 && Math.abs(ic) < 0.5 * e.beta * Math.abs(ib));
+        r.region = vbe < 0.5 * (e.nf || 1) ? 'cut off' : sat ? 'saturated' : 'active';
         r.p = ic * (V[n[0]] - V[n[2]]) + ib * (V[n[1]] - V[n[2]]);
         r.i = ic;
       } else if (e.kind === 'M') {

@@ -13,7 +13,8 @@ const shots = () => require(path.join(ROOT, 'scripts', 'screenshots.js'));
 
 test('the states, sizes and themes are the ones the issue lists (#373)', () => {
   const { STATES, SIZES, THEMES } = shots();
-  assert.deepEqual(STATES.map((s) => s.name), ['editing', 'simulate', 'inspector', 'camera', 'empty', 'error']);
+  assert.deepEqual(STATES.map((s) => s.name), ['editing', 'simulate', 'inspector', 'camera', 'empty', 'error',
+    'setup-scan', 'setup-morph', 'setup-align', 'setup-locked']);   // + the desk set-up flow (#398)
   assert.deepEqual(SIZES, [[1440, 900], [1024, 700], [390, 844]]);
   assert.deepEqual(THEMES, ['light', 'dark']);
   STATES.forEach((s) => assert.equal(typeof s.go, 'function', s.name));

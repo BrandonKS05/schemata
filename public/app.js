@@ -12,6 +12,7 @@
   function themeRgb(name, fallback) { var v = getComputedStyle(document.documentElement).getPropertyValue(name).trim(); return /^\d+\s*,\s*\d+\s*,\s*\d+$/.test(v) ? v : fallback; }
 
   var desktop = window.schemata || null;
+  var SYNTHETIC_CAMERA = /[?&]camera=synthetic(&|$)/.test(location.search);   // the test-only camera below (#398)
   var LIVE_KEY = 'cs.live', WORDS_KEY = 'cs.words', DESC_PNG_KEY = 'cs.descpng', NOTES_KEY = 'cs.autonotes';
   // Notes are written on their own after the shutter unless Settings turned that off.
   function autoNotes() { try { return localStorage.getItem(NOTES_KEY) !== '0'; } catch (e) { return true; } }
@@ -4351,6 +4352,16 @@
     else startSource();
     // Test hook: feed frames from a canvas or image when there is no Desk View (dev server in a browser).
     window.__cs = { feed: function (src) { state.running = true; takeFrame(src); }, state: state, cam: CAM, setFit: setFit, SETUP: SETUP, HOME: HOME, LIVE: LIVE, GATE: GATE, TR: TR, PHASE: PHASE, HOMEK: HOMEK, openDeskSetup: openDeskSetup, finishDeskSetup: finishDeskSetup, renderFlow: renderFlow, FLOW: FLOW, SCAN: SCAN, flow: flowDispatch, openSetup: openSetup, closeSetup: closeSetup, status: function (s) { CAM.status = s; renderSetup(s); liveHints(s); }, scanNow: function () { return scan({ live: true, thumb: thumbOf() }); }, LV: LV, TR: TR, describe: describe, setWords: setWords, renderPng: function () { var d = Schematic.render(state.circuit); return svgToPng(d.svg, d.width, d.height, 2, state.description && els.descInPng.checked ? notesText() : ''); }, ask: function (t) { els.askInput.value = t; askAI(); }, richText: richText, plainMath: plainMath };
+    // Test-only synthetic camera (#398), only when the page's URL has ?camera=synthetic (the screenshots and their tests):
+    // window.__cs.camera(bytes, fps) sends the given JPEG bytes as camera frames through onCamFrame, the path the Desk
+    // View helper's frames take, so the desk set-up shows a real picture, mesh and HUD; it returns a function that stops
+    // them. Without the flag it is not defined.
+    if (SYNTHETIC_CAMERA) window.__cs.camera = function (bytes, fps) {
+      var data = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
+      CAM.wanted = true; state.running = true; state.source = 'camera';
+      var timer = setInterval(function () { onCamFrame(data); }, Math.round(1000 / (fps || 15)));
+      return function () { clearInterval(timer); };
+    };
   }
 
   document.addEventListener('DOMContentLoaded', init);

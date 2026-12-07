@@ -479,6 +479,7 @@ select.field { appearance: none; -webkit-appearance: none; background-image: var
 .toast { position: relative; z-index: 41; flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--ink); }   /* in the flow, but drawn above an open sheet's scrim, so a message while it is open is seen */
 .st-age { flex: none; color: var(--ink-2); }
 .st-keys { margin-left: auto; display: flex; gap: var(--s3); flex: none; }
+.st-keys > [hidden] { display: none; }   /* a key that needs a selection, with none (#401) */
 body:not(:has(> main.phase-locked)) .st-keys { display: none; }   /* the editing keys, only while editing */
 .st-keys kbd { display: inline-block; min-width: 1.4em; padding: 0 4px; margin-right: 3px; border: 1px solid var(--rule-strong); border-radius: 3px; font: 500 11px/16px var(--font-mono); text-align: center; color: var(--ink); }
 
@@ -913,6 +914,23 @@ main.phase-trace .phase-badge, main.phase-trace .vf-zoom { display: none !import
 .insp-read .k { display: block; color: var(--ink-2); font-size: 11px; }
 .insp-read .v { font: 600 15px/1.3 var(--font-mono); color: var(--ink); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .insp-read .v u { text-decoration: none; color: var(--ink-2); font-weight: 500; padding-left: .2em; }
+
+/* ---- phone width (#400): 600px and less. Every bar control is a 44px target; Export joins More; the paper card goes (the inspector
+   names the part, and a phone has no hover); the inspector and the table keep a 12px gutter. */
+.more-narrow { display: none; }
+@media (max-width: 600px) {
+  .topbar { gap: 4px; padding-left: 12px; padding-right: 8px; }
+  .brand { margin-right: 0; }
+  .brand .brand-name { display: none; }
+  .topbar .btn, .topbar .icon-btn, .topbar .cam-chip { height: 44px; min-width: 44px; }
+  .topbar #exportBtn { display: none; }
+  .topbar .split #pngBtn { border-radius: var(--r-btn); }
+  .topbar #exportList { position: fixed; top: calc(48px + var(--sat) + 4px); right: 8px; left: auto; max-width: calc(100vw - 16px); }
+  #moreList .more-narrow { display: flex; }
+  .pp-card { display: none !important; }
+  #inspector { margin-inline: 12px; }
+  .sim { padding-left: 12px; padding-right: 12px; }
+}
 
 /* ---- motion (#318, spec §2): with reduced motion nothing moves at all: the current dots stop, the lamp holds, no transition */
 @media (prefers-reduced-motion: reduce) {

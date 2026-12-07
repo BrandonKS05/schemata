@@ -22,6 +22,16 @@ on:
       - 'package.json'
       - 'package-lock.json'
       - '.github/workflows/screenshots.yml'
+      # what the scripts load: the server that serves the app, its analyze API and the libraries it requires, and the
+      # browser launcher (tests/screenshots-paths.test.js checks this list against a require trace)
+      - 'lib/server.js'
+      - 'lib/envfile.js'
+      - 'lib/normalize.js'
+      - 'lib/prompt.js'
+      - 'lib/schema.js'
+      - 'lib/values.js'
+      - 'api/analyze.js'
+      - 'tests/helpers/browser.js'
   workflow_dispatch:   # Automerge starts it on a branch it updated (a GITHUB_TOKEN push starts nothing) and on main after a merge
 
 permissions:

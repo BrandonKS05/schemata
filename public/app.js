@@ -1,3 +1,4 @@
+throw new Error('launch check: renderer broken on purpose (#397), reverted next');
 /* Schemata - page logic.
    Shows the Mac's Desk View window, reads the circuit on the paper live (every time the view holds still
    and looks new, the frame goes to the model, which merges it into the schematic built so far), labels the

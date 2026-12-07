@@ -9,7 +9,8 @@ name: Automerge
 #     .github/workflows/ (those are merged by hand: a change to the gate must not pass its own gate, and GITHUB_TOKEN
 #     cannot merge them anyway);
 #   - its head commit has a run of every check that applies to its files (Tests always; SPICE export, the macOS helper,
-#     the LaTeX exporter and App build (#383) when it touches their paths: scripts/automerge-plan.js reads their path filters), all runs
+#     the LaTeX exporter, Screenshots (#380) and App build (#383) when it touches their paths: scripts/automerge-plan.js
+#     reads their path filters), all runs
 #     fetched (every page), and the newest run of each workflow on it (this workflow's own aside) is completed with
 #     success or skipped (#289); and the commit's combined status (statuses from outside Actions) is success, or it has
 #     none. scripts/automerge-plan.js judge decides: green, pending, red, or unrun (a check with no run that ran);
@@ -65,7 +66,7 @@ name: Automerge
 
 on:
   workflow_run:
-    workflows: ['Tests', 'LaTeX exporter', 'Desk helper (macOS)', 'SPICE export', 'Workflow lint', 'App build']
+    workflows: ['Tests', 'LaTeX exporter', 'Desk helper (macOS)', 'SPICE export', 'Workflow lint', 'Screenshots', 'App build']
     types: [completed]
   workflow_dispatch:
   schedule:

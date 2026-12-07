@@ -102,7 +102,7 @@ test('after each merge the checks run on main, and a red one on main opens an in
   assert.match(job, /gh issue create/);
   assert.match(job, /--label infra/);
   assert.match(job, /gh issue list/, 'looks for the same open issue first');
-  assert.deepEqual(cli(['all-checks']).stdout.trim().split('\n').sort(), ['app-build.yml', 'deskview-macos.yml', 'latex-export.yml', 'ngspice.yml', 'tests.yml', 'workflow-lint.yml']);   // + #299, + #383
+  assert.deepEqual(cli(['all-checks']).stdout.trim().split('\n').sort(), ['app-build.yml', 'deskview-macos.yml', 'latex-export.yml', 'ngspice.yml', 'screenshots.yml', 'tests.yml', 'workflow-lint.yml']);   // + #299, + #380, + #383
 });
 
 test('scripts run from a checkout of main, never the pull request\'s code (#267)', () => {

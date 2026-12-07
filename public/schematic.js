@@ -405,6 +405,84 @@
     return out.filter(function (p, i) { return i === 0 || Math.abs(p.x - out[i - 1].x) > 0.01 || Math.abs(p.y - out[i - 1].y) > 0.01; });
   }
 
+  // ---- far-out coordinates (#357)
+  // x = 1e9 on one part made the drawing 1e10 wide, every other part shrank to nothing, and the LaTeX export passed TeX's
+  // limit. A part or net label with a coordinate outside FAR_LO..FAR_HI is pulled in just past the edge of the in-range
+  // drawing on that side, each on its own free slot of a 15-unit grid along that edge (further rows outward as the edge
+  // fills), and a wire's `via` point that far out is dropped. pullIn(circuit, inPlace) -> { components, labels, wires,
+  // moved, note }: copies unless inPlace (components only); note is one line naming what was changed, or ''.
+  // the range the editor (app.js) keeps a part in when it is dragged or nudged: parts lo..hi, net labels labelLo..hi
+  var EDIT_BOUNDS = { lo: 4, labelLo: 2, hi: 300 };
+  var FAR_LO = -100, FAR_HI = 1000, FAR_STEP = 15;   // 1000: the LaTeX export refuses a drawing more than about 1100 units across
+  function pullIn(circuit, inPlace) {
+    circuit = circuit || {};
+    var inRange = function (v) { return v >= FAR_LO && v <= FAR_HI; };
+    var finite = function (o) { return o && isFinite(+o.x) && isFinite(+o.y) && o.x !== null && o.y !== null; };
+    var far = function (o) { return finite(o) && (!inRange(+o.x) || !inRange(+o.y)); };
+    var comps = (circuit.components || []).map(function (c) { return inPlace || !far(c) ? c : Object.assign({}, c); });
+    var labels = (circuit.labels || []).map(function (l) { return far(l) ? Object.assign({}, l) : l; });
+    var dropped = 0;
+    var wires = (circuit.wires || []).map(function (w) {
+      if (!w || !Array.isArray(w.via) || !w.via.some(far)) return w;
+      var keep = w.via.filter(function (p) { return !far(p); });
+      dropped += w.via.length - keep.length;
+      return Object.assign({}, w, { via: keep });
+    });
+    var items = comps.filter(function (c) { return c && typeof c === 'object'; }).concat(labels.filter(function (l) { return l && typeof l === 'object'; }));
+    var near = items.filter(function (o) { return finite(o) && !far(o); }), out = items.filter(far);
+    var moved = [];
+    if (out.length) {
+      var xs = near.map(function (o) { return +o.x; }), ys = near.map(function (o) { return +o.y; });
+      var bx0 = xs.length ? Math.min.apply(null, xs) : 50, bx1 = xs.length ? Math.max.apply(null, xs) : 50;
+      var by0 = ys.length ? Math.min.apply(null, ys) : 50, by1 = ys.length ? Math.max.apply(null, ys) : 50;
+      var taken = near.map(function (o) { return { x: +o.x, y: +o.y }; });
+      var free = function (x, y) { return taken.every(function (q) { return Math.abs(q.x - x) >= 8 || Math.abs(q.y - y) >= 8; }); };
+      var clamp = function (v) { return Math.max(FAR_LO, Math.min(FAR_HI, v)); };
+      out.forEach(function (o) {
+        var x = +o.x, y = +o.y, farX = !inRange(x), farY = !inRange(y);
+        // a slot is where the editor can hold it (EDIT_BOUNDS, the range app.js clamps drags and nudges to), so the first
+        // nudge does not fling it (review of #375). Tried in order: just past the in-range drawing on the side it was far
+        // out on, then the opposite side, then below and above; on each, along the edge first, then rows further out.
+        var inB = function (v) { return v >= EDIT_BOUNDS.lo && v <= EDIT_BOUNDS.hi; };
+        var edges = function (v, lo, hi) { return v < FAR_LO ? [{ at: lo - 20, s: -1 }, { at: hi + 20, s: 1 }] : [{ at: hi + 20, s: 1 }, { at: lo - 20, s: -1 }]; };
+        var bases = [];
+        if (farX) edges(x, bx0, bx1).forEach(function (e) { (farY ? edges(y, by0, by1) : [{ at: y, s: 0 }]).forEach(function (f) { bases.push({ x: e.at, y: f.at, ox: e.s, oy: 0 }); }); });
+        else edges(y, by0, by1).forEach(function (f) { bases.push({ x: x, y: f.at, ox: 0, oy: f.s }); });
+        bases.push({ x: (bx0 + bx1) / 2, y: by1 + 20, ox: 0, oy: 1 }, { x: (bx0 + bx1) / 2, y: by0 - 20, ox: 0, oy: -1 });
+        var span = EDIT_BOUNDS.hi - EDIT_BOUNDS.lo, per = 2 * Math.ceil(span / FAR_STEP) + 1, spot = null;
+        for (var k = 0; k < bases.length && !spot; k++) {
+          var base = bases[k];
+          for (var row = 0; !spot && row * FAR_STEP <= span; row++) for (var j = 0; j < per && !spot; j++) {
+            var along = (j === 0 ? 0 : (j % 2 ? 1 : -1) * Math.ceil(j / 2)) * FAR_STEP;
+            var cx = 2 * Math.round((base.x + base.ox * row * FAR_STEP + (base.ox ? 0 : along)) / 2), cy = 2 * Math.round((base.y + base.oy * row * FAR_STEP + (base.ox ? along : 0)) / 2);   // even: drags snap to 2
+            if (inB(cx) && inB(cy) && free(cx, cy)) spot = { x: cx, y: cy };
+          }
+        }
+        var px = Math.max(EDIT_BOUNDS.lo, Math.min(EDIT_BOUNDS.hi, bases[0].x)), py = Math.max(EDIT_BOUNDS.lo, Math.min(EDIT_BOUNDS.hi, bases[0].y));
+        spot = spot || { x: clamp(px), y: clamp(py) };
+        taken.push(spot);
+        moved.push({ item: o, from: { x: x, y: y }, to: spot });
+        o.x = spot.x; o.y = spot.y;
+      });
+    }
+    var name = function (m) { return comps.indexOf(m.item) >= 0 ? String(m.item.id) : 'label “' + String(m.item.text || '') + '”'; };
+    var parts = [];
+    if (moved.length) parts.push('moved ' + moved.map(name).join(', ') + ' next to the rest of the drawing: ' + (moved.length > 1 ? 'their positions were' : 'its position was') + ' far outside the page (beyond ' + FAR_LO + '…' + FAR_HI + ')');
+    if (dropped) parts.push('dropped ' + dropped + ' wire bend point' + (dropped > 1 ? 's' : '') + ' far outside the page');
+    return { components: comps, labels: labels, wires: wires, moved: moved.map(function (m) { return { id: name(m), from: m.from, to: m.to }; }), note: parts.join('; ') };
+  }
+  // pullIn's result told to the person, the same for a scan (normalize) and a reopened drawing (app.js openRecent): each
+  // moved part gets a "check" note with where it was and where it went, and the summary comes back as one sentence
+  function markPulled(pulled) {
+    (pulled.moved || []).forEach(function (m) {
+      var c = (pulled.components || []).filter(function (x) { return x && String(x.id) === m.id; })[0];
+      if (!c) return;
+      var note = 'position (' + m.from.x + ', ' + m.from.y + ') was far outside the page; moved to (' + m.to.x + ', ' + m.to.y + ')';
+      c.unclear = (typeof c.unclear === 'string' && c.unclear ? c.unclear + '; ' : '') + note;
+    });
+    return pulled.note ? pulled.note[0].toUpperCase() + pulled.note.slice(1) : '';
+  }
+
   // A wire with an end on a box part (#363). The plain route could leave a top pin sideways or run straight through
   // the box to a target on the far side. Here each box end first goes straight out of its pin for two units, and the
   // two stub ends are joined by the plain route if it keeps clear of every box the wire touches; else by the other L;
@@ -545,6 +623,11 @@
       byId[id.toLowerCase()] = c;
       list.push(c);
     });
+    // far-out coordinates pulled in next to the rest (#357); normalize() does this once for a scan, so here it is for a
+    // circuit that came another way (a file, an edit)
+    var pulled = pullIn({ components: list, labels: labels, wires: wires }, true);
+    labels = pulled.labels; wires = pulled.wires;
+    if (pulled.note) problems.push(pulled.note);
 
     var used = Object.create(null);      // id -> { pin: true }
     var counts = Object.create(null);    // "id.pin" -> wire ends
@@ -824,5 +907,5 @@
     return names;
   }
 
-  global.Schematic = { render: render, renderResistorBands: renderResistorBands, PINS: PINS, exportGeometry: exportGeometry, canonType: canonType, splitType: splitType, splitEnd: splitEnd, endSplitter: endSplitter, pickerPins: pickerPins, boxPins: boxPins };
+  global.Schematic = { render: render, renderResistorBands: renderResistorBands, PINS: PINS, exportGeometry: exportGeometry, pullIn: pullIn, markPulled: markPulled, EDIT_BOUNDS: EDIT_BOUNDS, canonType: canonType, splitType: splitType, splitEnd: splitEnd, endSplitter: endSplitter, pickerPins: pickerPins, boxPins: boxPins };
 })(typeof window !== 'undefined' ? window : globalThis);

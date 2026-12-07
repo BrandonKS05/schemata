@@ -75,7 +75,7 @@ test('values: right-aligned mono, the unit in its own span, U+2212 for minus', (
   assert.match(f, /splitUnit\(/);
   assert.match(body('splitUnit'), /\\u2212|−/, 'the number and unit come apart in one place, with U+2212 for minus');
   assert.match(rule('.sim-table td.num') || '', /text-align:\s*right/);
-  assert.match(rule('.sim-table td.num u') || '', /min-width:\s*2\.2em/);
+  assert.match(rule('.sim-table td.num u') || '', /min-width:\s*2ch/);   // #388 round 1: 2ch of the mono face (spec: 2.2em), so the Part column keeps its room at 288px
   assert.match(rule('.sim-table td.num u') || '', /text-decoration:\s*none/);
 });
 
@@ -168,7 +168,8 @@ const divider = { components: [
 // a battery and 25 resistors in series: 26 rows
 function chain() {
   const components = [{ id: 'V1', type: 'battery', value: '9V', x: 10, y: 20, rotation: 90 }], wires = [];
-  for (let i = 1; i <= 25; i++) components.push({ id: 'R_LONG_NAME_' + i, type: 'resistor', value: '1k', x: 20 + ((i - 1) % 5) * 14, y: 10 + Math.floor((i - 1) / 5) * 12, rotation: 0 });
+  for (let i = 1; i <= 25; i++) components.push({ id: 'R_LONG_NAME_' + i, type: 'resistor', value: '0.5',   // 0.5 Ω: 0.72 A through 25 of them, 0.26 W each, over ¼ W: every row is hot (⚠)
+      x: 20 + ((i - 1) % 5) * 14, y: 10 + Math.floor((i - 1) / 5) * 12, rotation: 0 });
   wires.push({ from: 'V1.1', to: 'R_LONG_NAME_1.1' });
   for (let i = 1; i < 25; i++) wires.push({ from: 'R_LONG_NAME_' + i + '.2', to: 'R_LONG_NAME_' + (i + 1) + '.1' });
   wires.push({ from: 'R_LONG_NAME_25.2', to: 'V1.2' });
@@ -182,9 +183,9 @@ test('in a browser: decimals line up, rows and parts select each other, the read
     let ok = false;
     for (let i = 0; i < 100 && !(ok = await up(port)); i++) await wait(100);
     assert.ok(ok, 'the dev server answers on port ' + port);
-    async function open(circuit) {
-      const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 }, reducedMotion: 'reduce' });
-      await ctx.addInitScript((c) => { if (sessionStorage.getItem('s')) return; sessionStorage.setItem('s', '1'); localStorage.setItem('cs.recent', JSON.stringify([{ id: 't1', title: 'Test', at: Date.now(), circuit: c, notes: null }])); localStorage.setItem('schemata.sim', '0'); }, circuit);
+    async function open(circuit, width = 1440, notes = null) {
+      const ctx = await browser.newContext({ viewport: { width, height: 900 }, reducedMotion: 'reduce' });
+      await ctx.addInitScript((c) => { if (sessionStorage.getItem('s')) return; sessionStorage.setItem('s', '1'); localStorage.setItem('cs.recent', JSON.stringify([{ id: 't1', title: 'Test', at: Date.now(), circuit: c.c, notes: c.n }])); localStorage.setItem('schemata.sim', '0'); }, { c: circuit, n: notes });
       const p = await ctx.newPage(); const errs = []; p.on('pageerror', (e) => errs.push(String(e)));
       await p.goto('http://127.0.0.1:' + port + '/'); await wait(800);
       await p.evaluate(() => (document.getElementById('recentStartBtn').offsetParent ? document.getElementById('recentStartBtn') : document.getElementById('recentBtn')).click()); await wait(300);
@@ -242,6 +243,30 @@ test('in a browser: decimals line up, rows and parts select each other, the read
     assert.ok(m.ids.includes('R_LONG_NAME_2') && m.ids.includes('R_LONG_NAME_25'), 'long ids stay whole and distinct');
     assert.deepEqual(b.errs, []);
     await b.ctx.close();
+
+    // #388 round 1: in the 288px column (1024 wide) the Part column keeps its room: rows stay at most 48px, ⚠ stays on the id's line
+    const c = await open(chain(), 1024);
+    await c.p.click('#simBtn'); await wait(800);
+    const n = await c.p.evaluate(() => {
+      const rows = [...document.querySelectorAll('#simTable tr[data-id]')];
+      const warn = rows.map((tr) => { const w = tr.querySelector('td:first-child [aria-hidden="true"]'), id = tr.querySelector('.sim-name'); return w && id ? Math.abs(w.getBoundingClientRect().top - id.getClientRects()[0].top) : null; }).filter((x) => x != null);
+      return { tallest: Math.max(...rows.map((tr) => tr.getBoundingClientRect().height)), part: document.querySelector('#simTable th').getBoundingClientRect().width, hot: warn.length, warnOff: Math.max(0, ...warn) };
+    });
+    assert.ok(n.hot >= 25, 'the 0.5 Ω rows are hot: ' + n.hot);
+    assert.ok(n.tallest <= 48, 'rows are at most 48px at 1024 (tallest ' + n.tallest + 'px, Part ' + n.part + 'px)');
+    assert.ok(n.warnOff <= 3, '⚠ is on the line of its id (off by ' + n.warnOff + 'px)');
+    assert.deepEqual(c.errs, []);
+    await c.ctx.close();
+
+    // #388 round 1: stale notes at 1280: the Notes header keeps one row; the stale line sits under it
+    const d = await open(divider, 1280, { description: 'A 9 V battery across a 3.9k / 1k divider.' });
+    await d.p.click('g.comp[data-id="R1"]', { force: true }); await wait(200);
+    await d.p.fill('#popValue', '4.7k'); await d.p.press('#popValue', 'Enter'); await wait(400);
+    const h = await d.p.evaluate(() => ({ stale: !document.getElementById('descStale').hidden, head: document.querySelector('#descBox .desc-h').getBoundingClientRect().height }));
+    assert.ok(h.stale, 'the notes are stale after an edit');
+    assert.ok(h.head <= 32, 'the Notes header is one row with stale notes (' + h.head + 'px)');
+    assert.deepEqual(d.errs, []);
+    await d.ctx.close();
   } finally {
     srv.kill();
   }

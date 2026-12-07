@@ -2925,7 +2925,7 @@
     state.circuit = ScanMath.dropEmptyLabels(copy(item.circuit)); state.original = ScanMath.dropEmptyLabels(copy(item.circuit)); state.title = item.title; state.drawId = item.id; state.reopened = true;
     state.readCut = ''; state.sel = null; state.wiring = null; state.readAt = item.at; state.scans = 1; state.layout = null; state.src = {};
     state.chat = []; renderChat(); els.tags.innerHTML = ''; LV.scanned = null; clearDesc();
-    if (item.notes) { state.description = item.notes.description || ''; state.question = item.notes.question || ''; state.answer = item.notes.answer || ''; }
+    if (item.notes) { state.description = item.notes.description || ''; state.question = item.notes.question || ''; state.answer = item.notes.answer || ''; state.descSig = circuitSig(); }   // the notes describe the drawing as kept: an edit after this marks them stale (#388)
     histReset();
     // straight into edit mode, with no photo: nothing is read, and the conversation and notes (which ask about a photo) wait
     state.frozen = true; state.hold = false; state.capture = null;
@@ -3931,8 +3931,9 @@
     var rows = SimRows.rows(shown.components || [], r).map(function (row) {
       var cls = (row.hot ? ' hot' : '') + (row.note ? ' has-note' : '');
       // the name is a button: it selects the part, and the selected part's row is marked (#317)
-      var name = '<td>' + (row.hot ? '<span aria-hidden="true">⚠ </span><span class="vh">warning: </span>' : '') +
-        '<button type="button" class="sim-pick"><span class="sim-name" title="' + escapeHtml(row.id) + '">' + escapeHtml(row.id) + '</span></button></td>';
+      // ⚠ goes inside the button, right against the id, so it stays on the id's first line (#388)
+      var name = '<td><button type="button" class="sim-pick">' + (row.hot ? '<span class="sim-hot" aria-hidden="true">⚠</span><span class="vh">warning: </span>' : '') +
+        '<span class="sim-name" title="' + escapeHtml(row.id) + '">' + escapeHtml(row.id) + '</span></button></td>';
       var main = '<tr data-id="' + escapeHtml(row.id) + '"' + (cls ? ' class="' + cls.slice(1) + '"' : '') + '>' + name + simCell(row.v) + simCell(row.i) + simCell(row.p) + '</tr>';
       return main + (row.note ? '<tr class="sim-note' + (row.hot ? ' hot' : '') + '"><td colspan="4">' + escapeHtml(row.note) + '</td></tr>' : '');
     });

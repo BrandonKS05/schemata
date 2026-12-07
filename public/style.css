@@ -411,6 +411,7 @@ main { max-width: 1400px; margin: 0 auto; padding: 16px 18px 0; display: grid; g
 @keyframes sim-flow { to { stroke-dashoffset: -28; } }
 @media (prefers-reduced-motion: reduce) { .paper .sim-flow { animation: none; } }
 .paper .sim-v { font: 600 22px var(--font-mono); paint-order: stroke; stroke: var(--paper); stroke-width: 5px; stroke-linejoin: round; pointer-events: none; }
+#instruments { position: relative; }   /* what is absolutely placed inside (a .vh label) stays inside the scrolling column, not stretching the page (#388) */
 .sim { padding: var(--s4) var(--s5) var(--s5) var(--s4); border-bottom: 1px solid var(--rule); font-size: 12.5px; }   /* a section of the instruments, no box (#316) */
 .sim-h .sim-title { white-space: nowrap; }
 .sim-h { flex-wrap: wrap; row-gap: 4px; display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-bottom: 6px; }
@@ -436,11 +437,12 @@ main { max-width: 1400px; margin: 0 auto; padding: 16px 18px 0; display: grid; g
 .sim-table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
 .sim-table th { text-align: left; background: var(--sunk); color: var(--ink-2); font-size: 11px; font-weight: 500; padding: 5px 6px; position: sticky; top: 0; z-index: 1; }   /* a band; it stays while the column scrolls */
 .sim-table th.num { text-align: right; }
-.sim-table td { height: 32px; padding: 0 6px; border-bottom: 1px solid var(--rule); font-size: 12px; }
+.sim-table td { height: 32px; padding: 0 4px; border-bottom: 1px solid var(--rule); font-size: 12px; }
 .sim-table td:first-child { font-weight: 700; }
 /* the values: right-aligned mono, the unit in its own quieter span of a fixed width, so the digits line up (#317) */
 .sim-table td.num { text-align: right; font-family: var(--font-mono); white-space: nowrap; }
-.sim-table td.num u { display: inline-block; min-width: 2.2em; text-align: left; text-decoration: none; color: var(--ink-2); padding-left: .3em; }
+.sim-table td.num u { display: inline-block; min-width: 2ch; text-align: left; text-decoration: none; color: var(--ink-2); padding-left: .25em; }   /* 2ch of the mono face holds mA, kΩ, µW: the units line up and the Part column keeps its room (#388) */
+.sim-hot { margin-right: .3em; }
 .sim-table tr.sel td { background: var(--sel-row); }
 .sim-table tr.sel td:first-child { box-shadow: inset 3px 0 0 var(--accent); }
 .sim-pick { all: unset; cursor: pointer; overflow-wrap: anywhere; }
@@ -536,7 +538,6 @@ main { max-width: 1400px; margin: 0 auto; padding: 16px 18px 0; display: grid; g
 .insp-role { font: 500 10.5px/1.3 var(--font-mono); letter-spacing: .04em; text-transform: uppercase; color: var(--accent-glow); max-width: 260px; }
 .desc { padding: 10px 14px 14px; border-top: 1px solid var(--line); }
 .desc-h { display: flex; flex-wrap: nowrap; align-items: center; gap: 8px; font-size: 12.5px; color: var(--muted); margin-bottom: 7px; }   /* Notes · Refresh … Include in PNG: one row (#317) */
-.desc.stale .desc-h .desc-stale { order: 9; flex-basis: 100%; margin: 0; }
 .desc-title { font-weight: 600; color: var(--text); }
 .desc-h .check { margin-left: auto; display: flex; align-items: center; gap: 6px; cursor: pointer; }
 .desc-h .check input { accent-color: var(--accent-light); margin: 0; }
@@ -825,7 +826,7 @@ main.phase-trace .phase-badge, main.phase-trace .vf-zoom { display: none !import
 .rc-unsure { display: block; color: var(--warn-text); font-size: 10.5px; }
 /* the notes after a hand edit that changed the circuit: dimmed until they are written again */
 .desc.stale .desc-text, .desc.stale .desc-qa { opacity: .55; }
-.desc-stale { font-size: 11.5px; color: var(--warn-text); margin-right: auto; margin-left: 10px; }
+.desc-stale { font-size: 11.5px; color: var(--warn-text); margin: -2px 0 7px; }   /* a line of its own under the Notes header (#388) */
 .desc-stale[hidden] { display: none; }
 /* a reply or read the token limit cut off: what arrived stays, with this line under it (#258) */
 .cut-note { margin: 6px 0 0; font-size: 12px; color: var(--warn-text); }
@@ -833,7 +834,7 @@ main.phase-trace .phase-badge, main.phase-trace .vf-zoom { display: none !import
 .cut-note::before { content: '⚠ '; }
 .meta .cut-note { margin: 0; font-size: inherit; }
 .panel.result:has(.desc.stale) { overflow: clip; }   /* still clipped to the rounded corners, but the header below can stick */
-.desc.stale .desc-h { flex-wrap: wrap;   /* the stale line takes a row of its own under it (#317) */ position: sticky; top: calc(48px + var(--sat));   /* under the sticky top bar */ z-index: 2; background: var(--panel); box-shadow: 0 6px 12px -8px rgba(var(--scrim-rgb),.45); }
+.desc.stale .desc-h { position: sticky; top: calc(48px + var(--sat));   /* under the sticky top bar */ z-index: 2; background: var(--panel); box-shadow: 0 6px 12px -8px rgba(var(--scrim-rgb),.45); }
 /* a part named in the notes or the chat: points at the part on the schematic */
 .pref { cursor: pointer; border-bottom: 1px dotted rgba(var(--accent-rgb),.75); border-radius: 2px; transition: background .15s; }
 .pref:hover { background: rgba(var(--accent-rgb),.22); border-bottom-style: solid; }

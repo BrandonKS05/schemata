@@ -8,9 +8,13 @@
 //   3. The SPICE export through ngspice (scripts/ngspice-check.js): skipped with one line when ngspice is not
 //      installed; CI always runs it (.github/workflows/ngspice.yml).
 // Nothing is installed or launched, and no app opens.
+// The JavaScript tests run with a TMPDIR of their own for this run (#391); a process still naming it once they are done
+// was left running by a test: it is listed, stopped, and fails the run (scripts/test-strays.js).
 const { spawnSync } = require('child_process');
 const fs = require('fs');
+const os = require('os');
 const path = require('path');
+const { strays, stop } = require('./test-strays');
 
 const ROOT = path.join(__dirname, '..');
 let failed = 0;
@@ -26,8 +30,15 @@ function run(cmd, args, opts) {
 // 1. JavaScript tests
 const tests = fs.readdirSync(path.join(ROOT, 'tests')).filter((f) => f.endsWith('.test.js')).map((f) => path.join('tests', f));
 // --test-timeout: a test that hangs fails by name after 60 s, and the others still report (the whole run stops at 300 s)
-const js = run(process.execPath, ['--test', '--test-timeout=60000'].concat(tests), { stdio: 'inherit' });
+const runTmp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'schemata-test-run-')));
+const js = run(process.execPath, ['--test', '--test-timeout=60000'].concat(tests), { stdio: 'inherit', env: { ...process.env, TMPDIR: runTmp } });
 step('node --test ' + tests.join(' '), js.status === 0);
+// anything a test started and never stopped: its command line names this run's folder
+const left = strays(runTmp);
+left.forEach((p) => console.log('  left running: ' + p.pid + ' ' + p.command.slice(0, 160)));
+stop(left);
+step('no process left running by the tests', left.length === 0, left.length ? left.length + ' stopped' : '');
+fs.rmSync(runTmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
 
 // 2. Desk View helper: scripts/deskview-check.js (build when stale, selftest, seentest; skipped off macOS)
 const dv = run(process.execPath, [path.join(__dirname, 'deskview-check.js')], { stdio: 'inherit' });

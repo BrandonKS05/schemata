@@ -36,7 +36,7 @@
       if (!i) return;
       g.setAttribute('tabindex', '-1');
       g.setAttribute('role', 'img');
-      g.setAttribute('aria-label', i.id + (i.what ? ', ' + i.what : '') + (i.check ? ', check: ' + i.check : ''));   // each part says all of itself (the card is only seen)
+      var t = g.querySelector(':scope > title'); g.setAttribute('aria-label', PartInfo.spoken(t && t.textContent, g.getAttribute('data-id')));   // each part says all of itself, "R2, resistor, 1k" (the card is only seen; #401)
       g.removeAttribute('aria-describedby');
       g.classList.add('pp-part');
       if (!stop) stop = g;

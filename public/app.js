@@ -3476,8 +3476,9 @@
   }
   function select(sel) {
     var was = state.sel; state.sel = sel; HINT_LAST = '';
-    var c = sel && sel.kind === 'comp' ? findComp(sel.id) : null;
-    if (c && !(was && was.kind === 'comp' && was.id === sel.id)) HINT_SAY = PartNav.partLabel(c) + '. ' + KEYS_SEL;   // "R2, resistor, 1k. Tab or …" (#401)
+    // one voice per step: the focused part says its own name (parts.js). The role=status hint says the keys once, when
+    // a part is selected from nothing selected, and stays quiet while the selection walks from part to part (#401)
+    if (sel && sel.kind === 'comp' && !(was && was.kind === 'comp')) KEYS_PENDING = true;
     if (was && was.kind === 'label' && !(sel && sel.kind === 'label' && sel.i === was.i)) dropEmptyLabelsNow();   // leaving a label
     applySelection(); renderInspector(); paperLabel();
   }
@@ -3509,7 +3510,7 @@
     if (g && g.getAttribute('tabindex') != null) g.focus();
   }
   // what a selected part's keys are, said once on selection (#401)
-  var KEYS_SEL = 'Tab or arrows: next part. Enter: edit its value. Alt+arrows: nudge. R rotates, ⌫ deletes.';
+  var KEYS_SEL = 'Tab or arrows: next part. Enter: edit its value. Alt+arrows: nudge. R rotates, ⌫ deletes.', KEYS_PENDING = false;
   // Tab and Shift+Tab, and the arrows, walk the parts in reading order (the order [ and ] take) and select each; Tab past
   // the last part (Shift+Tab before the first) leaves the drawing as usual (#401)
   function walkKey(e) {
@@ -3576,7 +3577,8 @@
     // Delete just did is read out (#222)
     var picked = !!(comp || wire || label), said = HINT_SAY; HINT_SAY = ''; if (said) HINT_LAST = said;
     els.inspHint.hidden = false; els.inspHint.classList.toggle('vh', picked);
-    if (picked && said) els.inspHint.textContent = said;   // otherwise left as it is: a redraw must not cut the sentence off
+    if (picked && said) { els.inspHint.textContent = said; KEYS_PENDING = false; }   // otherwise left as it is: a redraw must not cut the sentence off
+    else if (comp && KEYS_PENDING) { els.inspHint.textContent = KEYS_SEL; KEYS_PENDING = false; }
     els.inspComp.hidden = !comp; els.inspWire.hidden = !wire;
     if (comp) {
       fillTypeOptions(els.popType, comp.type);
@@ -3654,6 +3656,7 @@
     var snap = History.step(HIST, d);
     if (snap === null) { toast(d < 0 ? 'Nothing to undo' : 'Nothing to redo', 'warn'); return; }
     state.circuit = JSON.parse(snap);
+    if (HINT_LAST) { HINT_LAST = ''; els.inspHint.textContent = ''; }   // "R1 deleted." is not true after an undo (#401); emptying says nothing
     if (state.sel && state.sel.kind === 'comp' && !findComp(state.sel.id)) state.sel = null;
     if (state.sel && state.sel.kind !== 'comp') state.sel = null;
     state.wiring = null;
@@ -3673,15 +3676,20 @@
   }
   function deleteSelection() {
     var s = state.sel; if (!s || !state.circuit) return;
+    var next = null, wasIn = document.activeElement && document.activeElement.closest && document.activeElement.closest('#paper');
     if (s.kind === 'comp') {
+      var list = navParts(), after = PartNav.nextPart(list, s.id, 1);
+      next = after !== s.id ? after : null;   // the next part in reading order goes on being selected (#401)
       var split = Schematic.endSplitter(comps());   // read before the part goes, so its own ends still name it (#292)
       state.circuit.wires = wires().filter(function (w) { return !touches(w, s.id, split); });
       state.circuit.components = comps().filter(function (c) { return c.id !== s.id; });
     } else if (s.kind === 'label') state.circuit.labels = labels().filter(function (l, i) { return i !== s.i; });
     else { HINT_SAY = 'Wire deleted: ' + WireKeys.wireName(wires()[s.i]).replace(/^Wire /, '') + '.'; state.circuit.wires = WireKeys.removeWire(wires(), s.i); }
-    state.sel = null;
+    if (s.kind === 'comp') { HINT_SAY = s.id + ' deleted.'; HINT_LAST = ''; }   // said, then the next part says itself as it takes focus
+    state.sel = next ? { kind: 'comp', id: next } : null;
     changed();
-    if (s.kind === 'wire') focusPaper();   // { or } goes on from here
+    if (next) { if (wasIn) { focusPart(next); setTimeout(function () { if (state.sel && state.sel.id === next) focusPart(next); }, 0); } }   // again after the redraw: parts.js puts focus back near where it was
+    else if (s.kind === 'wire' || wasIn) focusPaper();   // { or } goes on from here; with no part left, the drawing
   }
   function touches(w, id, split) { var f = split || Schematic.endSplitter(comps()), a = f(w.from), b = f(w.to); return !!(a && a.id === id) || !!(b && b.id === id); }
   function renameComp(comp, newId) {

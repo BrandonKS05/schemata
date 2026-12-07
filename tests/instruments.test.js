@@ -20,6 +20,7 @@ const fs = require('node:fs');
 const http = require('node:http');
 const path = require('node:path');
 const { withBrowser } = require('./helpers/browser.js');
+const { startDevServer } = require('./helpers/dev-server.js');
 
 const root = path.join(__dirname, '..');
 const read = (f) => fs.readFileSync(path.join(root, f), 'utf8');
@@ -177,12 +178,8 @@ function chain() {
 }
 
 test('in a browser: decimals line up, rows and parts select each other, the readout follows Simulate, 26 rows scroll in the column', { timeout: 180000 }, (t) => withBrowser(t, async (browser) => {
-  const port = 3700 + Math.floor(Math.random() * 200);
-  const srv = spawn(process.execPath, [path.join(root, 'scripts', 'dev.js')], { cwd: root, env: Object.assign({}, process.env, { PORT: String(port) }), stdio: 'ignore' });
+  const srv = await startDevServer(); const port = srv.port;
   try {
-    let ok = false;
-    for (let i = 0; i < 100 && !(ok = await up(port)); i++) await wait(100);
-    assert.ok(ok, 'the dev server answers on port ' + port);
     async function open(circuit, width = 1440, notes = null) {
       const ctx = await browser.newContext({ viewport: { width, height: 900 }, reducedMotion: 'reduce' });
       await ctx.addInitScript((c) => { if (sessionStorage.getItem('s')) return; sessionStorage.setItem('s', '1'); localStorage.setItem('cs.recent', JSON.stringify([{ id: 't1', title: 'Test', at: Date.now(), circuit: c.c, notes: c.n }])); localStorage.setItem('schemata.sim', '0'); }, { c: circuit, n: notes });
@@ -292,6 +289,6 @@ test('in a browser: decimals line up, rows and parts select each other, the read
     assert.deepEqual(e.errs, []);
     await e.ctx.close();
   } finally {
-    srv.kill();
+    srv.stop();
   }
 }));

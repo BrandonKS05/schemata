@@ -14,9 +14,12 @@
 // The desk set-up flow (#398): setup-scan (Room Scan mid-scan: the darkened picture, mesh, HUD, prompt ring, status
 // lines and progress), setup-morph, setup-align (Desk Alignment) and setup-locked, at 1440 and 1024 only. The page is
 // opened with ?camera=synthetic, which gives it a test-only camera (window.__cs.camera) that sends the fixture through
-// the camera's own frame path, so every number is real. Each is taken once its content is there (setupContent: the
-// picture drawn, HUD rows, the bar above 0%), with motion on; the morph lasts under a second, so it opens a page per
-// shot. Desk Alignment and Locked are held on screen through the flow's own timings (FLOW.STABLE_MS, FLOW.LOCK_MS).
+// the camera's own frame path, so every number is real, and passes on the camera helper's messages (the lid at 90°,
+// the desk's outline, the page it sees). Each shot has its own page on a fixed clock (Playwright's page.clock), stepped
+// one frame at a time, so two runs give the same pixels: the scan at 60%, the morph at 680 of its 800 ms, Desk
+// Alignment with the camera and the angle ticked (the paper not yet placed), and Locked once all three checks have held
+// for a second. Each is taken only once its own content is there (setupContent), with motion on. Locked is held on
+// screen through the flow's own timing (FLOW.LOCK_MS).
 const fs = require('node:fs');
 const path = require('node:path');
 
@@ -84,31 +87,84 @@ const stopFeed = (page) => page.evaluate(() => clearInterval(window.__shotsFeed)
 
 // The desk set-up scenes (#398); see the top of this file.
 function setupScenes() {
-  const base = { sizes: SETUP_SIZES, query: '?camera=synthetic', motion: true, content: true };
-  // open the set-up on the synthetic camera, with the given flow timings held
+  // fresh: a page per shot, so each one starts from the same moment; clock: on Playwright's fixed clock (see open())
+  const base = { sizes: SETUP_SIZES, query: '?camera=synthetic', motion: true, content: true, fresh: true, clock: true };
   const open = async (page, jpeg, hold) => {
-    await startSyntheticCamera(page, jpeg);
+    await page.clock.pauseAt(CLOCK_T0 + 10000);   // from here on, time moves only when the steps below move it
+    await startSyntheticCamera(page, jpeg, 0);
     await page.evaluate((h) => { Object.assign(window.__cs.FLOW, h || {}); window.__cs.openDeskSetup(true); }, hold);
   };
-  const scanned = (c) => c.phase === 'scan' && c.picture && c.hudRows > 0 && c.pct > 0;
-  // past the scan's first steps (a mesh to morph from), then on through the app's own event for the scan's end
-  const endScan = async (page) => { await waitContent(page, (c) => scanned(c) && c.pct >= 25, 'the Room Scan at 25%'); await page.evaluate(() => window.__cs.flow('scan-done')); };
+  // the Room Scan driven to SCAN_PCT
+  const scanTo = (page) => steps(page, 900, { until: (c) => c.phase === 'scan' && c.picture && c.hudRows > 0 && c.pct >= SCAN_PCT, what: `the Room Scan at ${SCAN_PCT}%` });
+  // then on through the app's own event for the scan's end, to Desk Alignment
+  const toAlign = async (page) => {
+    await scanTo(page); await page.evaluate(() => window.__cs.flow('scan-done'));
+    await steps(page, 60, { until: (c) => c.phase === 'align', what: 'Desk Alignment' });
+  };
   return [
-    { ...base, name: 'setup-scan', async go(page, jpeg) { await open(page, jpeg); await waitContent(page, scanned, 'the Room Scan with its picture, HUD and progress'); await wait(400); } },
-    { ...base, name: 'setup-morph', fresh: true, async go(page, jpeg) { await open(page, jpeg); await endScan(page); await waitContent(page, (c) => c.phase === 'morph', 'the morph', 50); } },
-    { ...base, name: 'setup-align', async go(page, jpeg) {
-      await open(page, jpeg, { STABLE_MS: 1e9 }); await endScan(page); await waitContent(page, (c) => c.phase === 'align', 'Desk Alignment'); await wait(1200);
+    { ...base, name: 'setup-scan', async go(page, jpeg) { await open(page, jpeg); await scanTo(page); } },
+    { ...base, name: 'setup-morph', async go(page, jpeg) {
+      await open(page, jpeg); await scanTo(page); await page.evaluate(() => window.__cs.flow('scan-done'));
+      await page.clock.runFor(MORPH_AT_MS);
+      await gate(page, (c) => c.phase === 'morph', 'the morph');
     } },
-    { ...base, name: 'setup-locked', async go(page, jpeg) {
-      await open(page, jpeg, { STABLE_MS: 1e9, LOCK_MS: 1e9 }); await endScan(page); await waitContent(page, (c) => c.phase === 'align', 'Desk Alignment'); await wait(600);
-      await page.evaluate(() => window.__cs.flow('align-locked')); await waitContent(page, (c) => c.phase === 'locked', 'Locked'); await wait(600);
+    { ...base, name: 'setup-align', async go(page, jpeg) {   // the camera and the angle ticked; the paper not placed yet
+      await open(page, jpeg, { STABLE_MS: 1e9 }); await toAlign(page);
+      await steps(page, 15);
+      await gate(page, (c) => c.phase === 'align' && c.checks.camera && c.checks.angle && /\d+°/.test(c.angleText) && c.alignHud > 0,
+        'Desk Alignment with the camera and the angle ticked and its HUD');
+    } },
+    { ...base, name: 'setup-locked', async go(page, jpeg) {   // the page seen in the outline: all three hold for a second, and it locks
+      await open(page, jpeg, { STABLE_MS: 1e9, LOCK_MS: 1e9 }); await toAlign(page);
+      await steps(page, 60, { seen: true, until: (c) => c.phase === 'locked', what: 'Locked' });
+      await steps(page, 9, { seen: true });
+      await gate(page, (c) => c.phase === 'locked' && c.badge && c.checks.camera && c.checks.angle && c.checks.paper && c.alignHud > 0,
+        'Locked with its badge and all three checks ticked');
     } },
   ];
 }
 
+// The set-up scenes run on a fixed clock (Playwright's page.clock: Date, performance, timers and animation frames), so
+// each run draws the same pictures: the scan stopped at the same progress, the morph at the same moment, the typed
+// lines at the same letter. Nothing in the scan or its mesh is random.
+const CLOCK_T0 = Date.UTC(2026, 0, 15, 10, 0, 0);
+const STEP_MS = 67;          // one camera frame, at 15 a second
+const SCAN_PCT = 60;
+const MORPH_AT_MS = 680;   // k 0.85 of its 800 ms: the points in place and the wireframe half drawn in
+// The fixture's page (tests/fixtures/desk-page.jpg), as shares of the picture, and the desk's outline around it: what
+// the camera helper would report, so the paper check sees the page in the outline.
+const PAGE_QUAD = [[0.270, 0.482], [0.706, 0.443], [0.730, 0.893], [0.293, 0.932]];
+const OUTLINE = (() => {
+  const cx = PAGE_QUAD.reduce((a, p) => a + p[0], 0) / 4, cy = PAGE_QUAD.reduce((a, p) => a + p[1], 0) / 4;
+  return PAGE_QUAD.map(([x, y]) => [cx + (x - cx) * 1.15, cy + (y - cy) * 1.15]);
+})();
+// n steps of the clock: each sends one frame and waits for it to be the picture, passes the helper's status (the lid at
+// 90°, the desk's outline) and, with seen, the page it sees, then moves the clock one frame on. Stops early once
+// until(content) holds, and throws if it never does.
+async function steps(page, n, { seen = false, until = null, what = '' } = {}) {
+  let c = null;
+  for (let i = 0; i < n; i++) {
+    await page.evaluate(async ({ seen: s, quad, outline }) => {
+      const cam = window.__shotsCamera;
+      await cam.frame();
+      cam.status({ type: 'status', lid: 90, outline });
+      if (s) cam.status({ type: 'seen', page: quad });
+    }, { seen, quad: PAGE_QUAD, outline: OUTLINE });
+    await page.clock.runFor(STEP_MS);
+    if (until && until(c = await setupContent(page))) return c;
+  }
+  if (until) throw new Error(`${what} never showed: ${JSON.stringify(c)}`);
+  return c;
+}
+async function gate(page, ok, what) {
+  const c = await setupContent(page);
+  if (!ok(c)) throw new Error(`${what} is not on screen: ${JSON.stringify(c)}`);
+  return c;
+}
+
 // What the set-up screen shows now: its phase, whether a frame reached state.bitmap, whether the Room Scan canvas shows
 // a picture (enough sampled pixels clearly brighter than its dark background, which alone paints near #05090B),
-// the HUD's rows and the bar's percent.
+// the HUD's rows and the bar's percent; and Desk Alignment's checks, angle, HUD rows and the Locked badge.
 function setupContent(page) {
   return page.evaluate(() => {
     const flow = document.getElementById('setupFlow'), c = document.getElementById('sfScanCanvas');
@@ -118,23 +174,23 @@ function setupContent(page) {
       const d = x.getImageData(0, 0, c.width, c.height).data, step = Math.max(1, Math.floor(d.length / 4 / 4000));
       for (let i = 0; i < d.length / 4; i += step) { seen++; if (0.2126 * d[i * 4] + 0.7152 * d[i * 4 + 1] + 0.0722 * d[i * 4 + 2] > 40) lit++; }
     }
+    const checks = {};
+    document.querySelectorAll('#sfChecks [data-key]').forEach((li) => { checks[li.dataset.key] = li.classList.contains('ok'); });
+    const badge = document.getElementById('sfBadge');
     return { phase: flow.hidden ? 'closed' : flow.dataset.phase, bitmap: !!(window.__cs && window.__cs.state.bitmap),
              picture: seen > 0 && lit / seen > 0.02, lit: seen ? Math.round(lit / seen * 1000) / 1000 : 0,
-             hudRows: document.querySelectorAll('#sfScanHud li').length, pct: parseFloat(document.getElementById('sfScanFill').style.width) || 0 };
+             hudRows: document.querySelectorAll('#sfScanHud li').length, pct: parseFloat(document.getElementById('sfScanFill').style.width) || 0,
+             checks, angleText: (document.getElementById('sfAngle') || {}).textContent || '',
+             alignHud: document.querySelectorAll('#sfHud li').length, badge: !!badge && !badge.hidden };
   });
 }
-// Polls setupContent until ok(content), every `every` ms for up to 20 s; throws with what it last saw.
-async function waitContent(page, ok, what, every = 150) {
-  let c = null;
-  for (const t0 = Date.now(); Date.now() - t0 < 20000; await wait(every)) { c = await setupContent(page); if (ok(c)) return c; }
-  throw new Error(`${what} never showed: ${JSON.stringify(c)}`);
-}
-// The fixture as camera frames, 15 a second, through the page's test-only camera (?camera=synthetic).
-async function startSyntheticCamera(page, b64) {
-  await page.evaluate((b) => {
+// The fixture as camera frames through the page's test-only camera (?camera=synthetic): fps a second (15 by default),
+// or with fps 0 none by itself, only those steps() sends.
+async function startSyntheticCamera(page, b64, fps = 15) {
+  await page.evaluate(([b, f]) => {
     const bytes = Uint8Array.from(atob(b), (ch) => ch.charCodeAt(0));
-    window.__shotsCamera = window.__cs.camera(bytes, 15);
-  }, b64);
+    window.__shotsCamera = window.__cs.camera(bytes, f);
+  }, [b64, fps]);
 }
 
 // The sizes a state is taken at: its own (the set-up scenes) among the run's, else the run's.
@@ -185,6 +241,7 @@ async function shoot(browser, url, outDir, opts = {}) {
       }
       page = await ctx.newPage();
       page.on('pageerror', (e) => errors.push(String((e && e.message) || e)));
+      if (s.clock) await page.clock.install({ time: CLOCK_T0 });
       await page.goto(url + (s.query || ''));
       await page.waitForSelector('#shutterBtn', { state: 'attached', timeout: 10000 });
       await wait(500);
@@ -214,7 +271,7 @@ async function shoot(browser, url, outDir, opts = {}) {
               await wait(250);
             }
             if (s.content) content = await setupContent(at.page);
-            await at.page.screenshot({ path: path.join(outDir, file) });
+            await at.page.screenshot({ path: path.join(outDir, file), ...(s.clock ? { animations: 'disabled' } : {}) });
           } catch (e) {
             shotErrors.push('screenshot script: ' + String((e && e.message) || e).split('\n')[0]);
           }

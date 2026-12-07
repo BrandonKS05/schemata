@@ -191,7 +191,7 @@
   function takeFrame(source) {
     if (state.frozen || state.hold || framePending) return;   // hold: the picture of a first read stays put while it is read and traced
     framePending = true;
-    createImageBitmap(source).then(function (bmp) {
+    return createImageBitmap(source).then(function (bmp) {
       framePending = false;
       if (state.frozen || state.hold) { bmp.close(); return; }
       if (state.bitmap) state.bitmap.close();
@@ -4356,11 +4356,17 @@
     // window.__cs.camera(bytes, fps) sends the given JPEG bytes as camera frames through onCamFrame, the path the Desk
     // View helper's frames take, so the desk set-up shows a real picture, mesh and HUD; it returns a function that stops
     // them. Without the flag it is not defined.
+    // stop = camera(bytes, fps): the bytes as frames, fps a second (none with fps 0). stop.frame() sends one frame now and
+    // resolves once it is the picture; stop.status(s) passes s on as a message from the camera helper (a lid angle, the
+    // desk's outline, a page seen), so a fixed clock can step the set-up flow one frame at a time.
     if (SYNTHETIC_CAMERA) window.__cs.camera = function (bytes, fps) {
       var data = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
       CAM.wanted = true; state.running = true; state.source = 'camera';
-      var timer = setInterval(function () { onCamFrame(data); }, Math.round(1000 / (fps || 15)));
-      return function () { clearInterval(timer); };
+      var timer = fps === 0 ? 0 : setInterval(function () { onCamFrame(data); }, Math.round(1000 / (fps || 15)));
+      var stop = function () { clearInterval(timer); };
+      stop.frame = function () { return Promise.resolve(takeFrame(new Blob([data], { type: 'image/jpeg' }))); };
+      stop.status = function (s) { onCamStatus(s); };
+      return stop;
     };
   }
 

@@ -39,6 +39,33 @@ test('a part number and a written voltage that agree add no note; a comma betwee
   assert.ok(same(zener('1N4742, 1W').bv, 12));
 });
 
+// ---- round 2: a designator is never a voltage code
+test('designators keep the fallback: "D1", "D2", "C1", "ZD1", "D12", "Z2" (review of #421)', () => {
+  for (const text of ['D1', 'D2', 'C1', 'ZD1', 'D12', 'Z2', 'C1 zener', 'A1']) {
+    const r = zener(text);
+    assert.ok(same(r.bv, 5.1), `${text} read as ${r.bv}`);
+    assert.ok(r.notes.some((n) => /taken as 5\.1 V/.test(n)), `${text}: ${JSON.stringify(r.notes)}`);
+  }
+});
+
+test('a series code anywhere wins over a designator or a bare code: "D3 BZX55C5V1", "C5V1 BZX79-C12", "C1 1N4742" (review of #421)', () => {
+  for (const [text, v] of [['D3 BZX55C5V1', 5.1], ['C5V1 BZX79-C12', 12], ['C1 1N4742', 12], ['B12 1N4733A', 5.1]]) assert.ok(same(zener(text).bv, v), `${text} read as ${zener(text).bv}, want ${v}`);
+});
+
+test('BZX85 is a series: "BZX85C15" = 15 V, "BZX85-C3V3" = 3.3 V (review of #421)', () => {
+  assert.ok(same(zener('BZX85C15').bv, 15));
+  assert.ok(same(zener('BZX85-C3V3').bv, 3.3));
+  assert.ok(zener('BZX85C15').notes.some((n) => n.includes('BZX85C15')));
+});
+
+test('bare codes that are read: the V-decimal form ("B4V7", "C5V1", "D3V3"), after a dash ("-C12"), and B or C with two digits ("B12"; "C12 zener" is 12 V, documented) (review of #421)', () => {
+  for (const [text, v] of [['B4V7', 4.7], ['C5V1', 5.1], ['D3V3', 3.3], ['-C12', 12], ['B12', 12], ['C12 zener', 12], ['C15', 15]]) {
+    const r = zener(text);
+    assert.ok(same(r.bv, v), `${text} read as ${r.bv}, want ${v}`);
+    assert.ok(r.notes.some((n) => /code/.test(n)), `${text}: ${JSON.stringify(r.notes)}`);
+  }
+});
+
 test('a lone letter, a bare number and a power alone keep the fallback, as on main (review of #419)', () => {
   for (const text of ['B', 'C', '3.3', '1W', '500mW']) {
     const r = zener(text);

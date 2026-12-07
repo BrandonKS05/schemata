@@ -699,7 +699,7 @@ main.phase-scan .viewfinder.sflow-open { height: auto; min-height: 0; }   /* the
   background: radial-gradient(ellipse 70% 70% at 50% 45%, #10232A, #070C0F); }
 .sflow[hidden] { display: none; }
 .sflow { isolation: isolate; }
-.sflow-title:focus, .sflow-title:focus-visible { outline: none; }   /* focus lands here on open (tabindex -1, not a Tab stop) */
+.sflow-title:focus, .sflow-title:focus-visible { outline: none; box-shadow: none; }   /* focus lands here on open (tabindex -1, not a Tab stop); the global :focus-visible ring is a box-shadow (#434) */
 /* Room Scan (#150): the picture, darkened, under the mesh; the HUD at the left edge, the status lines at the bottom */
 .sflow[data-phase="morph"] .sflow-panel { visibility: hidden; }   /* its checks start with Desk Alignment: no placeholders meanwhile */
 .viewfinder .sflow-morph-canvas { position: absolute; inset: 0; z-index: -1; display: block; width: 100%; height: 100%; pointer-events: none; }
@@ -940,6 +940,11 @@ main.phase-trace .phase-badge, main.phase-trace .vf-zoom { display: none !import
     content: ''; position: absolute; left: 50%; top: 50%; width: max(100%, 48px); height: max(100%, 48px); transform: translate(-50%, -50%);
   }
   .sim td { height: 48px; }   /* one row per 48px, so the part names' areas don't overlap */
+  /* fields are 16px, or iOS Safari zooms the page when one takes focus (#428) */
+  /* one catch-all, (0,4,1): more specific than any rule that sets a field's font (class + element at most, no ids), so a
+     field added later is covered too (#433). Checkboxes, radios and ranges have no text and keep their size */
+  :root :is(input:not([type=checkbox]):not([type=radio]):not([type=range]), select, textarea) { font-size: 16px; }
+  .sheet-field input, .sheet-field select { min-height: 48px; }   /* Settings's fields, like #414's */
 }
 
 .camera.no-camera #viewfinder, .camera.no-camera #liveControls { display: none; }   /* the web: no camera, no black box (#435) */

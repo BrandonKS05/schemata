@@ -57,7 +57,7 @@ test('#276: a W/L past 1e-3…1e5 is held there with a note, and the solver stil
 });
 
 test('guards: a rating, a part number and the ordinary forms read as before', () => {
-  for (const [v, ratio] of [['10W 2L', 10], ['2N7000', 10], ['W/L = 20/2', 10], ['W=30u L=2u', 15], ['W/L = 1e5', 1e5], ['', 10]]) {
+  for (const [v, ratio] of [['10W 2L', 10], ['FQP30N06L', 10], ['W/L = 20/2', 10], ['W=30u L=2u', 15], ['W/L = 1e5', 1e5], ['', 10]]) {
     const r = bench(v);
     near(r.mA, 0.4 * ratio, v);
     assert.deepEqual(r.notes, [], v);

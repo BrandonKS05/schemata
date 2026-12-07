@@ -19,6 +19,7 @@ const fs = require('node:fs');
 const http = require('node:http');
 const path = require('node:path');
 const { withBrowser } = require('./helpers/browser.js');
+const { startDevServer } = require('./helpers/dev-server.js');
 
 const root = path.join(__dirname, '..');
 const read = (f) => fs.readFileSync(path.join(root, f), 'utf8');
@@ -237,12 +238,8 @@ const divider = { components: [
 const overlap = (a, b) => a && b && a.width && b.width && a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom;
 
 test('in a browser: the status line covers nothing, dialogs have one primary and give focus back, reduced motion runs no animation', { timeout: 180000 }, (t) => withBrowser(t, async (browser) => {
-  const port = 3700 + Math.floor(Math.random() * 200);
-  const srv = spawn(process.execPath, [path.join(root, 'scripts', 'dev.js')], { cwd: root, env: Object.assign({}, process.env, { PORT: String(port) }), stdio: 'ignore' });
+  const srv = await startDevServer(); const port = srv.port;
   try {
-    let ok = false;
-    for (let i = 0; i < 100 && !(ok = await up(port)); i++) await wait(100);
-    assert.ok(ok, 'the dev server answers on port ' + port);
     for (const [width, height] of [[1440, 900], [1024, 700]]) {
       const ctx = await browser.newContext({ viewport: { width, height }, reducedMotion: 'reduce' });
       await ctx.addInitScript((c) => { if (sessionStorage.getItem('s')) return; sessionStorage.setItem('s', '1'); localStorage.setItem('cs.recent', JSON.stringify([{ id: 't1', title: 'Divider', at: Date.now(), circuit: c, notes: null }, { id: 't2', title: 'Other', at: Date.now() - 60000, circuit: c, notes: null }])); localStorage.setItem('schemata.sim', '0'); }, divider);
@@ -299,6 +296,6 @@ test('in a browser: the status line covers nothing, dialogs have one primary and
     assert.equal(w.keys, 0, 'no key hints at 390');
     await ctx.close();
   } finally {
-    srv.kill();
+    srv.stop();
   }
 }));

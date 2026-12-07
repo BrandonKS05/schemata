@@ -21,7 +21,7 @@ test('a function at its limit passes, and one 10x over its limit fails (#340)', 
   const { budget, REF_MS } = perf();
   const limit = 10 * REF_MS;
   budget(costs(10), limit, { what: 'at the limit' });
-  assert.throws(() => budget(costs(100), limit, { what: '10x over' }), /10x over: .* ms > /);
+  assert.throws(() => budget(costs(100), limit, { what: '10x over', runs: 3, warm: 0 }), /10x over: .* ms > /);
 });
 
 test('under the load of 4 busy processes the same two answers hold (#340)', async () => {
@@ -29,7 +29,7 @@ test('under the load of 4 busy processes the same two answers hold (#340)', asyn
   const limit = 10 * REF_MS;
   await underLoad(4, () => {
     budget(costs(10), limit, { what: 'at the limit, loaded' });
-    assert.throws(() => budget(costs(100), limit, { what: '10x over, loaded' }), /10x over, loaded/);
+    assert.throws(() => budget(costs(100), limit, { what: '10x over, loaded', runs: 3, warm: 0 }), /10x over, loaded/);
   });
 });
 
@@ -41,7 +41,7 @@ test('a real limit: delaunay 10x slower than it is fails its 40 ms, as it is it 
   const r = () => { s = (Math.imul(s, 1664525) + 1013904223) >>> 0; return s / 4294967296; };
   const pts = Array.from({ length: 600 }, () => ({ x: r() * 320, y: r() * 240 }));
   budget(() => DV.delaunay(pts), 40, { what: 'delaunay' });
-  assert.throws(() => budget(() => { for (let i = 0; i < 10; i++) DV.delaunay(pts); }, 40, { what: 'delaunay x10' }), /delaunay x10/);
+  assert.throws(() => budget(() => { for (let i = 0; i < 10; i++) DV.delaunay(pts); }, 40, { what: 'delaunay x10', runs: 3, warm: 0 }), /delaunay x10/);
 });
 
 test('the timing tests use the shared helper, not their own wall-clock copies (#340)', () => {

@@ -69,9 +69,9 @@ test('3. detours of different nets take their own lanes: no two share a line nea
   }
 });
 
-test('no wire runs through the box\'s value text (under the box, or in its top corner when it stands on end)', () => {
+test('no wire runs through the box\'s value text (past its top-right corner, #379)', () => {
   for (const rot of [0, 90, 180, 270]) for (const pin of ['a', 'b', '1', '2']) for (const [x, y] of [[40, 10], [40, 70], [10, 40], [70, 40], [20, 60], [60, 20]]) {
-    const v = rot % 180 !== 0, text = v ? { x0: 44.4, x1: 51.4, y0: 34.2, y1: 36.6 } : { x0: 36.5, x1: 43.5, y0: 43.4, y1: 45.8 };
+    const v = rot % 180 !== 0, text = v ? { x0: 43, x1: 50.2, y0: 33, y1: 36 } : { x0: 44.5, x1: 51.7, y0: 34.5, y1: 37.5 };   // the value past the top-right corner (#379)
     const r = draw(rot, [{ from: 'U1.a', to: 'Z1.1' }, { from: 'U1.b', to: 'Z1.2' }, { from: 'U1.' + pin, to: 'R1.1' }], [R('R1', x, y), R('Z1', 300, 300)]);
     for (const k of r.connections) for (let i = 0; i + 1 < k.pts.length; i++) assert.ok(!crosses(k.pts[i], k.pts[i + 1], text), `rotation ${rot}, U1.${pin} to (${x},${y}): ${JSON.stringify(k.pts)}`);
   }

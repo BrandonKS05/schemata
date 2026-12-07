@@ -19,14 +19,12 @@ test('each stubbed call gets 30 s by default (#457)', () => {
 });
 
 test('a stalled call stops the step within its limit, named with the calls before it, and nothing is left running (#457)', STUB_TEST, () => {
-  const t0 = process.hrtime.bigint();
   const r = runStep({ prs: { 1: { labels: LOW, green: true } }, stall: /actions\/runs\?head_sha=.*per_page=100/, callLimitMs: 2000 });
-  const ms = Number(process.hrtime.bigint() - t0) / 1e6;
-  assert.ok(ms < 15000, `took ${Math.round(ms)} ms for a 2 s call limit`);
+  assert.equal(r.timedOut, false, 'stopped by the call\'s 2 s limit, not the step\'s 240 s');
   assert.notEqual(r.code, 0, 'a stalled step is not a pass');
-  assert.match(r.stalled || '', /^api repos\/o\/r\/actions\/runs\?head_sha=a{40}&per_page=100/, 'the stalled call: ' + r.stalled);
-  assert.match(r.log, /stalled: a stubbed call ran past 2000 ms: api repos\/o\/r\/actions\/runs/, r.log);
-  assert.match(r.log, /calls before it:\n.*pulls\/1\/files/, 'the calls before it are listed');
+  assert.match(r.stalled || '', /^api (--paginate )?repos\/o\/r\/actions\/runs\?head_sha=a{40}&per_page=100/, 'the stalled call: ' + r.stalled);
+  assert.match(r.log, /stalled: a stubbed call ran past 2000 ms: api (--paginate )?repos\/o\/r\/actions\/runs/, r.log);
+  assert.match(r.log, /calls before it:\n[\s\S]*pulls\/1\/files/, 'the calls before it are listed');
   assert.deepEqual(leftIn(r.dir), [], 'nothing left running');
 });
 

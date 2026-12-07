@@ -2978,8 +2978,19 @@
       box.appendChild(row);
     });
   }
+  // A dialog gives focus back to what opened it (#412). The control is recorded when the dialog opens; when it is not drawn
+  // any more (a menu item whose list has closed, a bar button that phone width hides), the focus goes to its menu's
+  // button, then More, then the drawing: never to <body>.
+  function rememberOpener(dlg) { dlg.__opener = document.activeElement; }
+  function returnFocus(dlg) {
+    var op = dlg.__opener, menu = op && op.closest && op.closest('.menu'); dlg.__opener = null;
+    var shown = function (e) { return e && e.isConnected && e.getClientRects().length && !e.disabled; };
+    var to = [op, menu && menu.querySelector('[aria-haspopup="menu"]'), document.getElementById('moreBtn'), els.paper].filter(shown)[0];
+    if (to) to.focus();
+  }
   function initRecent() {
-    function showRecent() { saveRecent(); renderRecent(); els.recentDialog.showModal(); }
+    function showRecent() { rememberOpener(els.recentDialog); saveRecent(); renderRecent(); els.recentDialog.showModal(); }
+    els.recentDialog.addEventListener('close', function () { returnFocus(els.recentDialog); });
     els.recentBtn.addEventListener('click', showRecent);
     els.recentStartBtn.addEventListener('click', showRecent);   // the first screen's way to Recent: the panel's own button is hidden there (#221)
     els.recentClose.addEventListener('click', function () { els.recentDialog.close(); });
@@ -4195,12 +4206,13 @@
       try { snapshot = Schematic.exportGeometry(state.circuit); }
       catch (e) { toast('Could not read schematic for export', 'bad'); return; }
       update();
+      rememberOpener(els.latexDialog);
       els.latexDialog.showModal();
     });
     els.latexClose.addEventListener('click', function () { els.latexDialog.close(); });
     els.latexDialog.addEventListener('close', function () {
       if (!els.latexDialog.open) { snapshot = null; revision++; }
-      var ex = document.getElementById('exportBtn'); if (ex && ex.getClientRects().length) ex.focus();   // where it was opened from (#226)
+      returnFocus(els.latexDialog);   // where it was opened from: Export, or More at phone width (#226, #412)
     });
     els.latexAnnotations.addEventListener('change', update);
     els.latexCopy.addEventListener('click', async function () {

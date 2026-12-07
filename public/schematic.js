@@ -52,7 +52,19 @@
     // "bench power supply" reach these by dropping the words before them
     power_supply: 'voltage_source', bench_supply: 'voltage_source', lab_supply: 'voltage_source', dc_supply: 'voltage_source',
     psu: 'voltage_source', power_source: 'voltage_source',
+    // type words for parts the app draws (#459). The op-amps are single op-amps on the 741's DIP-8 pinout, the one
+    // TYPE_ALIASES.opamp maps (LM358 is a dual with another pinout: it stays a box). "germanium" / "schottky" are diodes
+    // whose family normalize() carries into the value.
+    trimmer: 'potentiometer', trimpot: 'potentiometer', trim_pot: 'potentiometer', rheostat: 'potentiometer',
+    electrolytic: 'capacitor_polarized', tantalum: 'capacitor_polarized', tantalum_capacitor: 'capacitor_polarized',
+    coil: 'inductor', choke: 'inductor', cell: 'battery',
+    '741': 'opamp', lm741: 'opamp', ua741: 'opamp', 'µa741': 'opamp', tl071: 'opamp', lf351: 'opamp', op07: 'opamp',
+    p_mosfet: 'pmos', pmosfet: 'pmos', n_mosfet: 'nmos', nmosfet: 'nmos',
+    germanium: 'diode', germanium_diode: 'diode',
   };
+  // words that make "cell" something else: a load cell is a force sensor, a solar cell or photocell a light sensor or
+  // source, not a battery (#459)
+  var NOT_A_CELL = /^(?:load|solar|photo|fuel|peltier|hall|flow|pv)$/i;
   // Every lookup by a name that came from a drawing goes through has(): a plain `map[name]` also finds what every object
   // inherits, so a part typed "constructor", "toString" or "__proto__" (or a pin named so) would be taken as known.
   function has(map, key) { return !!map && typeof key === 'string' && Object.prototype.hasOwnProperty.call(map, key); }
@@ -99,6 +111,7 @@
     var words = name.split(/\s+/);
     for (var i = 0; i < words.length; i++) {
       var k = knownType(words.slice(i).join(' '));
+      if (k === 'battery' && i > 0 && NOT_A_CELL.test(words[i - 1])) break;
       if (k) return { type: k, value: value };
       // "555 timer" is not a timer part: no dropping a word with a number, unless it is a designator
       if (/\d/.test(words[i]) && !DESIGNATOR.test(words[i])) break;

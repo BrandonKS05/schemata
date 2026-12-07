@@ -13,6 +13,12 @@
 # (perl, as macOS has no flock(1)); a second one finds the lock taken and exits. The kernel drops the lock when the
 # poller dies, so there is no stale state and no pid to reuse. The lock is on fd 9, which no child inherits.
 # app-from-main.pid is information only (for the kill above), written once the lock is held, never used to decide.
+# It says when it starts and why it stops (#391), straight into .git/schemata-apps.log whatever its output is:
+#   == 2026-12-06 18:30:00 poller started (pid 123)
+#   == 2026-12-06 19:02:11 poller (pid 123) stopped: SIGTERM          (or SIGINT, SIGHUP, "its parent (pid N) is gone",
+#                                                                        "exited with status N"; a kill -9 can't be logged)
+# SCHEMATA_POLLER_PARENT=<pid> (tests): stop once that process is gone, so a killed test run leaves no poller behind.
+# SCHEMATA_POLLER_NAP=<s> (tests): seconds between fetches, 120 by default.
 tools=$(cd "$(dirname "$0")" && pwd -P)
 lock="$tools/app-from-main.lock"
 pidfile="$tools/app-from-main.pid"
@@ -35,12 +41,23 @@ if [ -z "$SCHEMATA_POLLER_LOCKED" ]; then
 fi
 unset SCHEMATA_POLLER_LOCKED
 repo=$(cd "$tools/../.." && pwd)
+log="$tools/../schemata-apps.log"
+note() { echo "== $(date '+%Y-%m-%d %H:%M:%S') $*" >> "$log" 2>/dev/null 9>&-; }
 echo $$ > "$pidfile.$$" && mv -f "$pidfile.$$" "$pidfile"
 nap=""
-trap '[ "$(cat "$pidfile" 2>/dev/null)" = "$$" ] && rm -f "$pidfile"' EXIT
-trap '[ -n "$nap" ] && kill "$nap" 2>/dev/null; exit 0' INT TERM
+stopped=""
+parent=${SCHEMATA_POLLER_PARENT:-}
+napfor=${SCHEMATA_POLLER_NAP:-120}
+note "poller started (pid $$)"
+trap 'st=$?; note "poller (pid $$) stopped: ${stopped:-exited with status $st}"; [ "$(cat "$pidfile" 2>/dev/null)" = "$$" ] && rm -f "$pidfile"' EXIT
+for sig in INT TERM HUP; do
+  # shellcheck disable=SC2064  # $sig is meant to be fixed now, one trap per signal
+  trap "[ -n \"\$nap\" ] && kill \"\$nap\" 2>/dev/null; stopped=SIG$sig; exit 0" "$sig"
+done
+orphaned() { [ -n "$parent" ] && ! kill -0 "$parent" 2>/dev/null; }
 last=""
 while :; do
+  if orphaned; then stopped="its parent (pid $parent) is gone"; exit 0; fi
   git -C "$repo" fetch -q origin main 2>/dev/null 9>&-
   head=$(git -C "$repo" rev-parse origin/main 2>/dev/null 9>&-)
   if [ -n "$head" ] && [ "$head" != "$last" ]; then
@@ -62,6 +79,6 @@ while :; do
     fi
   fi
   # in the background and waited for, so a TERM is handled at once rather than after the sleep
-  sleep 120 9>&- & nap=$!
+  sleep "$napfor" 9>&- & nap=$!
   wait "$nap"; nap=""
 done

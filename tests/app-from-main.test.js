@@ -25,11 +25,13 @@ function sandbox() {
   fs.mkdirSync(tools, { recursive: true });
   fs.copyFileSync(path.join(SCRIPTS, 'app-from-main.sh'), path.join(tools, 'app-from-main.sh'));
   fs.writeFileSync(path.join(bin, 'git'), '#!/bin/sh\nexit 1\n'); fs.chmodSync(path.join(bin, 'git'), 0o755);
-  const env = { ...genv, PATH: bin + ':' + process.env.PATH };
+  // SCHEMATA_POLLER_PARENT: a poller outliving this test process (a killed run) stops by itself (#391)
+  const env = { ...genv, PATH: bin + ':' + process.env.PATH, SCHEMATA_POLLER_PARENT: String(process.pid) };
   const kids = [];
   const start = () => {
     const out = { text: '' };
-    const c = spawn('sh', [path.join(tools, 'app-from-main.sh')], { cwd: dir, env, stdio: ['ignore', 'pipe', 'pipe'] });
+    // a process group of its own: done() kills the poller and everything it started, and nothing else (#391)
+    const c = spawn('sh', [path.join(tools, 'app-from-main.sh')], { cwd: dir, env, stdio: ['ignore', 'pipe', 'pipe'], detached: true });
     c.stdout.on('data', (d) => { out.text += d; }); c.stderr.on('data', (d) => { out.text += d; });
     c.done = new Promise((r) => c.on('exit', (code) => r(code)));
     c.out = out; kids.push(c); return c;
@@ -39,10 +41,10 @@ function sandbox() {
   const pidfile = path.join(tools, 'app-from-main.pid');
   const pidIs = (pid) => { try { return fs.readFileSync(pidfile, 'utf8').trim() === String(pid); } catch { return false; } };
   const done = () => {
-    kids.forEach((k) => { spawnSync('pkill', ['-TERM', '-P', String(k.pid)]); try { process.kill(k.pid, 'SIGKILL'); } catch {} });
-    spawnSync('pkill', ['-KILL', '-f', tools]);
+    // only what this test started: each poller's own process group, and each extra process by its pid
+    kids.forEach((k) => { try { process.kill(-k.pid, 'SIGKILL'); } catch {} try { process.kill(k.pid, 'SIGKILL'); } catch {} });
     kids.forEach((k) => { if (k.stdout) k.stdout.destroy(); if (k.stderr) k.stderr.destroy(); });
-    fs.rmSync(dir, { recursive: true, force: true });
+    fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   };
   return { dir, tools, pidfile, pidIs, start, extra, hooks, done };
 }

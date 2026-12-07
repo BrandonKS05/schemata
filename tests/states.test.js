@@ -39,6 +39,22 @@ test('emptyFor: each state of the drawing area', () => {
   assert.deepStrictEqual(e({ circuit: true, canEdit: false }), { msg: 'No parts found yet. Hold the drawn circuit in view.' });   // no dead "Add a part"
   assert.deepStrictEqual(e({}), { msg: 'Waiting for the first read. Hold a drawn circuit in view.' });
   assert.deepStrictEqual(e({ live: false }), { msg: 'Live reading is paused until the API key works.', act: 'settings' });
+  // frozen, the sheet says what happened to this photo, never the live words (#436)
+  assert.deepStrictEqual(e({ frozen: true, failed: true }), { msg: 'The read didn’t finish.', acts: ['retry'] });
+  assert.deepStrictEqual(e({ frozen: true, circuit: true, canEdit: true, failed: true }), { msg: 'The read didn’t finish.', acts: ['retry'] });
+  assert.deepStrictEqual(e({ frozen: true, emptyRead: true, canLive: true }), { msg: 'No parts found in this photo.', acts: ['retry', 'live'] });
+  assert.deepStrictEqual(e({ frozen: true, emptyRead: true, canLive: false }), { msg: 'No parts found in this photo.', acts: ['retry'] });   // no camera, no Back to live
+  assert.deepStrictEqual(e({ frozen: true, circuit: true, canEdit: true }), { msg: 'Nothing to draw yet.', act: 'add' });   // emptied by hand, or opened from Recent
+  assert.deepStrictEqual(e({ frozen: true }), { msg: 'Nothing to draw yet.', act: 'add' });
+  assert.deepStrictEqual(e({ frozen: true, busy: true, failed: true }), { msg: 'Reading the drawing…' });   // a retry under way
+  for (const o of [{ frozen: true }, { frozen: true, failed: true }, { frozen: true, emptyRead: true }]) assert.doesNotMatch(e(o).msg, /Waiting for the first read|Hold a drawn circuit/);
+});
+
+test('the error banner does not end with "Try again." beside its Try again button (#436)', () => {
+  for (const code of ['server_error', 'bad_json', 'timeout', 'rate_limited', 'network', 'bad_request', 'api_error', 'cut_off', 'refused']) {
+    const v = S.errorView('x', code);
+    if (v.retry !== false) assert.doesNotMatch(v.help, /(^|\.\s)Try again\.\s*$/, code + ': ' + v.help);
+  }
 });
 
 test('app.js draws these, and "Add a part" opens the editor before it focuses the picker', () => {

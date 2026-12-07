@@ -31,8 +31,8 @@
     // the analyze endpoint's own codes (api/analyze.js), not the API's
     cut_off: { kind: 'cut', heading: 'Claude’s answer was cut off', help: 'Your drawing is unchanged. Try a closer shot or a shorter question.', settings: false, retry: true },
     refused: { kind: 'other', heading: 'Claude declined to read this', help: 'Try another shot of the drawing.', settings: false, retry: true, detail: true },
-    bad_json: { kind: 'other', heading: 'Couldn’t read Claude’s answer', help: 'It came back garbled. Try again.', settings: false, retry: true },
-    server_error: { kind: 'other', heading: 'Something went wrong in Schemata', help: 'An unexpected error on our side. Try again.', settings: false, retry: true },
+    bad_json: { kind: 'other', heading: 'Couldn’t read Claude’s answer', help: 'It came back garbled.', settings: false, retry: true },
+    server_error: { kind: 'other', heading: 'Something went wrong in Schemata', help: 'An unexpected error on our side.', settings: false, retry: true },
   };
   function errorView(msg, code) {
     var known = typeof code === 'string' && Object.prototype.hasOwnProperty.call(CODES, code) ? CODES[code] : null;
@@ -44,11 +44,17 @@
     var kind = KEY.test(msg) ? 'key' : RATE.test(msg) ? 'rate' : NET.test(msg) ? 'net' : SLOW.test(msg) ? 'timeout' : 'other';
     return { kind: kind, heading: HEADINGS[kind], settings: kind === 'key' || kind === 'net' };
   }
-  // The empty drawing area -> { msg, act } (act: 'add', 'settings' or none). s: { busy, circuit, live, noKey, canEdit }.
+  // The empty drawing area -> { msg, act } (act: 'add', 'settings' or none), or { msg, acts } for a frozen photo's read
+  // (acts: 'retry', 'live'). s: { busy, circuit, live, noKey, canEdit, frozen, failed, emptyRead, canLive }.
   // canEdit: the drawing is frozen, or can be (a picture to freeze), so "Add a part" can open the editor.
+  // Frozen, the sheet says what happened to this photo, never the live "Waiting for the first read" (#436): failed: its
+  // read did not finish; emptyRead: it finished with no parts; canLive: a camera has sent frames, so Back to live works.
   function emptyFor(s) {
     if (s.noKey && !s.circuit && !s.busy) return { msg: 'Add your Anthropic API key to start reading circuits.', act: 'settings' };
     if (s.busy) return { msg: 'Reading the drawing…' };
+    if (s.frozen && s.failed) return { msg: 'The read didn’t finish.', acts: ['retry'] };
+    if (s.frozen && s.emptyRead) return { msg: 'No parts found in this photo.', acts: s.canLive ? ['retry', 'live'] : ['retry'] };
+    if (s.frozen) return { msg: 'Nothing to draw yet.', act: 'add' };
     if (s.circuit) return s.canEdit ? { msg: 'Nothing to draw yet.', act: 'add' } : { msg: 'No parts found yet. Hold the drawn circuit in view.' };
     if (s.live) return { msg: 'Waiting for the first read. Hold a drawn circuit in view.' };
     return { msg: 'Live reading is paused until the API key works.', act: 'settings' };   // only a refused key pauses it

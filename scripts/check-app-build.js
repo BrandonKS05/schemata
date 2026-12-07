@@ -6,6 +6,7 @@
 //   - Contents/Info.plist's CFBundleShortVersionString is package.json's version;
 //   - the app's files include public/index.html and electron/main.js: in Contents/Resources/app.asar when the build
 //     packs one, otherwise in Contents/Resources/app/ (package.json's build config has "asar": false).
+// With --version X.Y.Z (a release's tag, #407) the app must have that version instead of package.json's.
 // Prints what it found; exits 1 listing every problem, 2 on a usage error.
 const fs = require('node:fs');
 const path = require('node:path');
@@ -74,10 +75,13 @@ function check(dir, { version } = {}) {
   return { problems, app, packaging, version: found };
 }
 
+// --version X.Y.Z (or a tag, vX.Y.Z): the version the app must have, for the release's DMG (#407); else package.json's
 function main(argv) {
   const dir = argv[0];
-  if (!dir || argv.length !== 1) { console.error('usage: node scripts/check-app-build.js <electron-builder output folder>'); return 2; }
-  const { version } = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8'));
+  const vi = argv.indexOf('--version');
+  const usage = !dir || dir.startsWith('--') || (vi < 0 ? argv.length !== 1 : vi !== 1 || argv.length !== 3 || !argv[2]);
+  if (usage) { console.error('usage: node scripts/check-app-build.js <electron-builder output folder or mounted DMG> [--version X.Y.Z]'); return 2; }
+  const version = vi > 0 ? argv[2].replace(/^v/, '') : JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8')).version;
   const r = check(dir, { version });
   if (r.app) console.log(`${r.app}: version ${r.version}, app files in ${r.packaging === 'asar' ? 'app.asar' : r.packaging === 'folder' ? 'Resources/app' : '?'}`);
   if (r.problems.length) { r.problems.forEach((p) => console.log('::error::' + p)); return 1; }

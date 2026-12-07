@@ -20,7 +20,9 @@ function loop(type, value, pins) {
   const n = normalize({ kind: 'schematic', circuit: { components: [c('PS1', type, 10, 30, value), c('R1', 'resistor', 30, 20, '1k'), c('R2', 'resistor', 50, 30, '1k', 90)],
     wires: [w('PS1.' + pins[0], 'R1.1'), w('R1.2', 'R2.1'), w('R2.2', 'PS1.' + pins[1])], labels: [] } });
   const d = render(n.circuit), s = solve(d);
-  return { n, d, s, ma: s.ok && s.parts.R1 ? Math.abs(s.parts.R1.i) * 1e3 : 0, mid: s.ok ? s.nets[s.pinNet['R1.2']].v : NaN };
+  // across: V(R1.1) - V(R2.2), the source's voltage as it drives the loop from pins[0] to pins[1] (no ground is drawn, so the
+  // solver's reference is one end, and a single node voltage says nothing about polarity)
+  return { n, d, s, ma: s.ok && s.parts.R1 ? Math.abs(s.parts.R1.i) * 1e3 : 0, across: s.ok ? s.nets[s.pinNet['R1.1']].v - s.nets[s.pinNet['R2.2']].v : NaN };
 }
 const GROUNDS = ['GND', 'gnd', 'ground', 'Ground', '0V', '0v', 'COM', 'com', 'common'];
 
@@ -34,10 +36,11 @@ test('a source wired + and a ground pin carries 6 mA: PSU, power supply, battery
   }
 });
 
-test('the ground pin is the negative end: wired the other way round, the middle of the divider is -6 V (#466 1)', () => {
-  assert.ok(Math.abs(loop('PSU', '12V', ['+', 'GND']).mid - 6) < 1e-6);
-  assert.ok(Math.abs(loop('PSU', '12V', ['GND', '+']).mid + 6) < 1e-6);
-  assert.ok(Math.abs(loop('battery', '12V', ['1', 'gnd']).mid - 6) < 1e-6, 'with 1 as the positive pin');
+test('the ground pin is the negative end: wired + first the loop sees +12 V, GND first -12 V (#466 1)', () => {
+  assert.ok(Math.abs(loop('PSU', '12V', ['+', 'GND']).across - 12) < 1e-6);
+  assert.ok(Math.abs(loop('PSU', '12V', ['GND', '+']).across + 12) < 1e-6);
+  assert.ok(Math.abs(loop('battery', '12V', ['1', 'gnd']).across - 12) < 1e-6, 'with 1 as the positive pin');
+  assert.ok(Math.abs(loop('battery', '12V', ['0V', '1']).across + 12) < 1e-6, '0V first');
 });
 
 test('a resistor, capacitor or diode wired to a "gnd" pin is not given one: as on main, the wire names no pin of it (#466 1)', () => {

@@ -11,6 +11,7 @@ const os = require('node:os');
 const path = require('node:path');
 const { spawnSync } = require('node:child_process');
 const yaml = require('js-yaml');
+const { elapsed } = require('./helpers/perf');
 
 const ROOT = path.join(__dirname, '..');
 const WF = path.join(ROOT, '.github', 'workflows');
@@ -88,10 +89,10 @@ test('ci-launch-check.sh starts the app\'s executable with the flag and the resu
 test('ci-launch-check.sh: an app that never quits is killed by the watchdog, and the run still ends (#407)', { skip: process.platform === 'win32', timeout: 30000 }, () => {
   const a = fakeApp('exec sleep 60');
   try {
-    const t0 = Date.now();
+    const took = elapsed();   // a hard stop, not a measurement (tests/helpers/perf.js)
     const r = spawnSync('sh', [RUNNER, a.app, path.join(a.dir, 'smoke.json'), path.join(a.dir, 'smoke.log')],
       { encoding: 'utf8', env: { ...process.env, SCHEMATA_SMOKE_WATCHDOG: '1' } });
-    assert.ok(Date.now() - t0 < 15000, 'ended by the watchdog');
+    assert.ok(took() < 15000, 'ended by the watchdog');
     assert.equal(r.status, 0);
     assert.match(r.stdout, /the app exited with 137|killed/);
     assert.equal(fs.existsSync(path.join(a.dir, 'smoke.json')), false, 'no result: check-app-smoke will fail on that');

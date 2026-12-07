@@ -18,6 +18,7 @@ const http = require('node:http');
 const path = require('node:path');
 const { withBrowser } = require('./browser.js');
 const { startDevServer } = require('./dev-server.js');
+const { ready, settled, until } = require('./settle.js');
 
 const root = path.join(__dirname, '..', '..');
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -56,11 +57,11 @@ function suite(vp, scheme) {
             await ctx.route('**/api/**', (r) => r.fulfill({ status: 200, contentType: 'application/json', body: '{}' }));
             await ctx.addInitScript((c) => { if (sessionStorage.getItem('s')) return; sessionStorage.setItem('s', '1'); localStorage.setItem('cs.recent', JSON.stringify([{ id: 't1', title: 'Test', at: Date.now(), circuit: c, notes: null }])); localStorage.setItem('schemata.sim', '0'); }, circuit);
             const p = await ctx.newPage(); p.on('pageerror', (e) => problems.push(tag + ': page error: ' + e));
-            await p.goto('http://127.0.0.1:' + port + '/'); await wait(800);
+            await p.goto('http://127.0.0.1:' + port + '/'); await ready(p);
             if (load) {
               await openRecent(p);
-              await p.evaluate(() => document.querySelector('#recentList .recent-row .btn.primary').click()); await wait(800);
-              await p.keyboard.press('Escape'); await wait(150);
+              await p.evaluate(() => document.querySelector('#recentList .recent-row .btn.primary').click()); await settled(p);
+              await p.keyboard.press('Escape'); await settled(p);
             }
             return { ctx, p };
           }
@@ -79,7 +80,7 @@ async function openRecent(p) {
     if (b) return b.click();
     document.getElementById('moreBtn').click();
     [...document.querySelectorAll('#moreList [role=menuitem]')].find((m) => /Recent/.test(m.textContent)).click();
-  }); await wait(300);
+  }); await until(p, () => document.getElementById('recentDialog').open);
 }
 // the Export menu: its own button when it is on the bar, else More's Export item
 async function openExport(p) {
@@ -89,20 +90,20 @@ async function openExport(p) {
     document.getElementById('moreBtn').click();
     const item = [...document.querySelectorAll('[role=menuitem]')].find((m) => /^\s*Export/.test(m.textContent) && m.offsetParent !== null);
     if (item) item.click();
-  }); await wait(300);
+  }); await settled(p);
 }
-const sim = (p) => p.evaluate(() => document.getElementById('simBtn').click()).then(() => wait(800));
+const sim = (p) => p.evaluate(() => document.getElementById('simBtn').click()).then(() => settled(p, { watch: ['#paper', '#inspector', '#simTable'] }));
 
 phone('the page never scrolls sideways: scan screen, editing, simulating, Recent, Export menu and LaTeX open', async ({ open, sideways, check }) => {
   const s = await open(divider, false); await sideways(s.p, 'the scan screen'); await s.ctx.close();
   const a = await open(divider);
   await sideways(a.p, 'editing');
   await sim(a.p); await sideways(a.p, 'simulating'); await sim(a.p);
-  await openRecent(a.p); await sideways(a.p, 'Recent open'); await a.p.keyboard.press('Escape'); await wait(200);
+  await openRecent(a.p); await sideways(a.p, 'Recent open'); await a.p.keyboard.press('Escape'); await settled(a.p);
   await openExport(a.p); await sideways(a.p, 'the Export menu open');
   const menus = await a.p.evaluate(() => [...document.querySelectorAll('[role=menu]')].filter((m) => !m.hidden && m.offsetParent !== null).map((m) => { const r = m.getBoundingClientRect(); return { l: r.left, r: r.right, w: innerWidth }; }));
   check(menus.length > 0 && menus.every((m) => m.l >= 0 && m.r <= m.w), 'the open Export menu is inside the viewport: ' + JSON.stringify(menus));
-  await a.p.evaluate(() => document.getElementById('latexBtn').click()); await wait(800);
+  await a.p.evaluate(() => document.getElementById('latexBtn').click()); await until(a.p, () => { const d = document.getElementById('latexDialog'); return !!d && d.open && document.getElementById('latexCode').value.length > 0; });
   await sideways(a.p, 'the LaTeX dialog open');
   await a.ctx.close();
 });
@@ -120,18 +121,18 @@ phone('every top-bar control is inside the viewport and at least 44 x 44', async
 
 phone('the More menu holds Recent, Undo edits, Start over and Export, works by keyboard, and gives the focus back on Escape', async ({ open, check }) => {
   const a = await open(divider);
-  await a.p.click('g.comp[data-id="R1"]', { force: true }); await wait(200);
-  await a.p.evaluate(() => document.getElementById('popRotate').click()); await wait(200);   // an edit, so Undo edits exists
+  await a.p.click('g.comp[data-id="R1"]', { force: true }); await settled(a.p);
+  await a.p.evaluate(() => document.getElementById('popRotate').click()); await settled(a.p);   // an edit, so Undo edits exists
   const vis = await a.p.evaluate(() => { const b = document.getElementById('moreBtn'); return b && b.offsetParent !== null; });
   check(vis, 'the More button shows');
   if (vis) {
-    await a.p.focus('#moreBtn'); await a.p.keyboard.press('Enter'); await wait(200);
+    await a.p.focus('#moreBtn'); await a.p.keyboard.press('Enter'); await settled(a.p);
     const more = await a.p.evaluate(() => ({ open: document.getElementById('moreBtn').getAttribute('aria-expanded'), items: [...document.querySelectorAll('[role=menu]:not([hidden]) [role=menuitem]')].filter((m) => m.offsetParent !== null).map((m) => m.textContent.trim()) }));
     check(more.open === 'true', 'Enter opens the More menu');
     for (const word of ['Recent', 'Undo edits', 'Start over', 'Export']) check(more.items.some((x) => x.startsWith(word)), `More holds "${word}": ${JSON.stringify(more.items)}`);
-    await a.p.keyboard.press('ArrowDown'); await wait(100);
+    await a.p.keyboard.press('ArrowDown'); await settled(a.p);
     check(await a.p.evaluate(() => document.activeElement.getAttribute('role')) === 'menuitem', 'ArrowDown moves onto an item');
-    await a.p.keyboard.press('Escape'); await wait(200);
+    await a.p.keyboard.press('Escape'); await settled(a.p);
     check(await a.p.evaluate(() => document.activeElement.id) === 'moreBtn', 'Escape returns the focus to More');
     check(await a.p.evaluate(() => document.getElementById('moreBtn').getAttribute('aria-expanded')) === 'false', 'Escape closes the menu');
   }
@@ -148,8 +149,8 @@ phone('the ask bar placeholder is not clipped', async ({ open, check }) => {
 
 phone('no part tooltip on selection below 600px, and none on hover covers the selected part', async ({ open, check }) => {
   const a = await open(divider);
-  await a.p.click('g.comp[data-id="R1"]', { force: true }); await wait(300);
-  await a.p.hover('g.comp[data-id="R2"]', { force: true }); await wait(300);
+  await a.p.click('g.comp[data-id="R1"]', { force: true }); await settled(a.p);
+  await a.p.hover('g.comp[data-id="R2"]', { force: true }); await settled(a.p);
   const tip = await a.p.evaluate(() => [...document.querySelectorAll('body *')].filter((e) => e.offsetParent !== null && !e.closest('#inspector, #simTable, #instruments, svg') && e.children.length === 0 && /R[12]\s*·\s*\d/.test(e.textContent)).map((e) => e.className || e.tagName));
   check(tip.length === 0, 'a part tooltip shows: ' + JSON.stringify(tip));
   await a.ctx.close();
@@ -157,7 +158,7 @@ phone('no part tooltip on selection below 600px, and none on hover covers the se
 
 phone('the Simulate table and the inspector keep a 12px gutter, and rows stay at most 48px with 26 parts', async ({ open, check }) => {
   const a = await open(divider);
-  await a.p.click('g.comp[data-id="R1"]', { force: true }); await wait(300);
+  await a.p.click('g.comp[data-id="R1"]', { force: true }); await settled(a.p);
   const insp = await a.p.evaluate(() => { const r = document.getElementById('inspector').getBoundingClientRect(); return { l: Math.round(r.left), r: Math.round(innerWidth - r.right) }; });
   check(insp.l >= 12 && insp.r >= 12, 'the inspector keeps a 12px gutter: ' + JSON.stringify(insp));
   await a.ctx.close();
@@ -175,7 +176,7 @@ phone('the Simulate table and the inspector keep a 12px gutter, and rows stay at
 
 phone('the LaTeX dialog keeps 12px margins, its code scrolls inside, and Copy LaTeX stays visible without scrolling the page', async ({ open, check }) => {
   const a = await open(divider);
-  await a.p.evaluate(() => document.getElementById('latexBtn').click()); await wait(800);
+  await a.p.evaluate(() => document.getElementById('latexBtn').click()); await until(a.p, () => { const d = document.getElementById('latexDialog'); return !!d && d.open && document.getElementById('latexCode').value.length > 0; });
   const d = await a.p.evaluate(() => {
     const dg = document.getElementById('latexDialog'), r = dg.getBoundingClientRect(), c = document.getElementById('latexCopy').getBoundingClientRect(), code = document.getElementById('latexCode').getBoundingClientRect();
     return { open: dg.open, l: Math.round(r.left), r: Math.round(innerWidth - r.right), t: Math.round(r.top), b: Math.round(innerHeight - r.bottom), copy: [Math.round(c.left), Math.round(c.top), Math.round(c.right), Math.round(c.bottom)], codeRight: Math.round(code.right), scrollY: Math.round(scrollY), iw: innerWidth, ih: innerHeight };

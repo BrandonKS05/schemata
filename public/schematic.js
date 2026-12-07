@@ -48,6 +48,10 @@
     // short names and source kinds (#356)
     res: 'resistor', r: 'resistor', cap: 'capacitor', c: 'capacitor', sine_source: 'ac_source', sine_wave_source: 'ac_source',
     sinusoidal_source: 'ac_source', sine: 'ac_source', ac_supply: 'ac_source',
+    // a supply drawn as a box with two terminals is a source, not the one-pin rail "supply" (#458): "DC power supply",
+    // "bench power supply" reach these by dropping the words before them
+    power_supply: 'voltage_source', bench_supply: 'voltage_source', lab_supply: 'voltage_source', dc_supply: 'voltage_source',
+    psu: 'voltage_source', power_source: 'voltage_source',
   };
   // Every lookup by a name that came from a drawing goes through has(): a plain `map[name]` also finds what every object
   // inherits, so a part typed "constructor", "toString" or "__proto__" (or a pin named so) would be taken as known.
@@ -69,6 +73,14 @@
     // dropped. Value forms start with a digit ("4R7", "10k"), so they are kept (review of #374)
     var DESIGNATOR = /^[A-Za-z]{1,3}\d+$/;
     if (DESIGNATOR.test(value)) value = '';
+    // a value written before the type ("12V supply", "5V Supply") is its value too (#458); "555 timer" names no part, so
+    // it stays a box
+    // ("12V supply (bench)": the bracketed value wins, as it does after the type)
+    var lead = /^([+-]?\d\S*)\s+(\S.*)$/.exec(name);
+    if (lead && !DESIGNATOR.test(lead[1])) {
+      var rest = splitType(lead[2]);
+      if (rest.type) return { type: rest.type, value: value || rest.value || lead[1] };
+    }
     var words = name.split(/\s+/);
     for (var i = 0; i < words.length; i++) {
       var k = knownType(words.slice(i).join(' '));
@@ -95,7 +107,7 @@
     // pin 2, W / wiper / tap the wiper (the usual A-W-B and CCW-W-CW labels)
     potentiometer: { '3': 'w', wiper: 'w', tap: 'w', a: '1', ccw: '1', b: '2', cw: '2' },
   };
-  var GENERIC_ALIASES = { '+': '1', '-': '2', '−': '2', a: '1', k: '2', anode: '1', cathode: '2', pos: '1', neg: '2', positive: '1', negative: '2', left: '1', right: '2', in: '1', out: '2', p: '1', n: '2' };
+  var GENERIC_ALIASES = { '+': '1', '-': '2', '−': '2', a: '1', k: '2', anode: '1', cathode: '2', pos: '1', neg: '2', positive: '1', negative: '2', plus: '1', minus: '2', left: '1', right: '2', in: '1', out: '2', p: '1', n: '2' };
 
   function resolvePin(type, raw, strict) {
     // a part with no symbol here is a box: any pin its wires name is a pin of it ("U1.8", "U1.vcc", "U1.out"), as

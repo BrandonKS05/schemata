@@ -159,7 +159,18 @@
   var CAP_RATING = /(?<![\s,;\/@])[\s,;\/@]*(?<![\d.])\b(?:\d+(?:\.\d*)?|\.\d+)\s*(?:WV|k?V(?:olts?)?)(?:\s*(?:AC|DC))?(?![a-z0-9])/gi;
   // a farad or more is written as one ("1 F", "2.2mF", "0.5 farad"): any other reading that large is not what was meant
   var CAP_SAYS_FARADS = /\d\s*(?:[kmuµμ]\s*)?(?:F|farads?)(?![a-z])/i;
+  // RKM with the multiplier letter first (#403): "n47" is 0.47 nF, "p68" 0.68 pF, "u1" 0.1 µF, "u47H" 0.47 µH. The letter
+  // stands where the decimal point is, and the unit (F or H) may follow. Only when that is the whole value. Returns the
+  // value written out ("0.47nF") and a note, or null.
+  function letterFirst(text, unit) {
+    var s = String(text == null ? '' : text).trim(), m = new RegExp('^([pnuµμm])(\\d+)\\s*(?:' + unit + ')?$').exec(s);
+    if (!m) return null;
+    var out = '0.' + m[2] + m[1] + unit, said = '0.' + m[2] + ' ' + (m[1] === 'u' || m[1] === 'μ' ? 'µ' : m[1]) + unit;
+    return { text: out, note: '“' + s + '” read as RKM: ' + s + ' = ' + said + ' (the letter marks the decimal point)' };
+  }
   function capText(text) {
+    var lf = letterFirst(text, 'F');
+    if (lf) return lf;
     var s = String(text == null ? '' : text), all = s.replace(CAP_RATING, ' ').trim(), code = CAP_CODE.exec(all || s);
     if (code) {
       var d = +code[2], pf = Number((+code[1] * (d <= 7 ? Math.pow(10, d) : d === 8 ? 0.01 : 0.1)).toPrecision(6));
@@ -514,7 +525,9 @@
         }
         case 'inductor': case 'fuse': case 'ammeter':
           a = pin(p, '1'); b = pin(p, '2');
-          els.push({ kind: 'V', id: p.id, nodes: [a, b], v: 0, pins: ['1', '2'], short: true, l: t === 'inductor' ? usable(p, 'H|$', 1e-3, 'H') : 0 });
+          var lt = t === 'inductor' ? letterFirst(p.value, 'H') : null;
+          if (lt) assumptions.push(p.id + ': ' + lt.note);
+          els.push({ kind: 'V', id: p.id, nodes: [a, b], v: 0, pins: ['1', '2'], short: true, l: t === 'inductor' ? usable(lt ? Object.assign({}, p, { value: lt.text }) : p, 'H|$', 1e-3, 'H') : 0 });
           break;
         case 'battery': case 'voltage_source':
           a = pin(p, '1'); b = pin(p, '2');

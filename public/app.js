@@ -2801,7 +2801,7 @@
       markOpenPins(list, wiresIn);
     }
     state.title = r.title || state.title || 'Schematic';
-    state.original = { components: list, wires: wiresIn, labels: labelsIn };
+    state.original = { components: list, wires: wiresIn, labels: labelsIn }; state.pullNote = '';
     state.circuit = copy(state.original);
     state.sel = null; state.wiring = null;
     state.readAt = Date.now(); state.scans++;
@@ -2933,7 +2933,18 @@
     saveRecent();   // the drawing on screen goes into the list before it is replaced
     if (state.frozen) retake();   // the frozen photo belongs to the drawing being replaced
     if (CAM.stillWait) { clearTimeout(CAM.stillWait.timer); CAM.stillWait = null; }   // a freeze still waiting for its picture is called off
-    state.circuit = ScanMath.dropEmptyLabels(copy(item.circuit)); state.original = ScanMath.dropEmptyLabels(copy(item.circuit)); state.title = item.title; state.drawId = item.id; state.reopened = true;
+    // a drawing saved with far-out coordinates (before #357) is pulled in as a scan is, so a drag or nudge starts from sane numbers
+    // It says so as a scan does (a "check" note on each moved part, and the problems line), and the pulled-in drawing is
+    // saved back in its place in the list, so the next open finds nothing to move and says nothing (review of #375)
+    var reopened = ScanMath.dropEmptyLabels(copy(item.circuit)), pullNote = '';
+    if (reopened) {
+      var pulled = Schematic.pullIn(reopened, true);
+      pullNote = Schematic.markPulled(pulled);
+      reopened = Object.assign({}, reopened, { components: pulled.components, wires: pulled.wires, labels: pulled.labels });
+      if (pullNote) recentWrite(recentList().map(function (x) { return x && x.id === item.id ? Object.assign({}, x, { circuit: copy(reopened) }) : x; }));
+    }
+    state.pullNote = pullNote;
+    state.circuit = copy(reopened); state.original = copy(reopened); state.title = item.title; state.drawId = item.id; state.reopened = true;
     state.readCut = ''; state.sel = null; state.wiring = null; state.readAt = item.at; state.scans = 1; state.layout = null; state.src = {};
     state.chat = []; renderChat(); els.tags.innerHTML = ''; LV.scanned = null; clearDesc();
     if (item.notes) { state.description = item.notes.description || ''; state.question = item.notes.question || ''; state.answer = item.notes.answer || ''; state.descSig = circuitSig(); }   // the notes describe the drawing as kept: an edit after this marks them stale (#388)
@@ -3002,7 +3013,7 @@
 
   function clearAll() {
     clearTimeout(recentTimer); saveRecent(); state.drawId = null; state.reopened = false;   // the drawing so far stays in Recent
-    state.readCut = ''; state.circuit = null; state.original = null; state.title = ''; state.sel = null; state.wiring = null; state.tags = null; state.scans = 0;
+    state.readCut = ''; state.circuit = null; state.original = null; state.pullNote = ''; state.title = ''; state.sel = null; state.wiring = null; state.tags = null; state.scans = 0;
     histReset();
     state.src = {}; state.layout = null; state.chat = []; renderChat();
     els.tags.innerHTML = '';
@@ -3255,7 +3266,9 @@
   }
 
   // ---------- the editable schematic
-  var GRID_MAX = 300;   // the grid grows with the drawing; the renderer fits the picture to what is drawn
+  // the range a part or net label is kept in when dragged or nudged: one constant, Schematic.EDIT_BOUNDS, which
+  // normalize() also uses when it pulls far-out parts in (#357), so a pulled-in part is never flung by a first nudge
+  var GRID_MAX = Schematic.EDIT_BOUNDS.hi, PART_LO = Schematic.EDIT_BOUNDS.lo, LABEL_LO = Schematic.EDIT_BOUNDS.labelLo;   // the renderer fits the picture to what is drawn
   function comps() { return state.circuit ? state.circuit.components : []; }
   function wires() { return state.circuit ? state.circuit.wires : []; }
   function labels() { return state.circuit ? (state.circuit.labels || (state.circuit.labels = [])) : []; }
@@ -3444,7 +3457,7 @@
       });
     }
     if (REVEAL) revealApply();   // a redraw during the trace keeps showing only what the line has reached
-    var problems = d ? d.problems : [];
+    var problems = (d ? d.problems : []).concat(state.pullNote ? [state.pullNote] : []);
     renderSim(d, shown);
     els.problems.hidden = !problems.length || !!inc;   // half-arrived wires are not problems yet
     els.problems.textContent = problems.join(' · ');
@@ -3718,8 +3731,8 @@
   function rotateSelected() { var c = state.sel && state.sel.kind === 'comp' && findComp(state.sel.id); if (c) { c.rotation = (normRot(c.rotation) + 90) % 360; changed(); } }
   function moveSelected(dx, dy) {
     var s = state.sel, l = s && s.kind === 'label' ? labels()[s.i] : null;
-    if (l) { l.x = clamp(l.x + dx, 2, GRID_MAX); l.y = clamp(l.y + dy, 2, GRID_MAX); changed(); return; }   // each nudge its own undo step (#401)
-    var c = s && s.kind === 'comp' && findComp(s.id); if (c) { c.x = clamp(c.x + dx, 4, GRID_MAX); c.y = clamp(c.y + dy, 4, GRID_MAX); changed(); }
+    if (l) { l.x = clamp(l.x + dx, LABEL_LO, GRID_MAX); l.y = clamp(l.y + dy, LABEL_LO, GRID_MAX); changed(); return; }   // each nudge its own undo step (#401)
+    var c = s && s.kind === 'comp' && findComp(s.id); if (c) { c.x = clamp(c.x + dx, PART_LO, GRID_MAX); c.y = clamp(c.y + dy, PART_LO, GRID_MAX); changed(); }
   }
   function unitsPerPx() {
     var svg = $('svg', els.paper); if (!svg) return 0.1;
@@ -3843,7 +3856,7 @@
     els.paper.addEventListener('pointermove', function (e) {
       if (!drag) return;
       var c = drag.label != null ? labels()[drag.label] : findComp(drag.id); if (!c) return;
-      var lo = drag.label != null ? 2 : 4;
+      var lo = drag.label != null ? LABEL_LO : PART_LO;
       var nx = clamp(Math.round((drag.x0 + (e.clientX - drag.px) * drag.upp) / 2) * 2, lo, GRID_MAX);
       var ny = clamp(Math.round((drag.y0 + (e.clientY - drag.py) * drag.upp) / 2) * 2, lo, GRID_MAX);
       if (nx !== c.x || ny !== c.y) { c.x = nx; c.y = ny; renderPaper(); }

@@ -30,7 +30,7 @@ function circuit({ part = '7805', vin = '9V', pins = PINS_POS, negative = false,
     : [w('V1.1', id + '.' + pIn), w(id + '.' + pGnd, 'G.1'), w(id + '.' + pOut, 'R1.1'), w('R1.2', 'G.1'), w('V1.2', 'G.1')];
   return { components: comps, wires };
 }
-const run = (o) => { const d = render(circuit(o)); const r = solve(d); assert.ok(r.ok, r.error); return { d, r, v: (pin) => r.nets[r.pinNet[pin]].v, doc: circuit(o) }; };
+const run = (o) => { const d = render(circuit(o)); const r = solve(d); assert.ok(r.ok, r.error); return { d, r, v: (pin) => { const k = Object.keys(r.pinNet).find((q) => q.toLowerCase() === pin.toLowerCase()); assert.ok(k, 'no net for pin ' + pin + ' (box pin names are lower-cased by render)'); return r.nets[r.pinNet[k]].v; }, doc: circuit(o) }; };
 
 test('a 7805 on 9 V holds out at 5 V; the load takes 5 mA and the battery 10 mA (#404)', () => {
   const x = run({});

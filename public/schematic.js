@@ -48,6 +48,10 @@
     // short names and source kinds (#356)
     res: 'resistor', r: 'resistor', cap: 'capacitor', c: 'capacitor', sine_source: 'ac_source', sine_wave_source: 'ac_source',
     sinusoidal_source: 'ac_source', sine: 'ac_source', ac_supply: 'ac_source',
+    // a supply drawn as a box with two terminals is a source, not the one-pin rail "supply" (#458): "DC power supply",
+    // "bench power supply" reach these by dropping the words before them
+    power_supply: 'voltage_source', bench_supply: 'voltage_source', lab_supply: 'voltage_source', dc_supply: 'voltage_source',
+    psu: 'voltage_source', power_source: 'voltage_source',
   };
   // Every lookup by a name that came from a drawing goes through has(): a plain `map[name]` also finds what every object
   // inherits, so a part typed "constructor", "toString" or "__proto__" (or a pin named so) would be taken as known.
@@ -60,6 +64,14 @@
   // splitType("LED (red)") -> { type: 'led', value: 'red' }: a type as written, with a value it carries in brackets
   // ("potentiometer (10k)") or as a last word with a digit ("battery 9V"), and descriptor words before the type word
   // dropped ("SPST switch") (#356). type null when no part is named, so "transformer", "speaker", "555" stay boxes.
+  var LEAD_VALUE = /^[+-]?\d+(?:[.,]\d+)?[A-Za-zµμΩΩ%][\w.%µμΩΩ]*$/;
+  var SOURCE_V = { battery: 1, voltage_source: 1, ac_source: 1, supply: 1, supply_bar: 1, supply_circle: 1, supply_arrow: 1 };
+  function fitsPart(type, t) {
+    if (has(SOURCE_V, type)) return /^[+-]?\d+(?:[.,]\d+)?\s*V(?:\d+|DC|AC|RMS|pp)?$/i.test(t);
+    if (type === 'current_source') return /^[+-]?\d+(?:[.,]\d+)?\s*[munµμ]?A\d*$/i.test(t);
+    if (type === 'resistor' || type === 'potentiometer') return /^\d+(?:[.,]\d+)?(?:[RrKkMmEe]|meg)?\d*(?:Ω|Ω|ohms?)?$/i.test(t);
+    return !/(?:V|A|W|%)\d*$/i.test(t);
+  }
   function splitType(type) {
     if (typeof type !== 'string' || type.length > 80) return { type: null, value: '' };
     if (has(PINS, type)) return { type: type, value: '' };
@@ -69,6 +81,21 @@
     // dropped. Value forms start with a digit ("4R7", "10k"), so they are kept (review of #374)
     var DESIGNATOR = /^[A-Za-z]{1,3}\d+$/;
     if (DESIGNATOR.test(value)) value = '';
+    // values written before the type ("12V supply", "5V Supply", "1N4148 diode") (#458). A value there has a unit or a
+    // multiplier after its digits: a bare number is not one ("2 way switch", "3 pin header"), and "555 timer" names no
+    // part, so both stay as before. Of several ("12V 2A supply", "1k 5% resistor") the first that fits the part is kept:
+    // volts on a voltage source, amps on a current source, a resistance on a resistor or pot, and for any other part the
+    // first that is not a rating (volts, amps, watts or a tolerance); the others are dropped. A value after the type, or
+    // in brackets ("12V supply (bench)"), wins over them, as before (review of #458).
+    var toks = name.split(/\s+/), nLead = 0;
+    while (nLead < toks.length - 1 && LEAD_VALUE.test(toks[nLead]) && !DESIGNATOR.test(toks[nLead])) nLead++;
+    if (nLead) {
+      var rest = splitType(toks.slice(nLead).join(' '));
+      if (rest.type) {
+        var fit = toks.slice(0, nLead).filter(function (t) { return fitsPart(rest.type, t); })[0] || '';
+        return { type: rest.type, value: value || rest.value || fit };
+      }
+    }
     var words = name.split(/\s+/);
     for (var i = 0; i < words.length; i++) {
       var k = knownType(words.slice(i).join(' '));
@@ -95,7 +122,7 @@
     // pin 2, W / wiper / tap the wiper (the usual A-W-B and CCW-W-CW labels)
     potentiometer: { '3': 'w', wiper: 'w', tap: 'w', a: '1', ccw: '1', b: '2', cw: '2' },
   };
-  var GENERIC_ALIASES = { '+': '1', '-': '2', '−': '2', a: '1', k: '2', anode: '1', cathode: '2', pos: '1', neg: '2', positive: '1', negative: '2', left: '1', right: '2', in: '1', out: '2', p: '1', n: '2' };
+  var GENERIC_ALIASES = { '+': '1', '-': '2', '−': '2', a: '1', k: '2', anode: '1', cathode: '2', pos: '1', neg: '2', positive: '1', negative: '2', plus: '1', minus: '2', left: '1', right: '2', in: '1', out: '2', p: '1', n: '2' };
 
   function resolvePin(type, raw, strict) {
     // a part with no symbol here is a box: any pin its wires name is a pin of it ("U1.8", "U1.vcc", "U1.out"), as

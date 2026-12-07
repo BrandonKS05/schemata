@@ -129,7 +129,7 @@ test('npm test writes the report, and the Tests workflow uploads it for 14 days 
   const steps = Object.values(wf.jobs).flatMap((j) => j.steps);
   const run = steps.find((s) => /npm test/.test(s.run || ''));
   assert.ok(run && run.env && run.env.SCHEMATA_TEST_REPORT, 'npm test is told where to write it');
-  const up = steps.find((s) => /^actions\/upload-artifact@/.test(s.uses || '') && s.with && s.with.name === 'test-report');
+  const up = steps.find((s) => /^actions\/upload-artifact@/.test(s.uses || '') && s.with && /^test-report/.test(s.with.name));   // test-report-<shard> since #471
   assert.ok(up, 'a test-report artifact');
   assert.match(String(up.if), /always\(\)/);
   assert.equal(up.with['retention-days'], 14);

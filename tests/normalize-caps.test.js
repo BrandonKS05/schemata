@@ -67,10 +67,11 @@ test('no input shape throws, and each is quick (#352)', () => {
     { title: big, summary: big, kind: big, confidence: big }, { title: {}, summary: [], kind: {}, confidence: {} }, { resistor: big, board: big },
     { circuit: { components: [{ id: 'R' + ' '.repeat(100000) + '1', value: 'R ' + ' '.repeat(100000) + '1k' }] } }, deep(2000),
   ];
+  // timed on the perf helper (#392): one wall-clock sample with no warm-up failed at load ~100; each shape takes under
+  // 0.5 ms on the reference machine, so 50 ms still catches a pathological pass
+  const { budget } = require('./helpers/perf');
   shapes.forEach((s, i) => {
-    const t = process.hrtime.bigint();
     assert.doesNotThrow(() => normalize(s), 'shape #' + i);
-    const ms = Number(process.hrtime.bigint() - t) / 1e6;
-    assert.ok(ms < 50, `shape #${i} took ${ms.toFixed(1)} ms`);
+    budget(() => normalize(s), 50, { runs: 5, warm: 1, what: 'shape #' + i });
   });
 });

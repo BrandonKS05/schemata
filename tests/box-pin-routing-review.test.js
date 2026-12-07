@@ -77,9 +77,9 @@ test('no wire runs through the box\'s value text (past its top-right corner, #37
   }
 });
 
-// Review of #387 (#379), round 2: in the LaTeX geometry, a wide box's extra-pin stubs run from the squeezed edge nodes on
-// circuitikz's ±1.15 box out to the pins as drawn. Each pin bends out at its own height, so no two nets' stubs touch.
-test('LaTeX stubs of a 14- and a 24-pin box: every pin bends at its own height, 0.3 or more apart, and no two stubs touch (review of #387)', () => {
+// Review of #387 (#379), round 2, updated for #386: in the LaTeX geometry a wide box's extra-pin stubs run straight from
+// the screen box edge, where the exported rectangle now is, out to the pins as drawn; no two nets' stubs touch.
+test('LaTeX stubs of a 14- and a 24-pin box run straight from the box edge to the pin, and no two stubs touch (review of #387, #386)', () => {
   const { exportGeometry } = globalThis.Schematic;
   const segHit = (a, b, c, d) => {   // closed segments a-b and c-d (axis-parallel) share any point
     const ix = Math.max(Math.min(a.x, b.x), Math.min(c.x, d.x)) <= Math.min(Math.max(a.x, b.x), Math.max(c.x, d.x)) + 1e-9;
@@ -99,16 +99,7 @@ test('LaTeX stubs of a 14- and a 24-pin box: every pin bends at its own height, 
       assert.ok(k > 0, 'the stub reaches its pin');
       return pts.slice(0, k + 1);
     });
-    const heights = { '-1': [], '1': [] };
-    stubs.forEach((st) => {
-      if (st.length < 4) return;   // a pin the squeeze leaves in place goes straight out
-      const across = (p) => (rotation % 180 ? p.x - 60 : p.y - 60) * (rotation === 180 || rotation === 90 ? -1 : 1);
-      heights[Math.sign(across(st[1]))].push(Math.abs(across(st[1])));
-    });
-    for (const side of Object.values(heights)) {
-      side.sort((a, b) => a - b);
-      for (let i = 1; i < side.length; i++) assert.ok(side[i] - side[i - 1] >= 0.3 - 1e-9, `${n} pins at ${rotation}: bend heights ${side}`);
-    }
+    stubs.forEach((st) => assert.equal(st.length, 2, 'a straight stub from the screen edge to the pin (#386)'));
     for (let a = 0; a < stubs.length; a++) for (let b = a + 1; b < stubs.length; b++) {
       for (let i = 0; i + 1 < stubs[a].length; i++) for (let j = 0; j + 1 < stubs[b].length; j++) {
         assert.ok(!segHit(stubs[a][i], stubs[a][i + 1], stubs[b][j], stubs[b][j + 1]), `${n} pins at ${rotation}: stubs of ${extra[a]} and ${extra[b]} touch: ${JSON.stringify([stubs[a], stubs[b]])}`);

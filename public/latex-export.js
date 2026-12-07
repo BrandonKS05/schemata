@@ -29183,3 +29183,4 @@ var LatexExport = (() => {
   });
   return require_bindings();
 })();
+// temporary: makes the checked-in bundle differ, to show the latex-export-bundle artifact (#385); reverted next

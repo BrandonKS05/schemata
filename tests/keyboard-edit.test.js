@@ -153,7 +153,7 @@ keyboardTest('end to end: select R2 with keys, change it to 2k, undo, and focus 
   assert.equal(await k.sel(), 'R2');
   await k.press('Enter');
   assert.equal(await k.p.evaluate(() => document.activeElement.id), 'popValue');
-  await k.p.keyboard.press('Control+a'); await k.p.keyboard.type('2k'); await k.press('Enter');
+  await k.p.keyboard.press('ControlOrMeta+a'); await k.p.keyboard.type('2k'); await k.press('Enter');
   assert.equal(await k.value('R2'), '2k', 'the value changed to 2k');
   assert.equal(await k.focused(), 'R2', 'focus returns to R2 after the edit');
   await k.press('Control+z');

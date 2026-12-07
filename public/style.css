@@ -304,7 +304,7 @@ main { max-width: 1400px; margin: 0 auto; padding: 16px 18px 0; display: grid; g
 .editbar-hint { color: var(--muted); margin-left: auto; }
 /* the new box pin (#345): one row beside Add part, set off by a rule; the name field fits its placeholder */
 .newpin { display: flex; align-items: center; gap: 6px; margin: 0; padding-left: 8px; border-left: 1px solid var(--line); white-space: nowrap; }
-.newpin input { width: 10ch; background: var(--bg); border: 1px solid var(--line2); border-radius: 7px; padding: 5px 8px; color: var(--text); font-size: 12.5px; }
+.newpin input { flex: none; box-sizing: border-box; width: calc(9ch + 18px);   /* "8 or vcc" whole, padding and border included; it never shrinks in the bar */ background: var(--bg); border: 1px solid var(--line2); border-radius: 7px; padding: 5px 8px; color: var(--text); font-size: 12.5px; }
 .paper-wrap { margin: var(--s3); background: var(--paper); border-radius: var(--r-sheet); box-shadow: var(--shadow-sheet); overflow: hidden; display: grid; grid-template-rows: minmax(0, 1fr) auto; height: calc(100vh - var(--chrome-h) - var(--sat, 0px) - 108px); min-height: 380px; }   /* the window under the bar, less the edit bar and margins */
 .paper { background: var(--paper); border-radius: 8px; padding: 8px; overflow: hidden; min-height: 220px; display: grid; }
 .paper svg { display: block; width: 100%; height: 100%; max-height: none; user-select: none; -webkit-user-select: none; touch-action: none; }
@@ -376,13 +376,17 @@ main { max-width: 1400px; margin: 0 auto; padding: 16px 18px 0; display: grid; g
 .askbar { display: flex; gap: 8px; padding: 10px 14px; margin: 0; }
 /* the conversation under the schematic: questions get answers, requests for a change change the drawing */
 .chat { border-top: 1px solid var(--line); }
-.chat-log { display: flex; flex-direction: column; gap: 8px; padding: 12px 14px 4px; max-height: 340px; overflow: auto; }
-.msg { max-width: 92%; padding: 8px 11px; border-radius: 12px; font-size: 13px; line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; }
-.msg.user { align-self: flex-end; background: var(--accent); color: var(--on-accent); border-bottom-right-radius: 4px; }
-.msg.ai { align-self: flex-start; background: var(--panel2); color: var(--text); border-bottom-left-radius: 4px; }
-.msg.ai.busy { color: var(--muted); display: flex; align-items: center; gap: 8px; }
-.msg.ai.bad { color: var(--danger); }
-.msg .chg { display: block; margin-top: 6px; font: 600 10.5px/1.3 var(--font-mono); letter-spacing: .05em; text-transform: uppercase; color: var(--accent-glow); }
+.chat-log { display: flex; flex-direction: column; gap: 10px; padding: 12px 14px 4px; max-height: 232px; overflow: auto; }   /* pushes the sheet up, never covers it */
+/* a transcript, not bubbles (#317, spec §2): a 56px "You" / "Claude" label, then the text */
+.msg { display: grid; grid-template-columns: 56px minmax(0, 1fr); column-gap: var(--s2); font-size: 13px; line-height: 1.5; overflow-wrap: anywhere; }
+.msg .who { color: var(--ink-2); font-size: var(--fs-12); line-height: 1.6; }
+.msg .said { white-space: pre-wrap; max-width: 72ch; font-variant-numeric: tabular-nums; }
+.msg.user { color: var(--ink); }
+.msg.user .said { font-weight: 600; }
+.msg.ai { color: var(--ink); }
+.msg.ai.busy .said { color: var(--ink-2); display: flex; align-items: center; gap: 8px; }
+.msg.ai.bad .said { color: var(--danger); }
+.msg .chg { display: block; margin-top: 4px; font-size: var(--fs-12); font-weight: 600; color: var(--accent); }   /* --accent-ink is the sheet's (light in both themes); this sits on the desk */
 .askbar input { flex: 1; min-width: 0; background: var(--bg); border: 1px solid var(--line2); border-radius: 8px; padding: 8px 10px; color: var(--text); font-size: 13px; }
 .askbar input:focus { outline: none; border-color: var(--accent-light); }
 .askbar.busy input, .askbar.busy button { opacity: .6; }
@@ -407,30 +411,50 @@ main { max-width: 1400px; margin: 0 auto; padding: 16px 18px 0; display: grid; g
 @keyframes sim-flow { to { stroke-dashoffset: -28; } }
 @media (prefers-reduced-motion: reduce) { .paper .sim-flow { animation: none; } }
 .paper .sim-v { font: 600 22px var(--font-mono); paint-order: stroke; stroke: var(--paper); stroke-width: 5px; stroke-linejoin: round; pointer-events: none; }
+#instruments { position: relative; }   /* what is absolutely placed inside (a .vh label) stays inside the scrolling column, not stretching the page (#388) */
 .sim { padding: var(--s4) var(--s5) var(--s5) var(--s4); border-bottom: 1px solid var(--rule); font-size: 12.5px; }   /* a section of the instruments, no box (#316) */
-.sim-h { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-bottom: 6px; }
+.sim-h .sim-title { white-space: nowrap; }
+.sim-h { flex-wrap: wrap; row-gap: 4px; display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-bottom: 6px; }
 .sim-title { font-weight: 600; letter-spacing: .02em; }
-.sim-legend { color: var(--muted); display: flex; align-items: center; gap: 4px; font-size: 11.5px; }
-.sim-legend i { display: inline-block; width: 18px; height: 4px; border-radius: 2px; margin-left: 6px; }
-.sim-legend i.neg { background: var(--v-neg); }
-.sim-legend i.zero { background: var(--v-zero); }
-.sim-legend i.pos { background: var(--v-pos); }
+/* the legend: a 6px ramp from −Vmax to +Vmax with a tick at 0 (#317) */
+.sim-ramp { display: flex; align-items: center; gap: 6px; white-space: nowrap; flex: none; color: var(--ink-2); font: 11px/1 var(--font-mono); font-variant-numeric: tabular-nums; }
+.sim-ramp i { position: relative; display: inline-block; width: 44px; height: 6px; border-radius: 3px; background: linear-gradient(90deg, var(--v-neg), var(--v-zero), var(--v-pos)); }
+.sim-ramp i::after { content: ''; position: absolute; left: 50%; top: -2px; bottom: -2px; width: 1px; background: var(--ink-2); }
 .sim-controls { display: flex; flex-wrap: wrap; gap: 8px 16px; margin: 6px 0 8px; }
 .sim-controls label { display: flex; align-items: center; gap: 6px; color: var(--muted); }
+/* a switch: a segmented Open / Closed control; the pressed segment is inverted (#317) */
+.seg { display: inline-flex; align-items: center; gap: 8px; }
+.seg-k { font: 700 12px/1 var(--font-mono); color: var(--ink); }
+.seg button { height: 26px; padding: 0 10px; border: 1px solid var(--rule-strong); background: transparent; color: var(--ink-2); font: 500 12px/1 inherit; font-family: inherit; cursor: pointer; }
+.seg button + button { border-left: 0; }
+.seg button:first-of-type { border-radius: 4px 0 0 4px; }
+.seg button:last-of-type { border-radius: 0 4px 4px 0; }
+.seg button[aria-pressed="true"] { background: var(--ink); color: var(--desk); border-color: var(--ink); }
+.seg button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; position: relative; z-index: 1; }
 .sim-controls input[type=range] { width: 120px; accent-color: var(--accent-light); }
 .sim-error { color: var(--danger); }
 .sim-warn { margin: 4px 0 8px; padding-left: 18px; color: var(--warn-text); }
 .sim-table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
-.sim-table th { text-align: left; color: var(--muted); font-weight: 500; padding: 3px 6px; border-bottom: 1px solid var(--line2); }
-.sim-table td { padding: 3px 6px; border-bottom: 1px solid var(--line); font-family: var(--font-mono); font-size: 12px; }
-.sim-table td:first-child { font-family: inherit; font-weight: 600; }
+.sim-table th { text-align: left; background: var(--sunk); color: var(--ink-2); font-size: 11px; font-weight: 500; padding: 5px 6px; position: sticky; top: 0; z-index: 1; }   /* a band; it stays while the column scrolls */
+.sim-table th.num { text-align: right; }
+.sim-table td { height: 32px; padding: 0 4px; border-bottom: 1px solid var(--rule); font-size: 12px; }
+.sim-table td:first-child { font-weight: 700; }
+/* the values: right-aligned mono, the unit in its own quieter span of a fixed width, so the digits line up (#317) */
+.sim-table td.num { text-align: right; font-family: var(--font-mono); white-space: nowrap; }
+.sim-table td.num u { display: inline-block; min-width: 2ch; text-align: left; text-decoration: none; color: var(--ink-2); padding-left: .25em; }   /* 2ch of the mono face holds mA, kΩ, µW: the units line up and the Part column keeps its room (#388) */
+.sim-hot { margin-right: .3em; }
+.sim-table tr.sel td { background: var(--sel-row); }
+.sim-table tr.sel td:first-child { box-shadow: inset 3px 0 0 var(--accent); }
+.sim-pick { all: unset; cursor: pointer; overflow-wrap: anywhere; }
+.sim-pick:hover .sim-name { text-decoration: underline; }
+.sim-pick:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 2px; }
 .sim-table tr.hot td { color: var(--warn-text); }
 /* #129: a long part name is cut with an ellipsis (its title has all of it); a part's several values (transistor,
    op-amp) sit in a row of their own under it, across the table */
 .sim-table .sim-name { overflow-wrap: anywhere; }   /* the whole id, broken where it must: R_…_STAGE_1 and R_…_STAGE_24 differ at the end (#303) */
 .sim-table th:first-child { width: 40%; }
 .sim-table tr.has-note td { border-bottom: 0; }
-.sim-table tr.sim-note td { font-family: inherit; font-weight: 400; color: var(--muted); padding-top: 0; }
+.sim-table tr.sim-note td { font-family: inherit; font-weight: 400; color: var(--ink-2); height: auto; padding: 0 6px 6px; }
 .sim-table tr.sim-note.hot td { color: var(--warn-text); }
 /* text only screen readers get (e.g. "warning" after a ⚠) */
 .vh { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); clip-path: inset(50%); white-space: nowrap; border: 0; }
@@ -513,7 +537,7 @@ main { max-width: 1400px; margin: 0 auto; padding: 16px 18px 0; display: grid; g
 .insp-tools input.wide { width: 240px; }
 .insp-role { font: 500 10.5px/1.3 var(--font-mono); letter-spacing: .04em; text-transform: uppercase; color: var(--accent-glow); max-width: 260px; }
 .desc { padding: 10px 14px 14px; border-top: 1px solid var(--line); }
-.desc-h { display: flex; align-items: center; gap: 10px; font-size: 12.5px; color: var(--muted); margin-bottom: 7px; }
+.desc-h { display: flex; flex-wrap: nowrap; align-items: center; gap: 8px; font-size: 12.5px; color: var(--muted); margin-bottom: 7px; }   /* Notes · Refresh … Include in PNG: one row (#317) */
 .desc-title { font-weight: 600; color: var(--text); }
 .desc-h .check { margin-left: auto; display: flex; align-items: center; gap: 6px; cursor: pointer; }
 .desc-h .check input { accent-color: var(--accent-light); margin: 0; }
@@ -561,7 +585,6 @@ main.phase-locked #frozenControls[hidden] { display: none; }
 .lamp.still { background: var(--ink-2); box-shadow: none; }
 [aria-disabled="true"].btn, .cam-chip[aria-disabled="true"] .chip-act { opacity: .5; cursor: default; }
 .camera .desc { padding: 0; border: 0; }
-.camera .desc-h { flex-wrap: wrap; row-gap: 2px; }
 .desc-h label { white-space: nowrap; }
 .instruments .desc { padding: var(--s4) var(--s5) var(--s5) var(--s4); border-top: 0; }
 main.phase-scan .instruments, main.phase-trace .instruments { display: none; }
@@ -780,7 +803,7 @@ main.phase-scan .viewfinder.sflow-open { height: auto; min-height: 0; }   /* the
 .tag.hl .lab { background: rgba(var(--accent-ink-rgb),.95); }
 
 /* the AI's notes and replies: short paragraphs, equations typeset (KaTeX) on their own centred lines */
-.msg.ai:not(.busy):not(.bad), .desc-text:not(.busy), .desc-q, .desc-a:not(.busy) { white-space: normal; }
+.msg.ai:not(.busy):not(.bad) .said, .desc-text:not(.busy), .desc-q, .desc-a:not(.busy) { white-space: normal; }
 .msg.ai p, .desc-text p, .desc-q p, .desc-a p { margin: 0 0 .7em; }
 .msg.ai p:last-child, .desc-text p:last-child, .desc-q p:last-child, .desc-a p:last-child { margin-bottom: 0; }
 .msg.ai .eq, .desc-text .eq, .desc-q .eq, .desc-a .eq { margin: .35em 0 .85em; padding: 8px 12px; border-radius: 8px; background: rgba(var(--accent-rgb),.12);
@@ -803,7 +826,7 @@ main.phase-trace .phase-badge, main.phase-trace .vf-zoom { display: none !import
 .rc-unsure { display: block; color: var(--warn-text); font-size: 10.5px; }
 /* the notes after a hand edit that changed the circuit: dimmed until they are written again */
 .desc.stale .desc-text, .desc.stale .desc-qa { opacity: .55; }
-.desc-stale { font-size: 11.5px; color: var(--warn-text); margin-right: auto; margin-left: 10px; }
+.desc-stale { font-size: 11.5px; color: var(--warn-text); margin: -2px 0 7px; }   /* a line of its own under the Notes header (#388) */
 .desc-stale[hidden] { display: none; }
 /* a reply or read the token limit cut off: what arrived stays, with this line under it (#258) */
 .cut-note { margin: 6px 0 0; font-size: 12px; color: var(--warn-text); }
@@ -850,5 +873,23 @@ main.phase-trace .phase-badge, main.phase-trace .vf-zoom { display: none !import
   .topbar .cam-chip .chip-act { display: none; }
 }
 
-/* ---- the columns' breakpoints (#316, spec §3) */
-
+/* ---- the inspector (#317, spec §2): a header line, Check, a two-column field grid, the readout while simulating */
+.inspector { display: block; }
+#inspComp { display: flex; flex-direction: column; align-items: stretch; gap: var(--s2); }
+#inspComp[hidden] { display: none; }
+.insp-head { display: flex; align-items: baseline; gap: var(--s2); min-width: 0; }
+.insp-ref { font: 700 22px/1.1 var(--font-mono); color: var(--ink); overflow-wrap: anywhere; }
+.insp-kind { color: var(--ink-2); font-size: 13px; }
+.insp-acts { margin-left: auto; display: flex; gap: 2px; align-self: center; }
+.insp-grid { display: grid; grid-template-columns: 52px minmax(0, 1fr); align-items: center; gap: 6px var(--s2); }
+.insp-grid label { color: var(--ink-2); font-size: var(--fs-12); }
+.insp-grid select, .insp-grid input { width: 100%; min-width: 11ch; height: 28px; box-sizing: border-box; }
+.insp-grid input.mono { font-family: var(--font-mono); }
+.insp-grid #popId { width: 100%; }   /* the field grid's column, not #228's fixed width */
+#inspComp .insp-unsure { display: flex; flex-wrap: wrap; background: var(--warn-wash); border: 0; border-radius: 4px; color: var(--warn-text); }
+#inspComp .insp-unsure[hidden] { display: none; }
+.insp-read { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--s2); padding-top: var(--s2); border-top: 1px solid var(--rule); }
+.insp-read[hidden] { display: none; }
+.insp-read .k { display: block; color: var(--ink-2); font-size: 11px; }
+.insp-read .v { font: 600 15px/1.3 var(--font-mono); color: var(--ink); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.insp-read .v u { text-decoration: none; color: var(--ink-2); font-weight: 500; padding-left: .2em; }

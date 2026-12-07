@@ -32,7 +32,8 @@
         var note = p.lines.concat(p.region ? [p.region] : [], ac ? [ac] : []).join(' · ');
         return { id: c.id, v: '', i: '', p: power, hot: hot, note: note };
       }
-      return { id: c.id, v: fmt(p.v, 'V'), i: fmt(Math.abs(p.i), 'A'), p: power, hot: hot, note: ac };
+      // a diode's family (#420): "Schottky diode", "germanium diode"
+      return { id: c.id, v: fmt(p.v, 'V'), i: fmt(Math.abs(p.i), 'A'), p: power, hot: hot, note: [p.family, ac].filter(Boolean).join(' · ') };
     });
   }
   // emptyNote(components, result) -> a short line for the Simulate panel when there is nothing worth a table (#228), else

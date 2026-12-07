@@ -476,6 +476,20 @@
       if (pins && used.some(function (n) { return n !== pins.in && n !== pins.gnd && n !== pins.out; })) pins = null;
       return { name: m[0].replace(/^[^a-z0-9]/i, '').toUpperCase(), v: (neg ? -1 : 1) * +m[2], pins: pins, used: used };
     }
+    // A plain diode's family (#420), by a part number or a word of its value: Schottky (1N5817-22, BAT41/42/43/46/48/54/85/86,
+    // SS12-SS110, SB1xx-5xx, MBRxxx(x), SRxxx, or "schottky") or germanium (1N34(A), 1N60, OA90/91, OA81, AA119, or
+    // "germanium" / "Ge" as a word of its own). Whole words only: "BAT850", "X1N5819", "Gen" are none. Null: silicon.
+    var SCHOTTKY_PN = /^(?:1N58(?:1[789]|2[012])|BAT(?:4[12368]|54|8[56])|SS1(?:10|[2-9])|SB[1-9]\d{2}|MBR\d{3,4}|SR[1-9]\d{2})[A-Z]{0,3}$/i;
+    var GERMANIUM_PN = /^(?:1N34A?|1N60|OA9[01]|OA81|AA119)[A-Z]{0,2}$/i;
+    function diodeFamily(p) {
+      var toks = String(p.value == null ? '' : p.value).split(/[\s,;\/()\[\]]+/).filter(Boolean);
+      for (var i = 0; i < toks.length; i++) {
+        var t = toks[i];
+        if (SCHOTTKY_PN.test(t) || /^schottky$/i.test(t)) return { name: 'Schottky', by: t };
+        if (GERMANIUM_PN.test(t) || /^(?:germanium|ge)$/i.test(t)) return { name: 'germanium', by: t };
+      }
+      return null;
+    }
     // the backstop (review of #405): a capacitance of a farad or more, or an inductance of a henry or more, is rare on a
     // drawing, so one that no other note has explained gets a note of its own
     function bigValue(p, v, unit, what, noted) {
@@ -682,6 +696,14 @@
         case 'diode': case 'led': case 'zener': {
           a = pin(p, '1'); b = pin(p, '2');
           var d = { kind: 'D', id: p.id, nodes: [a, b], pins: ['1', '2'], n: 1, is: 1e-14 };
+          // Schottky and germanium drop less than silicon (#420): about 0.32 V at 10 mA (Schottky, N = 1.05) and 0.25 V at
+          // 1 mA, 0.32 V at 10 mA (germanium, N = 1.1)
+          var fam = t === 'diode' ? diodeFamily(p) : null;
+          if (fam) {
+            d.family = fam.name;
+            if (fam.name === 'Schottky') { d.n = 1.05; d.is = 7.6e-8; } else { d.n = 1.1; d.is = 1.5e-7; }
+            assumptions.push(p.id + ': “' + fam.by + '” is a ' + fam.name + ' diode: about ' + (fam.name === 'Schottky' ? '0.3 V' : '0.25 V') + ' forward drop, not silicon’s 0.65 V');
+          }
           if (t === 'led') {
             var vf = parseValue(p.value, 'V');
             if (vf != null && (vf < 1 || vf > 5)) vf = null;
@@ -1159,6 +1181,7 @@
       var r = parts[e.id];
       if (e.kind === 'R' && e.lamp) { if (e.rating) overRating(e, r); }   // a lamp with no wattage written: no limit to check
       else if (e.kind === 'R' && !e.part) overRating(e, r, 'more than a ¼ W resistor can take');
+      if (e.kind === 'D' && e.family) r.family = e.family + ' diode';   // the readout names it (#420)
       if (e.kind === 'D' && e.led) {
         if (r.i > 0.03) warnings.push(e.id + ' carries ' + format(r.i, 'A') + ': most LEDs are rated for 20–30 mA');
         if (r.v < -5) warnings.push(e.id + ' is reverse biased by ' + format(-r.v, 'V') + ': LEDs only stand about 5 V in reverse');
@@ -1355,7 +1378,7 @@
           else lines.push(ref('V', e.id) + ' ' + nn(n[0]) + ' ' + nn(n[1]) + ' DC ' + spiceNum(e.v));
           break;
         case 'D': {
-          var model = modelName(e.led ? 'DLED' + String(Math.round(e.vf * 10)) : e.bv ? 'DZ' + String(e.bv).replace('.', 'V') : 'DSI',
+          var model = modelName(e.led ? 'DLED' + String(Math.round(e.vf * 10)) : e.bv ? 'DZ' + String(e.bv).replace('.', 'V') : e.family === 'Schottky' ? 'DSCH' : e.family ? 'DGE' : 'DSI',
             e.led ? '_' + tag(e.vf * 100) : e.bv ? '_' + tag(e.bv) : '_' + tag(e.is), function (m) { return 'D(Is=' + e.is.toExponential(3) + ' N=' + e.n + (e.bv ? ' BV=' + e.bv + ' IBV=1m' : '') + ')'; });
           lines.push(ref('D', e.id) + ' ' + nn(n[0]) + ' ' + nn(n[1]) + ' ' + model); break;
         }

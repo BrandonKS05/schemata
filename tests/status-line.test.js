@@ -9,7 +9,8 @@
 //   'just now' / '1 min ago' / 'N min ago' / 'N h ago';
 // - the Recent dialog's rows: only the first one that can be opened is primary, the rest secondary, so a dialog has one primary
 //   whenever there is something to open;
-// - the editing columns' height leaves room for the status line (--status-h, 28px).
+// - the editing columns' height leaves room for the status line (--status-h, 28px);
+// - the ask bar's input is part of the ask bar (its own component in the spec), not a .field.
 'use strict';
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
@@ -77,7 +78,7 @@ test('statusline.js: the kind of a message, and its age', () => {
   assert.equal(St.ago(61000), '1 min ago');
   assert.equal(St.ago(5 * 60000), '5 min ago');
   assert.equal(St.ago(2 * 3600000 + 5), '2 h ago');
-  const a = html.indexOf('statusline.js'), b = html.indexOf('src="app.js"');
+  const a = html.indexOf('statusline.js'), b = html.indexOf('src="/app.js"');
   assert.ok(a > 0 && a < b, 'statusline.js loads before app.js');
 });
 
@@ -126,7 +127,7 @@ test('inputs and selects: 28px, 4px radius, --raised, a --rule-strong border, 13
   assert.match(s, /background-image:\s*var\(--caret\)/);
   assert.equal((css.match(/--caret:\s*url\(/g) || []).length >= 2, true, 'a caret for each theme');
   assert.match(rule('.field:focus-visible') || '', /var\(--accent/);
-  for (const id of ['addType', 'popType', 'newPinPart', 'popId', 'popValue', 'newPinName', 'askInput']) assert.match(html, new RegExp('id="' + id + '"[^>]*class="[^"]*\\bfield\\b|class="[^"]*\\bfield\\b[^"]*"[^>]*id="' + id + '"'), id + ' is a .field');
+  for (const id of ['addType', 'popType', 'newPinPart', 'popId', 'popValue', 'newPinName', 'popText', 'popSize']) assert.match(html, new RegExp('id="' + id + '"[^>]*class="[^"]*\\bfield\\b|class="[^"]*\\bfield\\b[^"]*"[^>]*id="' + id + '"'), id + ' is a .field');
 });
 
 // ---- motion

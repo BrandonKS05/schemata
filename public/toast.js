@@ -2,7 +2,8 @@
    createToast(el, { setTimeout, clearTimeout, ms }) -> { show(msg) }. The timers are passed in, so tests can fake them.
    show(msg) clears the text, then sets it on the next tick: a repeat of the same message ("Nothing to undo" twice) is
    then a real change, and screen readers say it again. The toast hides `ms` after the last message (a new message
-   cancels the hide that was pending). The message is only ever set as text, never as HTML. */
+   cancels the hide that was pending). The message is only ever set as text, never as HTML.
+   With { stay: true } (the status line, #318) it never hides: the message stays until the next one. */
 (function (global) {
   'use strict';
   function createToast(el, opt) {
@@ -17,7 +18,7 @@
         setT = null;
         el.textContent = String(msg == null ? '' : msg);
         el.hidden = false;
-        hideT = later(function () { hideT = null; el.hidden = true; }, ms);
+        if (!opt.stay) hideT = later(function () { hideT = null; el.hidden = true; }, ms);
       }, 0);
     }
     return { show: show };

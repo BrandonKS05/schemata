@@ -81,17 +81,23 @@
     ['frame', 'overlay', 'viewfinder', 'tags', 'cameraMsg', 'cameraMsgText', 'openDeskBtn', 'restartBtn', 'privacyBtn', 'dbg', 'dbgStat', 'dbgGrid', 'dbgForget', 'dbgDefaults', 'setup', 'setupCard', 'setupOutline', 'setupPoly', 'setupHint', 'setupBar', 'setupScore', 'setupUse', 'setupSkip', 'setupFlow', 'sfTitle', 'sfSkip', 'sfScan', 'sfScanStatus', 'sfScanCanvas', 'sfScanHud', 'sfPrompt', 'sfArrow', 'sfRing', 'sfLines', 'sfScanBar', 'sfScanFill', 'sfAlign', 'sfAngle', 'sfHint', 'sfMeter', 'sfMeterFill', 'sfChecks', 'sfBadge', 'sfScene', 'sfHud', 'sfMorph', 'sfStart', 'sfAnyway', 'homeBtn', 'phaseBadge', 'readCard', 'rcTitle', 'rcTime', 'rcSteps', 'rcThink', 'rcList', 'rcMini', 'rcFoot', 'fly', 'liveHint', 'liveHintText', 'liveHintBtn', 'setupBtn', 'hudStatus', 'hudMode', 'hudBar', 'hudInfo', 'hudStats', 'hudLog', 'zoomBar', 'zoomRange', 'zoomLabel', 'zoomReset',
       'settingsBtn', 'liveControls', 'frozenControls', 'shutterBtn', 'retakeBtn',
       'resultCard', 'barTools', 'rail', 'instruments', 'descBox', 'camChip', 'camChipImg', 'camChipState', 'camState', 'camWhy', 'title', 'meta', 'titleBlock', 'tbParts', 'tbWires', 'tbRead', 'clearBtn', 'undoBtn', 'pngBtn', 'svgBtn', 'pdfBtn', 'steadyMark', 'recentBtn', 'recentStartBtn', 'recentDialog', 'recentClose', 'recentList', 'recentEmpty', 'latexBtn', 'latexDialog', 'latexClose', 'latexAnnotations', 'latexCode', 'latexWarnings', 'latexStatus', 'latexCopy', 'simBtn', 'spiceBtn', 'simPanel', 'simControls', 'simError', 'simWarn', 'simTable', 'simAssumeBox', 'simAssume', 'editbar', 'addType', 'addBtn', 'newPin', 'newPinPart', 'newPinName', 'paper', 'errorBox', 'errRetry',
-      'inspector', 'inspHint', 'inspComp', 'inspWire', 'popType', 'popId', 'popValue', 'popRole', 'popRotate', 'popDelete', 'wireLabel', 'wireDelete',
+      'statusLine', 'stMark', 'stAge', 'stKeyLive', 'inspector', 'inspHint', 'inspComp', 'inspWire', 'popType', 'popId', 'popValue', 'popRole', 'popRotate', 'popDelete', 'wireLabel', 'wireDelete',
       'chat', 'chatLog', 'askbar', 'askInput', 'askBtn', 'askReason', 'problems', 'toast', 'inspLabel', 'popText', 'popSize', 'labelDelete', 'descBox', 'descText', 'descRefresh', 'descInPng', 'descQa', 'descQ', 'descA'].forEach(function (id) { els[id] = document.getElementById(id); });
   }
 
   // ---------- small helpers
   // public/toast.js: a repeated message is cleared and set again, so screen readers say it again; hides 2.4 s after the last
   var toaster = null;
+  // the status line (#318): the message stays until the next one (stay), with a mark for its kind and its age
+  var ST_AT = 0;
   function toast(msg) {
-    if (!toaster) toaster = Toast.createToast(els.toast, { setTimeout: setTimeout.bind(window), clearTimeout: clearTimeout.bind(window), ms: 2400 });
+    if (!toaster) toaster = Toast.createToast(els.toast, { stay: true, setTimeout: setTimeout.bind(window), clearTimeout: clearTimeout.bind(window) });
     toaster.show(msg);
+    var k = StatusLine.kindOf(msg);
+    els.stMark.textContent = k === 'bad' ? '×' : k === 'warn' ? '!' : '✓'; els.stMark.className = 'st-mark ' + k;
+    ST_AT = Date.now(); renderAge();
   }
+  function renderAge() { els.stAge.textContent = ST_AT ? StatusLine.ago(Date.now() - ST_AT) : ''; }
   function clamp(v, lo, hi) { return Math.max(lo, Math.min(hi, v)); }
   function copy(o) { return JSON.parse(JSON.stringify(o)); }
   function cameraMessage(msg, btn) {   // btn: 'open' (Desk View app) | 'restart' (this app) | 'privacy' (System Settings) | nothing
@@ -2485,6 +2491,7 @@
       if (noLive) b.setAttribute('aria-describedby', 'camWhy'); else b.removeAttribute('aria-describedby');
       b.title = noLive ? 'Live camera needs the Schemata desktop app' : 'Back to live (space)';
     });
+    els.stKeyLive.hidden = !deskView();   // Space goes back to live only where there is a live camera
   }
   // the notes (#316): in the rail from 1280px, at the foot of the instruments below it. A move, not a copy, so the ids and
   // listeners stay. Focus inside comes back after the move. By the time the media query's change event runs, CSS has already
@@ -2939,6 +2946,7 @@
     var list = recentList(), box = els.recentList;
     box.replaceChildren();
     els.recentEmpty.hidden = list.length > 0;
+    var firstOpen = true;   // one primary in the dialog (#318): the first drawing that can be opened; the rest are secondary
     list.forEach(function (item) {
       var row = document.createElement('div'); row.className = 'recent-row';
       var pic = document.createElement('div'); pic.className = 'recent-pic';
@@ -2948,8 +2956,10 @@
       var t = document.createElement('b'); t.textContent = sm.title;
       var sub = document.createElement('small'); sub.textContent = n + ' part' + (n === 1 ? '' : 's') + (sm.when ? ' · ' + sm.when : '') + (item.id === state.drawId ? ' · on screen' : '');
       info.appendChild(t); info.appendChild(sub);
-      var open = document.createElement('button'); open.className = 'btn small primary'; open.textContent = 'Open';
+      var open = document.createElement('button'); open.textContent = 'Open';
       open.disabled = item.id === state.drawId;
+      open.className = 'btn small' + (firstOpen && !open.disabled ? ' primary' : '');
+      if (!open.disabled) firstOpen = false;
       open.setAttribute('aria-label', Recent.openLabel(item));   // "Open Voltage divider", not just "Open" (#226)
       open.addEventListener('click', function () {
         openRecent(item);
@@ -4275,6 +4285,7 @@
     try { state.words = localStorage.getItem(WORDS_KEY) === '1'; els.descInPng.checked = localStorage.getItem(DESC_PNG_KEY) !== '0'; } catch (e) {}
     setWordsChip();
     els.descInPng.addEventListener('change', function () { try { localStorage.setItem(DESC_PNG_KEY, els.descInPng.checked ? '1' : '0'); } catch (e) {} });
+    setInterval(renderAge, 30000);   // the status line's "2 min ago" (#318)
     state.live = true;   // always live: there is no pause switch any more
     document.addEventListener('keydown', function (e) {
       if (els.latexDialog.open || els.recentDialog.open) return;

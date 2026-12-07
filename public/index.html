@@ -178,6 +178,12 @@
       <div class="editbar" id="editbar" hidden>
         <label>Add <select id="addType" aria-label="Part to add"></select></label>
         <button class="btn small" id="addBtn">Add part</button>
+        <!-- while wiring, a box part (a 555, an IC) can take a pin it doesn't have yet (#345) -->
+        <form class="newpin" id="newPin" hidden>
+          <label>New pin on <select id="newPinPart" aria-label="Box part for the new pin"></select></label>
+          <input id="newPinName" class="mono" size="6" maxlength="12" placeholder="8 or vcc" aria-label="New pin name" autocomplete="off" spellcheck="false">
+          <button class="btn small" type="submit">Use pin</button>
+        </form>
         <span class="editbar-hint">Click a part to change it, drag to move. R rotates, ⌫ deletes.</span>
       </div>
       <div class="error" id="errorBox" role="alert" hidden><span class="err-ic" aria-hidden="true"></span><span class="err-body"><b class="err-h"></b><span class="err-text"></span><span class="err-help" hidden></span></span><span class="err-acts"><button class="btn small" id="errSettings" type="button" hidden>Open settings</button><button class="btn small" id="errRetry">Try again</button></span></div>

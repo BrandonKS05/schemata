@@ -784,5 +784,21 @@
 
   function exportGeometry(circuit) { return render(circuit, { exportGeometry: true }).geometry; }
 
-  global.Schematic = { render: render, renderResistorBands: renderResistorBands, PINS: PINS, exportGeometry: exportGeometry, canonType: canonType, splitType: splitType, splitEnd: splitEnd, endSplitter: endSplitter };
+  // The pins the editor's pin picker offers for a part (#345), read-only: a drawn part's own pins; a box (a part with no
+  // symbol here) 1 and 2, then every other name its wires use, in the order first used, which is the box's own pin order
+  // (#328). The editor passes its wires plus a wire to a name being added, so a new pin is offered before it is wired.
+  function pickerPins(comp, wires) {
+    var type = canonType(comp && comp.type);
+    if (has(PINS, type) && type !== 'other') return Object.keys(PINS[type]);
+    var id = String(comp && comp.id != null ? comp.id : ''), split = endSplitter(comp ? [comp] : []), names = ['1', '2'];
+    (Array.isArray(wires) ? wires : []).forEach(function (w) {
+      [w && w.from, w && w.to].forEach(function (ref) {
+        var e = split(ref);
+        if (e && e.known && e.id === id && e.pin && names.indexOf(e.pin) < 0) names.push(e.pin);
+      });
+    });
+    return names;
+  }
+
+  global.Schematic = { render: render, renderResistorBands: renderResistorBands, PINS: PINS, exportGeometry: exportGeometry, canonType: canonType, splitType: splitType, splitEnd: splitEnd, endSplitter: endSplitter, pickerPins: pickerPins, boxPins: boxPins };
 })(typeof window !== 'undefined' ? window : globalThis);

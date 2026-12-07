@@ -42,7 +42,8 @@ test('judge: a check that never ran (missing, held for approval, or never given 
     listed: 3,
   });
   assert.equal(j.checks, 'unrun');
-  assert.deepEqual(j.kick.sort(), ['latex-export.yml', 'ngspice.yml', 'screenshots.yml']);   // + Screenshots for public/ (#380)
+  // + Screenshots for public/ (#380), + App build, whose launch check runs the page (#397)
+  assert.deepEqual(j.kick.sort(), ['app-build.yml', 'latex-export.yml', 'ngspice.yml', 'screenshots.yml']);
   const none = judge({ files: ['README.md'], runs: [], listed: 0 });
   assert.equal(none.checks, 'unrun');
   assert.deepEqual(none.kick, ['tests.yml']);

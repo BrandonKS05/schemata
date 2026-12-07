@@ -951,3 +951,14 @@ main.phase-trace .phase-badge, main.phase-trace .vf-zoom { display: none !import
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; }
 }
+
+/* ---- phone width: the live camera rail by finger (#460). The zoom bar keeps its compact look: each button gets a transparent 48 x 48 hit area
+   (::after, as the topbar buttons do), the range is 48px tall without moving the bar, and the round shutter's hit area is its square, not its circle.
+   Nothing here applies above 600px. */
+@media (max-width: 600px) {
+  .vf-zoom button { position: relative; }
+  .vf-zoom button::after { content: ''; position: absolute; left: 50%; top: 50%; width: max(100%, 48px); height: max(100%, 48px); transform: translate(-50%, -50%); }
+  .vf-zoom input[type=range] { height: 48px; margin: -12px 0; }
+  .shutter { position: relative; }
+  .shutter::after { content: ''; position: absolute; inset: -3px; border-radius: 0; }
+}

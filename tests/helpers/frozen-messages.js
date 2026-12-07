@@ -39,7 +39,7 @@ async function openPage(browser, srv, vp, scheme, mode, { query = '', recent = n
   await ctx.route('**/api/**', async (route) => {
     const body = JSON.parse(route.request().postData() || '{}');
     if (body.want === 'chat') return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ reply: 'A canned reply.', changed: false, result: null }) });
-    st.calls++;
+    if (body.want !== 'describe') st.calls++;   // only reads count: a chat question or the description that follows a good read is not a retry
     if (st.mode === 'hang') return new Promise(() => {});   // a read that never answers: nothing finishes while the test looks
     if (st.mode === 'fail') return route.fulfill({ status: 500, contentType: 'application/json', body: JSON.stringify({ error: 'The server could not read this circuit (canned).', code: 'server_error' }) });
     // /api/analyze is read only as an ndjson stream (readStream in public/app.js): one JSON event per line, ending with {"type":"done","result":{...}}

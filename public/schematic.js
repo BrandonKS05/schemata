@@ -670,6 +670,14 @@
       list.forEach(function (c) {
         if (c.type !== 'other' || !c.boxPins) return;
         var names = Object.keys(c.boxPins).filter(function (n) { return n !== '1' && n !== '2'; });
+        // each pin on an edge bends out at its own height (review of #387): the outermost lowest, 0.4 apart from 1.6 up, so
+        // the bends of pins further out pass under those nearer the middle and no two stubs share a segment
+        var level = Object.create(null);
+        [-1, 1].forEach(function (side) {
+          names.filter(function (n) { return (c.boxPins[n].y < 0 ? -1 : 1) === side; })
+            .sort(function (a, b) { return Math.abs(c.boxPins[b].x) - Math.abs(c.boxPins[a].x) || c.boxPins[a].x - c.boxPins[b].x; })
+            .forEach(function (n, k, row) { level[n] = 1.6 + k * Math.min(0.4, 4 / Math.max(1, row.length - 1)); });
+        });
         names.forEach(function (n) {
           // the LaTeX box is circuitikz's generic bipole, about 6.2 x 2.3 units whatever the pins (#379, #386): an edge node
           // sits on its edge, squeezed in to 3 from the centre in pin order, and its stub bends out to the pin as drawn
@@ -678,7 +686,7 @@
           var edge = at(q.x * squeeze, sy * 1.15);
           extraAt[c.id + '.' + n] = list.length + boxExtra.length;
           boxExtra.push({ x: edge.x, y: edge.y, pin: at(q.x, q.y),
-            bends: squeeze < 1 && Math.abs(q.x * squeeze - q.x) > 1e-9 ? [at(q.x * squeeze, sy * 4), at(q.x, sy * 4)] : [] });
+            bends: squeeze < 1 && Math.abs(q.x * squeeze - q.x) > 1e-9 ? [at(q.x * squeeze, sy * level[n]), at(q.x, sy * level[n])] : [] });
         });
         if (names.length) boxNotes.push(c.id + ': pin' + (names.length > 1 ? 's ' : ' ') + names.join(', ') + ' drawn as wires to the edge of its box (not exported exactly)');
       });

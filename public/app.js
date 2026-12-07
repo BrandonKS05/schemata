@@ -81,7 +81,7 @@
   function bindEls() {
     ['frame', 'overlay', 'viewfinder', 'tags', 'cameraMsg', 'cameraMsgText', 'openDeskBtn', 'restartBtn', 'privacyBtn', 'dbg', 'dbgStat', 'dbgGrid', 'dbgForget', 'dbgDefaults', 'setup', 'setupCard', 'setupOutline', 'setupPoly', 'setupHint', 'setupBar', 'setupScore', 'setupUse', 'setupSkip', 'setupFlow', 'sfTitle', 'sfSkip', 'sfScan', 'sfScanStatus', 'sfScanCanvas', 'sfScanHud', 'sfPrompt', 'sfArrow', 'sfRing', 'sfLines', 'sfScanBar', 'sfScanFill', 'sfAlign', 'sfAngle', 'sfHint', 'sfMeter', 'sfMeterFill', 'sfChecks', 'sfBadge', 'sfScene', 'sfHud', 'sfMorph', 'sfStart', 'sfAnyway', 'homeBtn', 'phaseBadge', 'readCard', 'rcTitle', 'rcTime', 'rcSteps', 'rcThink', 'rcList', 'rcMini', 'rcFoot', 'fly', 'liveHint', 'liveHintText', 'liveHintBtn', 'setupBtn', 'hudStatus', 'hudMode', 'hudBar', 'hudInfo', 'hudStats', 'hudLog', 'zoomBar', 'zoomRange', 'zoomLabel', 'zoomReset',
       'settingsBtn', 'liveControls', 'frozenControls', 'shutterBtn', 'retakeBtn',
-      'resultCard', 'barTools', 'rail', 'instruments', 'descBox', 'camChip', 'camChipImg', 'camChipState', 'camState', 'camWhy', 'title', 'meta', 'titleBlock', 'tbParts', 'tbWires', 'tbRead', 'clearBtn', 'undoBtn', 'pngBtn', 'svgBtn', 'pdfBtn', 'steadyMark', 'recentBtn', 'recentStartBtn', 'recentDialog', 'recentClose', 'recentList', 'recentEmpty', 'latexBtn', 'latexDialog', 'latexClose', 'latexAnnotations', 'latexCode', 'latexWarnings', 'latexStatus', 'latexCopy', 'simBtn', 'spiceBtn', 'simPanel', 'simControls', 'simError', 'simWarn', 'simTable', 'simAssumeBox', 'simAssume', 'editbar', 'addType', 'addBtn', 'newPin', 'newPinPart', 'newPinName', 'paper', 'errorBox', 'errRetry',
+      'resultCard', 'barTools', 'rail', 'instruments', 'descBox', 'camChip', 'camChipImg', 'camChipState', 'camState', 'camWhy', 'title', 'meta', 'titleBlock', 'tbParts', 'tbWires', 'tbRead', 'clearBtn', 'undoBtn', 'pngBtn', 'svgBtn', 'pdfBtn', 'steadyMark', 'recentBtn', 'recentStartBtn', 'webStart', 'sampleBtn', 'recentDrawingsBtn', 'recentDialog', 'recentClose', 'recentList', 'recentEmpty', 'latexBtn', 'latexDialog', 'latexClose', 'latexAnnotations', 'latexCode', 'latexWarnings', 'latexStatus', 'latexCopy', 'simBtn', 'spiceBtn', 'simPanel', 'simControls', 'simError', 'simWarn', 'simTable', 'simAssumeBox', 'simAssume', 'editbar', 'addType', 'addBtn', 'newPin', 'newPinPart', 'newPinName', 'paper', 'errorBox', 'errRetry',
       'statusLine', 'stMark', 'stAge', 'stKeyLive', 'inspector', 'inspHint', 'inspComp', 'inspWire', 'popRef', 'popKind', 'popRead', 'readV', 'readI', 'readP', 'simVmin', 'simVmax', 'popType', 'popId', 'popValue', 'popRole', 'popRotate', 'popDelete', 'wireLabel', 'wireDelete',
       'chat', 'chatLog', 'askbar', 'askInput', 'askBtn', 'askReason', 'problems', 'toast', 'inspLabel', 'popText', 'popSize', 'labelDelete', 'descBox', 'descText', 'descRefresh', 'descInPng', 'descQa', 'descQ', 'descA'].forEach(function (id) { els[id] = document.getElementById(id); });
   }
@@ -198,6 +198,7 @@
   }
   var framePending = false;
   function takeFrame(source) {
+    if (noCameraMode) { noCameraMode = false; renderWebStart(); }   // a picture after all (a camera, or a test's frames): the viewfinder is back (#435)
     if (state.frozen || state.hold || framePending) return;   // hold: the picture of a first read stays put while it is read and traced
     framePending = true;
     return createImageBitmap(source).then(function (bmp) {
@@ -243,9 +244,27 @@
     cameraMessage('Opening the Desk View app…');
     dv.open().then(function (r) { if (!r || !r.ok) cameraMessage(NO_DESK, 'open'); });
   }
+  // The web start (#435): with no camera, the empty start is one line of text and a way in (the sample drawing, and
+  // Recent when it has drawings), not a black viewfinder with a zoom bar and a shutter that cannot work.
+  var noCameraMode = false, WEB_START_FOCUSED = false;   // not NO_CAMERA: that is the camera-permission sentence (line 21)
+  function renderWebStart() {
+    var on = noCameraMode && PHASE.now === 'scan' && !state.circuit;
+    els.rail.classList.toggle('no-camera', noCameraMode);
+    els.webStart.hidden = !on;
+    els.recentDrawingsBtn.hidden = !recentList().length;
+    if (on && !WEB_START_FOCUSED && (!document.activeElement || document.activeElement === document.body)) { WEB_START_FOCUSED = true; els.sampleBtn.focus(); }
+  }
+  function openSample() {
+    fetch('sample.json').then(function (r) { return r.json(); }).then(function (j) {
+      openRecent({ id: null, title: j.title || 'Sample', at: Date.now(), circuit: j.circuit, notes: null });
+      // an untouched sample is not kept in Recent; once it is edited it is saved as a new drawing (Recent.unchanged)
+      state.drawId = null; state.reopened = false; state.forkFrom = JSON.stringify(state.circuit);
+      renderWebStart();
+    }).catch(function () { toast('Could not open the sample drawing', 'bad'); });
+  }
   function startDesk() {
     var dv = deskView();
-    if (!dv) { cameraMessage('Desk View only works in the Schemata desktop app.'); return Promise.resolve(); }
+    if (!dv) { cameraMessage('Desk View only works in the Schemata desktop app.'); noCameraMode = true; renderWebStart(); return Promise.resolve(); }
     if (!deskHooked) {
       deskHooked = true;
       els.openDeskBtn.addEventListener('click', openDeskViewApp);
@@ -2006,7 +2025,7 @@
     els.recentStartBtn.hidden = p !== 'scan';   // the result panel's Recent takes over once it shows
     els.barTools.hidden = p === 'scan';   // the command bar's tools belong to the result: hidden with it (#314)
     m.classList.add('phased'); m.classList.toggle('phase-scan', p === 'scan'); m.classList.toggle('phase-locked', p === 'locked'); m.classList.toggle('phase-trace', p === 'trace');
-    renderBadge(); renderCam();
+    renderBadge(); renderCam(); renderWebStart();
     var t0 = performance.now();   // the picture, the reticles and the setup outline follow the panels as they resize
     (function follow() { positionTags(); if (SETUP.open) renderSetup(CAM.status); if (performance.now() - t0 < 800) requestAnimationFrame(follow); })();
   }
@@ -3015,6 +3034,8 @@
     els.recentDialog.addEventListener('close', function () { returnFocus(els.recentDialog); });
     els.recentBtn.addEventListener('click', showRecent);
     els.recentStartBtn.addEventListener('click', showRecent);   // the first screen's way to Recent: the panel's own button is hidden there (#221)
+    els.recentDrawingsBtn.addEventListener('click', showRecent);   // the web start's (#435)
+    els.sampleBtn.addEventListener('click', openSample);
     els.recentClose.addEventListener('click', function () { els.recentDialog.close(); });
     window.addEventListener('beforeunload', function () { clearTimeout(recentTimer); saveRecent(); });
   }

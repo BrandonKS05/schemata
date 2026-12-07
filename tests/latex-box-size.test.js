@@ -7,8 +7,8 @@
 //    `(x0,y0) rectangle (x1,y1)` whose width and height are the screen box size x 0.18 cm per unit (within 0.01), at rotation 0 and 90; its
 //    value label sits where the screen puts it relative to the box (label offset from the centre x 0.18, y flipped; within 0.02 cm); the id sits
 //    inside the rectangle near its centre; and no `generic` bipole is drawn for the part.
-//    Mapping used (checked on main's output): x_tex = 1.8 + 0.18 (x - cx0), y_tex = 7.2 - 0.18 (y - cy0) for a circuit whose first part is at
-//    (cx0, cy0) = (60, 60), as here. A box's drawn rectangle is expected to be centred on the box.
+//    TeX coordinates: x_tex = 0.18 (x - ox), y_tex = 0.18 (oy - y), where the origin (ox, oy) is what the exporter uses: the minimum x and
+//    the maximum y over all component centres and wire points of the geometry (see texOrigin below). A box's drawn rectangle is centred on the box.
 // 3. Guards: the LaTeX of the sample circuit, every non-box part type at four rotations, and a small series circuit is byte-for-byte what main
 //    gives today (sha256 of the code, first 16 hex digits, snapshot taken on main 3453ff7). Boxes are not in the guard: every box part changes.
 'use strict';
@@ -33,6 +33,11 @@ const c = (id, type, x, y, rotation = 0, value = '') => ({ id, type, x, y, rotat
 const w = (from, to) => ({ from, to, via: [] });
 const names = (n) => ['1', '2'].concat(Array.from({ length: n - 2 }, (_, i) => 'p' + (i + 1)));
 const box = (n, rotation = 0) => ({ components: [c('U1', 'ic', CX, CY, rotation, 'ne555'), c('Z1', 'resistor', 400, 400, 0, '1k')], wires: names(n).map((k) => w('U1.' + k, 'Z1.1')) });
+// the exporter's origin (ocaml/latex.ml `origin`): min x and max y over every component centre and wire point in the geometry
+function texOrigin(g) {
+  const pts = g.components.map((p) => ({ x: p.x, y: p.y })).concat(g.wires.flatMap((wr) => wr.points));
+  return { x: Math.min(...pts.map((p) => p.x)), y: Math.max(...pts.map((p) => p.y)) };
+}
 const local = (x, y, rotation) => ({ 0: { x, y }, 90: { x: y, y: -x }, 180: { x: -x, y: -y }, 270: { x: -y, y: x } }[rotation]);
 
 function screen(n, rotation) {
@@ -76,8 +81,8 @@ for (const rotation of [0, 90]) {
     const sw = (rotation % 180 ? s.box.h : s.box.w) * K, sh = (rotation % 180 ? s.box.w : s.box.h) * K;
     assert.ok(Math.abs(rc.w - sw) <= 0.01 && Math.abs(rc.h - sh) <= 0.01, `rectangle ${rc.w} x ${rc.h} cm, the screen box is ${sw} x ${sh}`);
     assert.ok(!/generic/.test(code), 'no generic bipole for the box');
-    const toTex = (x, y) => ({ x: 1.8 + K * (x - CX), y: 7.2 - K * (y - CY) });
-    assert.ok(Math.abs(rc.cx - 1.8) < 0.02 && Math.abs(rc.cy - 7.2) < 0.02, `centred on the part: ${rc.cx},${rc.cy}`);
+    const o = texOrigin(s.g), toTex = (x, y) => ({ x: K * (x - o.x), y: K * (o.y - y) }), centre = toTex(CX, CY);
+    assert.ok(Math.abs(rc.cx - centre.x) < 0.02 && Math.abs(rc.cy - centre.y) < 0.02, `centred on the part: ${rc.cx},${rc.cy}, expected ${centre.x},${centre.y}`);
     const lab = s.g.components[0].labels.find((l) => l.text === 'ne555'), want = toTex(lab.x, lab.y), got = nodeAt(code, 'ne555');
     assert.ok(Math.abs(got.x - want.x) <= 0.02 && Math.abs(got.y - want.y) <= 0.02, `value label at ${got.x},${got.y}, the screen puts it at ${want.x},${want.y}`);
     const id = nodeAt(code, 'U1');

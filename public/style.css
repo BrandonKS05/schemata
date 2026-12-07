@@ -699,7 +699,7 @@ main.phase-scan .viewfinder.sflow-open { height: auto; min-height: 0; }   /* the
   background: radial-gradient(ellipse 70% 70% at 50% 45%, #10232A, #070C0F); }
 .sflow[hidden] { display: none; }
 .sflow { isolation: isolate; }
-.sflow-title:focus, .sflow-title:focus-visible { outline: none; }   /* focus lands here on open (tabindex -1, not a Tab stop) */
+.sflow-title:focus, .sflow-title:focus-visible { outline: none; box-shadow: none; }   /* focus lands here on open (tabindex -1, not a Tab stop); the global :focus-visible ring is a box-shadow (#434) */
 /* Room Scan (#150): the picture, darkened, under the mesh; the HUD at the left edge, the status lines at the bottom */
 .sflow[data-phase="morph"] .sflow-panel { visibility: hidden; }   /* its checks start with Desk Alignment: no placeholders meanwhile */
 .viewfinder .sflow-morph-canvas { position: absolute; inset: 0; z-index: -1; display: block; width: 100%; height: 100%; pointer-events: none; }

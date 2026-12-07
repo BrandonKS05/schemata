@@ -11,8 +11,9 @@
 // Not counted: the drawing's own parts inside #paper (they scale with the drawing, and are not page controls), hidden controls, closed dialogs.
 // The chat state is the ask bar with a conversation in the log: a real answer needs a photo, so the log is filled through ChatLog.render.
 //
-// Above 600px nothing changes: the robust check is a fixture of main's sizes at 1024 and 1440 (below), taken on main ba3b4e0 in the simulating state, compared to
-// within 1.5 px: rules that only apply under max-width:600px leave them alone; a rule that grows a control at every width fails it.
+// Above 600px nothing changes: at 1024 and 1440, in the simulating state, every element's box is measured as the page is and again with every
+// max-width: 600px rule deleted from the stylesheets (same run, so the same fonts): they must match within 0.5 px. Rules leaked outside the query change both
+// alike, so main's sizes (below, taken on main ba3b4e0) still stand guard: heights within 0.5 px, widths within 4% or 2 px, which a font set cannot move.
 const assert = require('node:assert/strict');
 const { test } = require('node:test');
 const { spawn } = require('node:child_process');
@@ -121,15 +122,35 @@ function wideSuite() {
       assert.ok(ok, 'the dev server answers on port ' + port);
       for (const width of [1024, 1440]) {
         const a = await openApp(browser, port, { width, height: 900 }, { sim: true });
+        const measureAll = `(() => [...document.querySelectorAll('body *')].filter((e) => e.getClientRects().length).map((e) => { const r = e.getBoundingClientRect(); return [(e.id ? '#' + e.id : e.tagName.toLowerCase() + '.' + String(e.getAttribute('class') || '').replace(/\\s+/g, '.')), r.left, r.top, r.width, r.height]; }))()`;
         const got = await a.p.evaluate((fx) => {
           const out = {};
           for (const key of Object.keys(fx)) { const e = key[0] === '.' ? document.querySelector('#simTable ' + key) : document.getElementById(key); if (e && e.offsetParent !== null) { const r = e.getBoundingClientRect(); out[key] = [Math.round(r.width * 10) / 10, Math.round(r.height * 10) / 10]; } }
           return out;
         }, MAIN_SIZES[width]);
+        // same run, same fonts: every element's box with the page as it is, then with every max-width: 600px rule taken out of the stylesheets
+        const before = await a.p.evaluate(measureAll);
+        const removed = await a.p.evaluate(() => {
+          let n = 0;
+          const strip = (rules) => { for (let i = rules.length - 1; i >= 0; i--) { const r = rules[i]; if (r.type === 4 && /max-width:\s*600px/.test(r.conditionText || (r.media && r.media.mediaText) || '')) { r.parentRule ? r.parentRule.deleteRule(i) : null; n++; } else if (r.cssRules && r.type !== 4) strip(r.cssRules); } };
+          for (const sh of document.styleSheets) { let rules; try { rules = sh.cssRules; } catch (e) { continue; } for (let i = rules.length - 1; i >= 0; i--) { const r = rules[i]; if (r.type === 4 && /max-width:\s*600px/.test(r.conditionText || r.media.mediaText)) { sh.deleteRule(i); n++; } else if (r.cssRules) strip(r.cssRules); } }
+          return n;
+        });
+        await wait(200);
+        const after = await a.p.evaluate(measureAll);
         await a.ctx.close();
+        assert.ok(removed >= 1, `${width}: the page has max-width: 600px rules to take out (found ${removed})`);
+        assert.equal(after.length, before.length, `${width}: the same elements are on screen with the phone rules removed`);
+        for (let i = 0; i < before.length; i++) {
+          const d = [1, 2, 3, 4].map((k) => Math.abs(before[i][k] - after[i][k]));
+          assert.ok(Math.max(...d) <= 0.5, `${width}: ${before[i][0]} is ${before[i].slice(1).map((x) => Math.round(x * 10) / 10)} as is and ${after[i].slice(1).map((x) => Math.round(x * 10) / 10)} without the phone rules`);
+        }
+        // a rule that leaked outside the query changes both pages alike, so main's sizes still stand guard: heights to 0.5 px (fonts do not change them),
+        // widths to 4% or 2 px (a font set differs by about 2%; a grown control by 15% or more)
         for (const [key, [w, h]] of Object.entries(MAIN_SIZES[width])) {
           assert.ok(got[key], `${width}: ${key} is on screen`);
-          assert.ok(Math.abs(got[key][0] - w) <= 1.5 && Math.abs(got[key][1] - h) <= 1.5, `${width}: ${key} is ${got[key]} px, main gives ${w}x${h}`);
+          assert.ok(Math.abs(got[key][1] - h) <= 0.5, `${width}: ${key} is ${got[key][1]} px high, main gives ${h}`);
+          assert.ok(Math.abs(got[key][0] - w) <= Math.max(2, w * 0.04), `${width}: ${key} is ${got[key][0]} px wide, main gives ${w}`);
         }
       }
     } finally { srv.kill(); }

@@ -198,7 +198,7 @@
   }
   var framePending = false;
   function takeFrame(source) {
-    if (NO_CAMERA) { NO_CAMERA = false; renderWebStart(); }   // a picture after all (a camera, or a test's frames): the viewfinder is back (#435)
+    if (noCameraMode) { noCameraMode = false; renderWebStart(); }   // a picture after all (a camera, or a test's frames): the viewfinder is back (#435)
     if (state.frozen || state.hold || framePending) return;   // hold: the picture of a first read stays put while it is read and traced
     framePending = true;
     return createImageBitmap(source).then(function (bmp) {
@@ -246,10 +246,10 @@
   }
   // The web start (#435): with no camera, the empty start is one line of text and a way in (the sample drawing, and
   // Recent when it has drawings), not a black viewfinder with a zoom bar and a shutter that cannot work.
-  var NO_CAMERA = false, WEB_START_FOCUSED = false;
+  var noCameraMode = false, WEB_START_FOCUSED = false;   // not NO_CAMERA: that is the camera-permission sentence (line 21)
   function renderWebStart() {
-    var on = NO_CAMERA && PHASE.now === 'scan' && !state.circuit;
-    els.rail.classList.toggle('no-camera', NO_CAMERA);
+    var on = noCameraMode && PHASE.now === 'scan' && !state.circuit;
+    els.rail.classList.toggle('no-camera', noCameraMode);
     els.webStart.hidden = !on;
     els.recentDrawingsBtn.hidden = !recentList().length;
     if (on && !WEB_START_FOCUSED && (!document.activeElement || document.activeElement === document.body)) { WEB_START_FOCUSED = true; els.sampleBtn.focus(); }
@@ -264,7 +264,7 @@
   }
   function startDesk() {
     var dv = deskView();
-    if (!dv) { cameraMessage('Desk View only works in the Schemata desktop app.'); NO_CAMERA = true; renderWebStart(); return Promise.resolve(); }
+    if (!dv) { cameraMessage('Desk View only works in the Schemata desktop app.'); noCameraMode = true; renderWebStart(); return Promise.resolve(); }
     if (!deskHooked) {
       deskHooked = true;
       els.openDeskBtn.addEventListener('click', openDeskViewApp);
@@ -3025,9 +3025,9 @@
     function showRecent() { rememberOpener(els.recentDialog); saveRecent(); renderRecent(); els.recentDialog.showModal(); }
     els.recentDialog.addEventListener('close', function () { returnFocus(els.recentDialog); });
     els.recentBtn.addEventListener('click', showRecent);
-    els.recentStartBtn.addEventListener('click', showRecent);
+    els.recentStartBtn.addEventListener('click', showRecent);   // the first screen's way to Recent: the panel's own button is hidden there (#221)
     els.recentDrawingsBtn.addEventListener('click', showRecent);   // the web start's (#435)
-    els.sampleBtn.addEventListener('click', openSample);   // the first screen's way to Recent: the panel's own button is hidden there (#221)
+    els.sampleBtn.addEventListener('click', openSample);
     els.recentClose.addEventListener('click', function () { els.recentDialog.close(); });
     window.addEventListener('beforeunload', function () { clearTimeout(recentTimer); saveRecent(); });
   }

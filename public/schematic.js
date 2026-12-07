@@ -431,6 +431,17 @@
     if (dropped) parts.push('dropped ' + dropped + ' wire bend point' + (dropped > 1 ? 's' : '') + ' far outside the page');
     return { components: comps, labels: labels, wires: wires, moved: moved.map(function (m) { return { id: name(m), from: m.from, to: m.to }; }), note: parts.join('; ') };
   }
+  // pullIn's result told to the person, the same for a scan (normalize) and a reopened drawing (app.js openRecent): each
+  // moved part gets a "check" note with where it was and where it went, and the summary comes back as one sentence
+  function markPulled(pulled) {
+    (pulled.moved || []).forEach(function (m) {
+      var c = (pulled.components || []).filter(function (x) { return x && String(x.id) === m.id; })[0];
+      if (!c) return;
+      var note = 'position (' + m.from.x + ', ' + m.from.y + ') was far outside the page; moved to (' + m.to.x + ', ' + m.to.y + ')';
+      c.unclear = (typeof c.unclear === 'string' && c.unclear ? c.unclear + '; ' : '') + note;
+    });
+    return pulled.note ? pulled.note[0].toUpperCase() + pulled.note.slice(1) : '';
+  }
 
   // A wire with an end on a box part (#363). The plain route could leave a top pin sideways or run straight through
   // the box to a target on the far side. Here each box end first goes straight out of its pin for two units, and the
@@ -829,5 +840,5 @@
 
   function exportGeometry(circuit) { return render(circuit, { exportGeometry: true }).geometry; }
 
-  global.Schematic = { render: render, renderResistorBands: renderResistorBands, PINS: PINS, exportGeometry: exportGeometry, pullIn: pullIn, EDIT_BOUNDS: EDIT_BOUNDS, canonType: canonType, splitEnd: splitEnd, endSplitter: endSplitter };
+  global.Schematic = { render: render, renderResistorBands: renderResistorBands, PINS: PINS, exportGeometry: exportGeometry, pullIn: pullIn, markPulled: markPulled, EDIT_BOUNDS: EDIT_BOUNDS, canonType: canonType, splitEnd: splitEnd, endSplitter: endSplitter };
 })(typeof window !== 'undefined' ? window : globalThis);

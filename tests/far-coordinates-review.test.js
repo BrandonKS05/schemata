@@ -70,3 +70,45 @@ test('a far wire bend point is dropped and a far net label pulled in, both said'
   assert.ok(d.width < 5000, 'width ' + d.width);
   assert.ok(d.problems.some((p) => /bend point/.test(p) && /VCC/.test(p)), JSON.stringify(d.problems));
 });
+
+// Round 3: a drawing reopened from the Recent list is pulled in the way a scan is. It gets the "check" note and the
+// problems line, and the moved positions are saved back, so a second open moves nothing and says nothing. This runs
+// app.js's own openRecent, recentList, recentWrite and problems line (extracted from the source) on a fake
+// localStorage, headless.
+test('reopening a saved far-out drawing notes the move once and saves it; a second open says nothing (review of #375)', () => {
+  const vm = require('node:vm'), fs = require('node:fs'), path = require('node:path');
+  require('../public/recent');
+  require('../public/scanmath');
+  const app = fs.readFileSync(path.join(__dirname, '../public/app.js'), 'utf8');
+  const grab = (re) => { const m = re.exec(app); assert.ok(m, 'app.js has ' + re); return m[0]; };
+  const src = [grab(/function copy\(o\) \{[^\n]*\}/), grab(/function recentList\(\) \{[^\n]*\}/), grab(/function recentWrite\(list\) \{[^\n]*\}/),
+    grab(/function openRecent\(item\) \{[\s\S]*?\n  \}(?=\n  function renderRecent)/), 'function problemsNow(d) { ' + grab(/var problems = \(d \? d\.problems[^\n]*/) + ' return problems; }'].join('\n');
+  const store = new Map(), noop = () => {};
+  const els = new Proxy({}, { get: (t, k) => (t[k] = t[k] || { hidden: false, innerHTML: '', close: noop, replaceChildren: noop }) });
+  const ctx = {
+    Schematic: globalThis.Schematic, ScanMath: globalThis.ScanMath, Recent: globalThis.Recent, JSON,
+    localStorage: { getItem: (k) => (store.has(k) ? store.get(k) : null), setItem: (k, v) => store.set(k, String(v)), removeItem: (k) => store.delete(k) },
+    state: {}, CAM: {}, LV: {}, PHASE: { now: 'locked' }, els,
+  };
+  for (const f of ['saveRecent', 'retake', 'renderChat', 'clearDesc', 'histReset', 'liveStop', 'setEditable', 'setChip', 'renderPaper', 'renderMeta', 'renderDesc', 'renderHud', 'setPhase', 'renderCam', 'toast']) ctx[f] = noop;
+  vm.createContext(ctx);
+  vm.runInContext(src, ctx);
+  const saved = { id: 'd1', title: 'Old drawing', at: 1000, circuit: { components: [R('R1', 20, 20), R('R2', -1e9, 20)], wires: [{ from: 'R1.2', to: 'R2.1' }], labels: [] } };
+  globalThis.Recent.write(ctx.localStorage, [saved]);
+
+  vm.runInContext('openRecent(recentList()[0])', ctx);
+  const r2 = ctx.state.circuit.components.find((c) => c.id === 'R2');
+  assert.ok(r2.x >= 4 && r2.x <= 300, 'R2 pulled in: ' + r2.x);
+  assert.match(r2.unclear, /far outside the page; moved to/, 'the moved part is marked to check');
+  const line = vm.runInContext('problemsNow({ problems: [] })', ctx);
+  assert.equal(line.length, 1); assert.match(line[0], /^Moved R2 next to the rest of the drawing/);
+  const stored = globalThis.Recent.read(ctx.localStorage);
+  assert.equal(stored.length, 1); assert.equal(stored[0].at, 1000, 'saved back in place, not moved to the top as new');
+  assert.deepEqual([stored[0].circuit.components[1].x, stored[0].circuit.components[1].y], [r2.x, r2.y], 'the pulled-in positions are saved');
+
+  vm.runInContext('openRecent(recentList()[0])', ctx);
+  const again = ctx.state.circuit.components.find((c) => c.id === 'R2');
+  assert.deepEqual([again.x, again.y], [r2.x, r2.y], 'nothing moves on the second open');
+  assert.equal((again.unclear.match(/far outside the page/g) || []).length, 1, 'no second note: ' + again.unclear);
+  assert.equal(vm.runInContext('problemsNow({ problems: [] })', ctx).length, 0, 'no problems line on the second open');
+});

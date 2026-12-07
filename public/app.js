@@ -2789,7 +2789,7 @@
       markOpenPins(list, wiresIn);
     }
     state.title = r.title || state.title || 'Schematic';
-    state.original = { components: list, wires: wiresIn, labels: labelsIn };
+    state.original = { components: list, wires: wiresIn, labels: labelsIn }; state.pullNote = '';
     state.circuit = copy(state.original);
     state.sel = null; state.wiring = null;
     state.readAt = Date.now(); state.scans++;
@@ -2922,8 +2922,16 @@
     if (state.frozen) retake();   // the frozen photo belongs to the drawing being replaced
     if (CAM.stillWait) { clearTimeout(CAM.stillWait.timer); CAM.stillWait = null; }   // a freeze still waiting for its picture is called off
     // a drawing saved with far-out coordinates (before #357) is pulled in as a scan is, so a drag or nudge starts from sane numbers
-    var reopened = ScanMath.dropEmptyLabels(copy(item.circuit));
-    if (reopened) { var pulled = Schematic.pullIn(reopened, true); reopened = Object.assign({}, reopened, { components: pulled.components, wires: pulled.wires, labels: pulled.labels }); }
+    // It says so as a scan does (a "check" note on each moved part, and the problems line), and the pulled-in drawing is
+    // saved back in its place in the list, so the next open finds nothing to move and says nothing (review of #375)
+    var reopened = ScanMath.dropEmptyLabels(copy(item.circuit)), pullNote = '';
+    if (reopened) {
+      var pulled = Schematic.pullIn(reopened, true);
+      pullNote = Schematic.markPulled(pulled);
+      reopened = Object.assign({}, reopened, { components: pulled.components, wires: pulled.wires, labels: pulled.labels });
+      if (pullNote) recentWrite(recentList().map(function (x) { return x && x.id === item.id ? Object.assign({}, x, { circuit: copy(reopened) }) : x; }));
+    }
+    state.pullNote = pullNote;
     state.circuit = copy(reopened); state.original = copy(reopened); state.title = item.title; state.drawId = item.id; state.reopened = true;
     state.readCut = ''; state.sel = null; state.wiring = null; state.readAt = item.at; state.scans = 1; state.layout = null; state.src = {};
     state.chat = []; renderChat(); els.tags.innerHTML = ''; LV.scanned = null; clearDesc();
@@ -2979,7 +2987,7 @@
 
   function clearAll() {
     clearTimeout(recentTimer); saveRecent(); state.drawId = null; state.reopened = false;   // the drawing so far stays in Recent
-    state.readCut = ''; state.circuit = null; state.original = null; state.title = ''; state.sel = null; state.wiring = null; state.tags = null; state.scans = 0;
+    state.readCut = ''; state.circuit = null; state.original = null; state.pullNote = ''; state.title = ''; state.sel = null; state.wiring = null; state.tags = null; state.scans = 0;
     histReset();
     state.src = {}; state.layout = null; state.chat = []; renderChat();
     els.tags.innerHTML = '';
@@ -3384,7 +3392,7 @@
       });
     }
     if (REVEAL) revealApply();   // a redraw during the trace keeps showing only what the line has reached
-    var problems = d ? d.problems : [];
+    var problems = (d ? d.problems : []).concat(state.pullNote ? [state.pullNote] : []);
     renderSim(d, shown);
     els.problems.hidden = !problems.length || !!inc;   // half-arrived wires are not problems yet
     els.problems.textContent = problems.join(' · ');

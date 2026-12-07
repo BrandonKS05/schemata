@@ -4,6 +4,8 @@ name: Screenshots
 # local port (/api answered with canned replies, no network, no key) and takes every state at three sizes in light and
 # dark in headless Chromium (tests/helpers/browser.js). The PNGs and manifest.json are uploaded as the "screenshots"
 # artifact, kept 7 days. A page error in any state fails the job (the shots are uploaded anyway, to see it).
+# The set-up scenes are then taken again and compared (scripts/screenshots-repeat.js): a difference fails the job, and
+# the second capture is uploaded as "screenshots-again".
 # Read-only: it runs our own scripts after npm ci, with no token and no write permission.
 # Automerge waits for it on pull requests that touch these paths, wakes when it finishes, and dispatches it on a branch
 # whose checks never ran (#380).
@@ -13,6 +15,7 @@ on:
     paths:
       - 'public/**'
       - 'scripts/screenshots.js'
+      - 'scripts/screenshots-repeat.js'
       - 'tests/fixtures/desk-page.jpg'
   workflow_dispatch:   # Automerge starts it on a branch it updated (a GITHUB_TOKEN push starts nothing) and on main after a merge
 
@@ -54,10 +57,23 @@ jobs:
         env:
           SCHEMATA_BROWSER_REQUIRED: '1'   # a missing browser fails here rather than skipping
         run: node scripts/screenshots.js --out screenshots
+      # the set-up shots run on a fixed clock (#406): taken again, each must match the first (identical, or under 0.1%
+      # of pixels differing)
+      - name: Set-up shots taken again match
+        env:
+          SCHEMATA_BROWSER_REQUIRED: '1'
+        run: node scripts/screenshots-repeat.js --against screenshots --out screenshots-again
       - uses: actions/upload-artifact@v4
         if: ${{ !cancelled() }}
         with:
           name: screenshots
           path: screenshots
           if-no-files-found: error
+          retention-days: 7
+      - uses: actions/upload-artifact@v4
+        if: ${{ failure() }}
+        with:
+          name: screenshots-again
+          path: screenshots-again
+          if-no-files-found: ignore
           retention-days: 7

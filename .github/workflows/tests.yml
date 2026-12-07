@@ -4,6 +4,8 @@ name: Tests
 # need macOS (Vision, Core Image) and are skipped here with a message; run npm test on a Mac for those.
 # The browser tests (tests/helpers/browser.js) run here in one headless Chromium. The LaTeX exporter has its own job
 # (latex-export.yml).
+# npm test also writes test-report.json (the slowest 20 tests and every failure, scripts/test-report.js), uploaded as
+# the "test-report" artifact for 14 days (#408).
 
 on:
   push:
@@ -48,4 +50,13 @@ jobs:
       - name: npm test
         env:
           SCHEMATA_BROWSER_REQUIRED: '1'   # here a missing browser fails the browser tests rather than skipping them
+          SCHEMATA_TEST_REPORT: test-report.json   # the slowest 20 tests and every failure (#408)
         run: npm test
+      # the report, also when tests fail: what was slow, and what failed, for scripts/flaky.js and for whoever looks
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: test-report
+          path: test-report.json
+          if-no-files-found: warn
+          retention-days: 14

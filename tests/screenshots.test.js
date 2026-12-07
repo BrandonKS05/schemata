@@ -13,7 +13,8 @@ const shots = () => require(path.join(ROOT, 'scripts', 'screenshots.js'));
 
 test('the states, sizes and themes are the ones the issue lists (#373)', () => {
   const { STATES, SIZES, THEMES } = shots();
-  assert.deepEqual(STATES.map((s) => s.name), ['editing', 'simulate', 'inspector', 'camera', 'empty', 'error']);
+  assert.deepEqual(STATES.map((s) => s.name), ['editing', 'simulate', 'inspector', 'camera', 'empty', 'error',
+    'setup-scan', 'setup-morph', 'setup-align', 'setup-locked']);   // + the desk set-up flow (#398)
   assert.deepEqual(SIZES, [[1440, 900], [1024, 700], [390, 844]]);
   assert.deepEqual(THEMES, ['light', 'dark']);
   STATES.forEach((s) => assert.equal(typeof s.go, 'function', s.name));
@@ -23,11 +24,11 @@ test('every shot is named state-width-theme.png, once each (#373)', () => {
   const { plan, fileName } = shots();
   assert.equal(fileName('simulate', 390, 'dark'), 'simulate-390-dark.png');
   const p = plan();
-  assert.equal(p.length, 6 * 3 * 2);
+  assert.equal(p.length, 6 * 3 * 2 + 4 * 2 * 2);   // + the desk set-up scenes at 1440 and 1024 (#398)
   assert.equal(new Set(p.map((x) => x.file)).size, p.length, 'no two shots share a name');
   for (const x of p) {
     assert.equal(x.file, `${x.state}-${x.width}-${x.theme}.png`);
-    assert.match(x.file, /^(editing|simulate|inspector|camera|empty|error)-(1440|1024|390)-(light|dark)\.png$/);
+    assert.match(x.file, /^(editing|simulate|inspector|camera|empty|error|setup-scan|setup-morph|setup-align|setup-locked)-(1440|1024|390)-(light|dark)\.png$/);
   }
   assert.deepEqual(p.filter((x) => x.state === 'empty').map((x) => [x.width, x.height]), [[1440, 900], [1440, 900], [1024, 700], [1024, 700], [390, 844], [390, 844]]);
 });

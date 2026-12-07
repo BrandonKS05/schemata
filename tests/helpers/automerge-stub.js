@@ -1,7 +1,9 @@
 'use strict';
 // prs[n]: { labels, green (its Tests run passed), behind (commits behind main), files (default ['scripts/x.js']),
 //   runs (its head's workflow runs, [{ name, status, conclusion }]; default: one green Tests run when green, else none),
-//   compare (what its freshness compare answers: [stdout, exit code]; default: a comparison `behind` commits behind) }.
+//   compare (what its freshness compare answers: [stdout, exit code]; default: a comparison `behind` commits behind),
+//   status (what commits/<sha>/status answers for its head, as the API gives it: { state, total_count, statuses };
+//   default: pending with no statuses, which is what GitHub says of a commit with none) }.
 // Limits (#389): the step runs under STEP_TIMEOUT_MS, and every test that calls runStep passes STUB_TEST
 //   (test(name, STUB_TEST, fn)) instead of npm test's 60 s default: a loaded machine makes each stubbed call slow, and
 //   only a limit no real run comes near keeps these tests independent of load. `sleep` is stubbed, so nothing waits.
@@ -28,7 +30,7 @@ function stubSource(dir, prs, fail) {
   const pr = (n) => ({ number: n, state: 'open', draft: false, changed_files: 1,
     head: { sha: SHA[n], ref: 'issue-' + n, repo: { full_name: 'o/r' } }, labels: prs[n].labels.map((name) => ({ name })) });
   const conf = { SHA, PRS: Object.fromEntries(Object.keys(prs).map((n) => [n, { pr: pr(n), green: !!prs[n].green, behind: prs[n].behind || 0,
-    files: prs[n].files || ['scripts/x.js'], compare: prs[n].compare || null,
+    files: prs[n].files || ['scripts/x.js'], compare: prs[n].compare || null, status: prs[n].status || null,
     runs: (prs[n].runs || (prs[n].green ? [{ name: 'Tests', status: 'completed', conclusion: 'success' }] : [])).map((r, i) => ({ id: 70 + Number(n) * 10 + i, ...r })) }])),
     FAIL: fail.map((f) => ({ call: f.call.source, nth: f.nth || 1 })) };
   return `#!/usr/bin/env node
@@ -77,7 +79,8 @@ if (a[0] === 'api') {
     const n = shaPr(m[1]);
     out({ workflow_runs: n ? PRS[n].runs : [] });
   }
-  if (/^commits\\/.*\\/status$/.test(p)) out({ state: 'pending', total_count: 0 });
+  if ((m = /^commits\\/(\\w+)\\/status$/.exec(p)) && PRS[shaPr(m[1])] && PRS[shaPr(m[1])].status) out(PRS[shaPr(m[1])].status);
+  if (/^commits\\/.*\\/status$/.test(p)) out({ state: 'pending', total_count: 0, statuses: [] });
 }
 out('{}');
 `;

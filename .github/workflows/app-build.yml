@@ -14,11 +14,17 @@ on:
   pull_request:
     paths:
       - 'electron/**'
+      # what the app's window runs: the launch check below must see a change that breaks it (#397)
+      - 'public/**'
+      - 'lib/**'
+      - 'api/**'
       - 'package.json'
       - 'package-lock.json'
       - 'native/**'
       - 'build/**'
       - 'scripts/check-app-build.js'
+      - 'scripts/check-app-smoke.js'
+      - 'scripts/ci-launch-check.sh'
       - '.github/workflows/app-build.yml'
   workflow_dispatch:   # Automerge starts it on a branch it updated (its own pushes start no workflow) and on main after a merge
 
@@ -64,10 +70,22 @@ jobs:
           npx electron-builder --mac --dir --publish never -c.directories.output="$RUNNER_TEMP/app-build" 2>&1 | tee "$RUNNER_TEMP/builder.log"
       - name: Check the bundle
         run: node scripts/check-app-build.js "$RUNNER_TEMP/app-build"
+      # Start the built app hidden (#397): electron/smoke.js waits for the window's load and first paint, probes the
+      # main UI and the version the page was given, collects renderer errors, writes the result and quits (0, or 1 on a
+      # problem or after 60 s). No camera helper, network or keychain is used. A watchdog kills it after 90 s.
+      - name: Start the built app hidden (launch check)
+        run: |
+          app=$(find "$RUNNER_TEMP/app-build" -maxdepth 2 -name '*.app' -type d | head -1)
+          sh scripts/ci-launch-check.sh "$app" "$RUNNER_TEMP/smoke.json" "$RUNNER_TEMP/smoke.log"
+      - name: Check the launch check's result
+        run: node scripts/check-app-smoke.js "$RUNNER_TEMP/smoke.json"
       - uses: actions/upload-artifact@v4
         if: ${{ failure() }}
         with:
           name: builder-log
-          path: ${{ runner.temp }}/builder.log
+          path: |
+            ${{ runner.temp }}/builder.log
+            ${{ runner.temp }}/smoke.log
+            ${{ runner.temp }}/smoke.json
           if-no-files-found: ignore
           retention-days: 3

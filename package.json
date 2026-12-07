@@ -1,6 +1,6 @@
 {
   "name": "schemata",
-  "version": "1.2.0",
+  "version": "1.3.0",
   "private": true,
   "description": "Desktop app: point the camera at a circuit (paper sketch, breadboard, PCB, or a lone resistor) and get a clean schematic, a parts list and an analysis you can save.",
   "scripts": {

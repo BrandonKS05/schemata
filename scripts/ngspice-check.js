@@ -72,6 +72,14 @@ function namedCircuits() {
       wires: [w('V1.1', 'U1.inp'), w('V1.2', 'G1.1'), w('U1.inn', 'RG.1'), w('RG.2', 'G2.1'), w('U1.inn', 'RF.1'), w('RF.2', 'U1.out'),
         w('VP.1', 'U1.vp'), w('VN.1', 'U1.vn')],
     },
+    regulator7805: {   // 9 V through 47 ohm into a 7805 with a 1k load: 5 V out; in carries the load's 5 mA and 5 mA quiescent (#404)
+      components: [c('V1', 'battery', 10, 30, '9 V', 90), c('RS', 'resistor', 25, 10, '47'), c('U1', 'ic', 40, 30, '7805'), c('RL', 'resistor', 70, 30, '1k', 90), c('G', 'ground', 30, 56)],
+      wires: [w('V1.1', 'RS.1'), w('RS.2', 'U1.in'), w('U1.gnd', 'G.1'), w('U1.out', 'RL.1'), w('RL.2', 'G.1'), w('V1.2', 'G.1')],
+    },
+    regulator7905: {   // -12 V into a 7905 with a 470 ohm load: -5 V out (#404)
+      components: [c('V1', 'voltage_source', 10, 30, '-12 V', 90), c('U1', 'ic', 40, 30, '7905'), c('RL', 'resistor', 70, 30, '470', 90), c('G', 'ground', 30, 56)],
+      wires: [w('V1.1', 'U1.in'), w('V1.2', 'G.1'), w('U1.gnd', 'G.1'), w('U1.out', 'RL.1'), w('RL.2', 'G.1')],
+    },
   };
 }
 

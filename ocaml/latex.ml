@@ -174,9 +174,22 @@ let component_lines context circuit index (component : Circuit.component) =
   | Circuit.Supply_arrow ->
       ([ Printf.sprintf {|  \draw[->] %s -- %s;|} center (at 0. (-4.8)) ], false)
   | Circuit.Other ->
+      (* a rectangle the size of the screen box (#386): 5 units tall, as wide as pins 1 and 2 (2 units out from its
+         sides) say, and never under today's 8 *)
       let text, unicode = Latex_text.escape component.id in
+      let pin1 = Circuit.find_pin component "1" in
+      let half =
+        Float.max 4.
+          (Float.abs (pin1.x -. component.center.x)
+          +. Float.abs (pin1.y -. component.center.y)
+          -. 2.)
+      in
       ( [
-          bipole context component "generic";
+          path context [ pin1; offset component (-.half) 0. ];
+          path context
+            [ Circuit.find_pin component "2"; offset component half 0. ];
+          Printf.sprintf {|  \draw[fill=white] %s rectangle %s;|}
+            (at (-.half) (-2.5)) (at half 2.5);
           Printf.sprintf
             {|  \node[font=\scriptsize\bfseries,inner sep=0pt] at %s {%s};|}
             center text;

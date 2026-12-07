@@ -28794,36 +28794,99 @@ var LatexExport = (() => {
             case /* Other */
             30:
               const match$1 = Melange__Latex_text.$$escape(param$1.id);
+              const pin1 = Melange__Circuit.find_pin(param$1, "1");
+              const half = Stdlib__Float.max(4, Math.abs(pin1.x - param$1.center.x) + Math.abs(pin1.y - param$1.center.y) - 2);
               return [
                 {
-                  hd: bipole(context, param$1, "generic"),
-                  tl: {
-                    hd: Curry._2(Stdlib__Printf.sprintf({
-                      TAG: (
-                        /* Format */
+                  hd: path(context, {
+                    hd: pin1,
+                    tl: {
+                      hd: offset(param$1, -half, 0),
+                      tl: (
+                        /* [] */
                         0
-                      ),
-                      _0: {
+                      )
+                    }
+                  }),
+                  tl: {
+                    hd: path(context, {
+                      hd: Melange__Circuit.find_pin(param$1, "2"),
+                      tl: {
+                        hd: offset(param$1, half, 0),
+                        tl: (
+                          /* [] */
+                          0
+                        )
+                      }
+                    }),
+                    tl: {
+                      hd: Curry._2(Stdlib__Printf.sprintf({
                         TAG: (
-                          /* String_literal */
-                          11
+                          /* Format */
+                          0
                         ),
-                        _0: "  \\node[font=\\scriptsize\\bfseries,inner sep=0pt] at ",
-                        _1: {
+                        _0: {
                           TAG: (
-                            /* String */
-                            2
+                            /* String_literal */
+                            11
                           ),
-                          _0: (
-                            /* No_padding */
+                          _0: "  \\draw[fill=white] ",
+                          _1: {
+                            TAG: (
+                              /* String */
+                              2
+                            ),
+                            _0: (
+                              /* No_padding */
+                              0
+                            ),
+                            _1: {
+                              TAG: (
+                                /* String_literal */
+                                11
+                              ),
+                              _0: " rectangle ",
+                              _1: {
+                                TAG: (
+                                  /* String */
+                                  2
+                                ),
+                                _0: (
+                                  /* No_padding */
+                                  0
+                                ),
+                                _1: {
+                                  TAG: (
+                                    /* Char_literal */
+                                    12
+                                  ),
+                                  _0: (
+                                    /* ';' */
+                                    59
+                                  ),
+                                  _1: (
+                                    /* End_of_format */
+                                    0
+                                  )
+                                }
+                              }
+                            }
+                          }
+                        },
+                        _1: "  \\draw[fill=white] %s rectangle %s;"
+                      }), at(-half, -2.5), at(half, 2.5)),
+                      tl: {
+                        hd: Curry._2(Stdlib__Printf.sprintf({
+                          TAG: (
+                            /* Format */
                             0
                           ),
-                          _1: {
+                          _0: {
                             TAG: (
                               /* String_literal */
                               11
                             ),
-                            _0: " {",
+                            _0: "  \\node[font=\\scriptsize\\bfseries,inner sep=0pt] at ",
                             _1: {
                               TAG: (
                                 /* String */
@@ -28838,22 +28901,39 @@ var LatexExport = (() => {
                                   /* String_literal */
                                   11
                                 ),
-                                _0: "};",
-                                _1: (
-                                  /* End_of_format */
-                                  0
-                                )
+                                _0: " {",
+                                _1: {
+                                  TAG: (
+                                    /* String */
+                                    2
+                                  ),
+                                  _0: (
+                                    /* No_padding */
+                                    0
+                                  ),
+                                  _1: {
+                                    TAG: (
+                                      /* String_literal */
+                                      11
+                                    ),
+                                    _0: "};",
+                                    _1: (
+                                      /* End_of_format */
+                                      0
+                                    )
+                                  }
+                                }
                               }
                             }
-                          }
-                        }
-                      },
-                      _1: "  \\node[font=\\scriptsize\\bfseries,inner sep=0pt] at %s {%s};"
-                    }), center, match$1[0]),
-                    tl: (
-                      /* [] */
-                      0
-                    )
+                          },
+                          _1: "  \\node[font=\\scriptsize\\bfseries,inner sep=0pt] at %s {%s};"
+                        }), center, match$1[0]),
+                        tl: (
+                          /* [] */
+                          0
+                        )
+                      }
+                    }
                   }
                 },
                 match$1[1]

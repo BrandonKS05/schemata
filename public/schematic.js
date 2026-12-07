@@ -697,23 +697,12 @@
       list.forEach(function (c) {
         if (c.type !== 'other' || !c.boxPins) return;
         var names = Object.keys(c.boxPins).filter(function (n) { return n !== '1' && n !== '2'; });
-        // each pin on an edge bends out at its own height (review of #387): the outermost lowest, 0.4 apart from 1.6 up, so
-        // the bends of pins further out pass under those nearer the middle and no two stubs share a segment
-        var level = Object.create(null);
-        [-1, 1].forEach(function (side) {
-          names.filter(function (n) { return (c.boxPins[n].y < 0 ? -1 : 1) === side; })
-            .sort(function (a, b) { return Math.abs(c.boxPins[b].x) - Math.abs(c.boxPins[a].x) || c.boxPins[a].x - c.boxPins[b].x; })
-            .forEach(function (n, k, row) { level[n] = 1.6 + k * Math.min(0.4, 4 / Math.max(1, row.length - 1)); });
-        });
         names.forEach(function (n) {
-          // the LaTeX box is circuitikz's generic bipole, about 6.2 x 2.3 units whatever the pins (#379, #386): an edge node
-          // sits on its edge, squeezed in to 3 from the centre in pin order, and its stub bends out to the pin as drawn
-          var q = c.boxPins[n], squeeze = Math.min(1, 3 / Math.max(3, boxHalfWidth(c) - 1)), sy = q.y < 0 ? -1 : 1;
-          var at = function (lx, ly) { var p = rot({ x: lx, y: ly }, c.rotation); return { x: c.x + p.x, y: c.y + p.y }; };
-          var edge = at(q.x * squeeze, sy * 1.15);
+          // the LaTeX box is drawn the size of the screen box (#386), so an edge node sits on the screen edge at its pin's
+          // place along it, and its stub runs straight out to the pin
+          var q = c.boxPins[n], p = rot({ x: q.x, y: q.y < 0 ? -2.5 : 2.5 }, c.rotation);
           extraAt[c.id + '.' + n] = list.length + boxExtra.length;
-          boxExtra.push({ x: edge.x, y: edge.y, pin: at(q.x, q.y),
-            bends: squeeze < 1 && Math.abs(q.x * squeeze - q.x) > 1e-9 ? [at(q.x * squeeze, sy * level[n]), at(q.x, sy * level[n])] : [] });
+          boxExtra.push({ x: c.x + p.x, y: c.y + p.y, pin: { x: c.x + rot(q, c.rotation).x, y: c.y + rot(q, c.rotation).y } });
         });
         if (names.length) boxNotes.push(c.id + ': pin' + (names.length > 1 ? 's ' : ' ') + names.join(', ') + ' drawn as wires to the edge of its box (not exported exactly)');
       });
@@ -723,8 +712,8 @@
       }
       function stubbed(pts, a, b) {
         var out = pts.slice(), ka = extraAt[a.comp.id + '.' + a.pin], kb = extraAt[b.comp.id + '.' + b.pin];
-        if (ka != null) { var ea = boxExtra[ka - list.length]; out = [{ x: ea.x, y: ea.y }].concat(ea.bends, out); }
-        if (kb != null) { var eb = boxExtra[kb - list.length]; out = out.concat(eb.bends.slice().reverse(), [{ x: eb.x, y: eb.y }]); }
+        if (ka != null) { var ea = boxExtra[ka - list.length]; out.unshift({ x: ea.x, y: ea.y }); }
+        if (kb != null) { var eb = boxExtra[kb - list.length]; out.push({ x: eb.x, y: eb.y }); }
         return out;
       }
       result.geometry = {

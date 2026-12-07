@@ -82,10 +82,11 @@ test('all component kinds and rotations generate native or documented fallback s
   for (const rotation of [0, 90, 180, 270]) {
     const { code, warnings } = exportCircuit(allComponents(rotation));
     for (const symbol of ['R', 'C', 'eC', 'L', 'D', 'leD', 'zD', 'battery', 'V',
-      'sV', 'I', 'nos', 'lamp', 'fuse', 'rmeter,t=V', 'rmeter,t=A', 'generic']) {
+      'sV', 'I', 'nos', 'lamp', 'fuse', 'rmeter,t=V', 'rmeter,t=A']) {
       assert.ok(code.includes(`to[${symbol}]`), `${symbol} at ${rotation}`);
     }
     assert.match(code, /to\[pR,name=part\d+\]/);
+    assert.match(code, /rectangle/, `an \`other\` part is drawn as a rectangle at ${rotation}`);
     for (const symbol of ['op amp,noinv input down', 'npn', 'pnp,yscale=-1', 'nmos', 'pmos,yscale=-1']) {
       assert.ok(code.includes(`\\node[${symbol},transform shape]`));
     }

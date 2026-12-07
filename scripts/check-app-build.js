@@ -6,12 +6,13 @@
 //   - Contents/Info.plist's CFBundleShortVersionString is package.json's version;
 //   - the app's files include public/index.html and electron/main.js: in Contents/Resources/app.asar when the build
 //     packs one, otherwise in Contents/Resources/app/ (package.json's build config has "asar": false).
+// With --version X.Y.Z (a release's tag, #407) the app must have that version instead of package.json's.
 // Prints what it found; exits 1 listing every problem, 2 on a usage error.
 const fs = require('node:fs');
 const path = require('node:path');
 
 const ROOT = path.join(__dirname, '..');
-const REQUIRED = ['public/index.html', 'electron/main.js'];
+const REQUIRED = ['public/index.html', 'electron/main.js', 'electron/smoke.js'];   // main.js requires smoke.js (#397)
 
 // every *.app folder up to two levels under dir (out/Schemata.app or out/mac-arm64/Schemata.app)
 function findApps(dir, depth = 2) {
@@ -51,8 +52,11 @@ function check(dir, { version } = {}) {
   const plist = path.join(contents, 'Info.plist');
   if (!fs.existsSync(plist)) problems.push(`no Info.plist in ${contents}`);
   else {
-    found = plistString(fs.readFileSync(plist, 'utf8'), 'CFBundleShortVersionString');
+    const xml = fs.readFileSync(plist, 'utf8');
+    found = plistString(xml, 'CFBundleShortVersionString');
     if (found !== version) problems.push(`Info.plist says version ${found}, package.json says ${version}`);
+    // the launch check's flag is for CI's own run only: the app must never start with it set (#397)
+    if (/SCHEMATA_SMOKE/.test(xml)) problems.push('Info.plist mentions SCHEMATA_SMOKE (an LSEnvironment would start every launch as a check)');
   }
   const res = path.join(contents, 'Resources');
   const archive = path.join(res, 'app.asar');
@@ -71,10 +75,13 @@ function check(dir, { version } = {}) {
   return { problems, app, packaging, version: found };
 }
 
+// --version X.Y.Z (or a tag, vX.Y.Z): the version the app must have, for the release's DMG (#407); else package.json's
 function main(argv) {
   const dir = argv[0];
-  if (!dir || argv.length !== 1) { console.error('usage: node scripts/check-app-build.js <electron-builder output folder>'); return 2; }
-  const { version } = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8'));
+  const vi = argv.indexOf('--version');
+  const usage = !dir || dir.startsWith('--') || (vi < 0 ? argv.length !== 1 : vi !== 1 || argv.length !== 3 || !argv[2]);
+  if (usage) { console.error('usage: node scripts/check-app-build.js <electron-builder output folder or mounted DMG> [--version X.Y.Z]'); return 2; }
+  const version = vi > 0 ? argv[2].replace(/^v/, '') : JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8')).version;
   const r = check(dir, { version });
   if (r.app) console.log(`${r.app}: version ${r.version}, app files in ${r.packaging === 'asar' ? 'app.asar' : r.packaging === 'folder' ? 'Resources/app' : '?'}`);
   if (r.problems.length) { r.problems.forEach((p) => console.log('::error::' + p)); return 1; }

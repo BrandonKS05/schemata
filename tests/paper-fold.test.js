@@ -10,6 +10,7 @@ const fs = require('node:fs');
 const http = require('node:http');
 const path = require('node:path');
 const { withBrowser } = require('./helpers/browser.js');
+const { startDevServer } = require('./helpers/dev-server.js');
 
 const root = path.join(__dirname, '..');
 
@@ -19,12 +20,8 @@ function up(port) {
 }
 
 test('#paper starts inside the first viewport at 640x400; the editing columns fit the window at 1440x900', { timeout: 120000 }, (t) => withBrowser(t, async (browser) => {
-  const port = 3700 + Math.floor(Math.random() * 200);
-  const srv = spawn(process.execPath, [path.join(root, 'scripts', 'dev.js')], { cwd: root, env: Object.assign({}, process.env, { PORT: String(port) }), stdio: 'ignore' });
+  const srv = await startDevServer(); const port = srv.port;
   try {
-    let ok = false;
-    for (let i = 0; i < 100 && !(ok = await up(port)); i++) await wait(100);
-    assert.ok(ok, 'the dev server answers on port ' + port);
     const circuit = JSON.parse(fs.readFileSync(path.join(root, 'public', 'sample.json'), 'utf8')).circuit;
     async function open(width, height) {
       const ctx = await browser.newContext({ viewport: { width, height }, reducedMotion: 'reduce' });
@@ -54,6 +51,6 @@ test('#paper starts inside the first viewport at 640x400; the editing columns fi
     assert.deepEqual(big.errs, []);
     await big.ctx.close();
   } finally {
-    srv.kill();
+    srv.stop();
   }
 }));

@@ -260,7 +260,7 @@
     <span class="st-mark" id="stMark" aria-hidden="true"></span>
     <div class="toast" id="toast" role="status" aria-live="polite"></div>
     <span class="st-age" id="stAge"></span>
-    <span class="st-keys"><span><kbd>R</kbd> rotate</span><span><kbd>⌫</kbd> delete</span><span><kbd>S</kbd> simulate</span><span id="stKeyLive"><kbd>Space</kbd> back to live</span></span>
+    <span class="st-keys"><span data-when="none"><kbd>Tab</kbd> pick a part</span><span data-when="sel" hidden><kbd>Tab</kbd><kbd>→</kbd> next part</span><span data-when="sel" hidden><kbd>Enter</kbd> edit</span><span data-when="sel" hidden><kbd>Alt</kbd><kbd>←</kbd><kbd>→</kbd> nudge</span><span data-when="sel" hidden><kbd>R</kbd> rotate</span><span data-when="sel" hidden><kbd>⌫</kbd> delete</span><span><kbd>S</kbd> simulate</span><span id="stKeyLive"><kbd>Space</kbd> back to live</span></span>
   </footer>
 
   <div class="sheet" id="settingsSheet" role="dialog" aria-modal="true" aria-labelledby="settingsTitle" hidden>

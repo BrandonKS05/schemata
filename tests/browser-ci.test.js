@@ -2,6 +2,7 @@
 // #351: browser tests run in CI (playwright-core, pinned, and one cached headless Chromium in the Tests job), and on a
 // machine without the browser they skip with one line. The helper (tests/helpers/browser.js) only ever launches headless.
 const assert = require('node:assert/strict');
+const { startDevServer } = require('./helpers/dev-server.js');
 const { test } = require('node:test');
 const fs = require('node:fs');
 const http = require('node:http');
@@ -53,16 +54,13 @@ test('the app loads in a headless browser without a page error (#351)', { timeou
 async function helperRun(t) {
   const { withBrowser } = helper();
   await withBrowser(t, async (browser) => {
-    const port = 3500 + Math.floor(Math.random() * 200);
-    const srv = spawn(process.execPath, [path.join(ROOT, 'scripts', 'dev.js')], { cwd: ROOT, env: { ...process.env, PORT: String(port) }, stdio: 'ignore' });
+    const srv = await startDevServer(); const port = srv.port;
     try {
-      const up = () => new Promise((res) => { const q = http.get({ host: '127.0.0.1', port, path: '/' }, (r) => { r.resume(); res(r.statusCode === 200); }); q.on('error', () => res(false)); });
-      for (let i = 0; i < 50 && !(await up()); i++) await new Promise((r) => setTimeout(r, 100));
       const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
       const errs = []; page.on('pageerror', (e) => errs.push(String(e)));
       await page.goto(`http://127.0.0.1:${port}/`);
       await page.waitForSelector('#paper', { state: 'attached', timeout: 10000 });
       assert.deepEqual(errs, []);
-    } finally { srv.kill(); }
+    } finally { srv.stop(); }
   });
 }

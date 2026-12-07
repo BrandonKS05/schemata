@@ -157,4 +157,4 @@ function wideSuite() {
   }));
 }
 
-module.exports = { suite, wideSuite };
+module.exports = { suite, wideSuite, measure };

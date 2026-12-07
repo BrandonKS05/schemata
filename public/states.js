@@ -44,11 +44,17 @@
     var kind = KEY.test(msg) ? 'key' : RATE.test(msg) ? 'rate' : NET.test(msg) ? 'net' : SLOW.test(msg) ? 'timeout' : 'other';
     return { kind: kind, heading: HEADINGS[kind], settings: kind === 'key' || kind === 'net' };
   }
-  // The empty drawing area -> { msg, act } (act: 'add', 'settings' or none). s: { busy, circuit, live, noKey, canEdit }.
+  // The empty drawing area -> { msg, act } (act: 'add', 'settings' or none), or { msg, acts } for a frozen photo's read
+  // (acts: 'retry', 'live'). s: { busy, circuit, live, noKey, canEdit, frozen, failed, emptyRead, canLive }.
   // canEdit: the drawing is frozen, or can be (a picture to freeze), so "Add a part" can open the editor.
+  // Frozen, the sheet says what happened to this photo, never the live "Waiting for the first read" (#436): failed: its
+  // read did not finish; emptyRead: it finished with no parts; canLive: a camera has sent frames, so Back to live works.
   function emptyFor(s) {
     if (s.noKey && !s.circuit && !s.busy) return { msg: 'Add your Anthropic API key to start reading circuits.', act: 'settings' };
     if (s.busy) return { msg: 'Reading the drawing…' };
+    if (s.frozen && s.failed) return { msg: 'The read didn’t finish.', acts: ['retry'] };
+    if (s.frozen && s.emptyRead) return { msg: 'No parts found in this photo.', acts: s.canLive ? ['retry', 'live'] : ['retry'] };
+    if (s.frozen) return { msg: 'Nothing to draw yet.', act: 'add' };
     if (s.circuit) return s.canEdit ? { msg: 'Nothing to draw yet.', act: 'add' } : { msg: 'No parts found yet. Hold the drawn circuit in view.' };
     if (s.live) return { msg: 'Waiting for the first read. Hold a drawn circuit in view.' };
     return { msg: 'Live reading is paused until the API key works.', act: 'settings' };   // only a refused key pauses it
@@ -66,7 +72,16 @@
     if (s && s.hasPhoto) return { hidden: false, disabled: false, reason: '' };
     return { hidden: false, disabled: true, reason: 'Questions are about a photo. Go back to live and freeze the page to ask.' };
   }
-  var api = { errorView: errorView, emptyFor: emptyFor, metaLine: metaLine, askBar: askBar };
+  // The banner's Try again button already says it (#436): a message or help that ends by asking to try again loses that
+  // ending, whoever wrote it (a stock help, the server's own message, the app's timeout). "Wait a moment, then try again."
+  // keeps "Wait a moment."; "Try again, or with a closer shot…" asks for more than the button does and stays.
+  function withoutRetry(s) {
+    return String(s == null ? '' : s)
+      .replace(/,\s*then try again\.?\s*$/i, '.')
+      .replace(/(^|[.!?…]\s+)try again(?: in a moment)?\.?\s*$/i, '$1')
+      .trim();
+  }
+  var api = { errorView: errorView, emptyFor: emptyFor, metaLine: metaLine, askBar: askBar, withoutRetry: withoutRetry };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else global.States = api;
 })(typeof window !== 'undefined' ? window : globalThis);

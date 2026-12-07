@@ -573,6 +573,27 @@
       }
       return null;
     }
+    // MOSFETs by part number (#438): [name, pmos, V_t, R_DS(on) ohms, at |V_GS|], the datasheet's typical figures. k is
+    // set so the square law gives that R_DS(on) deep in triode: k = 1 / (R_DS(on) x (V_GS - V_t)). Whole words only:
+    // "IRF540N" is not "IRF540NN", "X2N7000" or "IRF5400"; IRF540 / IRFZ44 / IRLZ44 (no N) are their own parts.
+    var MOSFET_PARTS = [['2N7000', false, 2.1, 1.2, 10], ['BS170', false, 2.1, 1.2, 10], ['IRF540N', false, 3, 0.044, 10], ['IRF540', false, 3, 0.077, 10],
+      ['IRFZ44N', false, 3, 0.0175, 10], ['IRFZ44', false, 3, 0.028, 10], ['IRLZ44N', false, 1.5, 0.022, 5], ['IRLZ44', false, 1.5, 0.028, 5],
+      ['IRF520', false, 3, 0.27, 10], ['IRF9540', true, 3, 0.2, 10], ['AO3400', false, 1.05, 0.03, 4.5]];
+    function mosfetPart(text) {
+      for (var i = 0; i < MOSFET_PARTS.length; i++) {
+        var q = MOSFET_PARTS[i];
+        if (new RegExp('(?:^|[^A-Za-z0-9.])' + q[0] + '(?![A-Za-z0-9])', 'i').test(text)) return { name: q[0], pmos: q[1], vt: q[2], ron: q[3], vgs: q[4], k: 1 / (q[3] * (q[4] - q[2])) };
+      }
+      return null;
+    }
+    // a written threshold: "Vth=2V", "Vt 2.5V", "VGS(th) 2V", "Vgs(th)=1.5 V", "Vth=500mV"; a pmos's "-2V" is 2 V of threshold
+    function mosThreshold(text) {
+      // the V can be the decimal point, as in a zener's "3V3" (review of #443): "Vt=3V3" is 3.3 V, "Vth=1V5" 1.5 V
+      var m = /(?:^|[^A-Za-z0-9])V_?(?:th|t|gs\s*\(\s*th\s*\))\s*[=:]?\s*(-?\d+(?:\.\d+)?|-?\.\d+)\s*(m?)V(\d*)(?![A-Za-z0-9])/i.exec(text);
+      if (!m) return null;
+      if (m[3]) return m[2] || m[1].indexOf('.') >= 0 ? null : Math.abs(+(m[1] + '.' + m[3]));   // "3.3V3", "3mV3" are no value
+      return Math.abs(+m[1]) * (m[2] ? 1e-3 : 1);
+    }
     // the backstop (review of #405): a capacitance of a farad or more, or an inductance of a henry or more, is rare on a
     // drawing, so one that no other note has explained gets a note of its own
     function bigValue(p, v, unit, what, noted) {
@@ -825,7 +846,18 @@
             assumptions.push(p.id + ': W/L ' + Number(wl.toPrecision(3)) + ' is outside 0.001…100000, held at ' + held);
             wl = held;
           }
-          els.push({ kind: 'M', id: p.id, pmos: t === 'pmos', nodes: [pin(p, 'd'), pin(p, 'g'), pin(p, 's')], pins: ['d', 'g', 's'], k: 2e-4 * wl, vt: 1, wl: wl });
+          // a part number sets V_t and k (as W/L at k' = 200 uA/V2); a written threshold wins over its V_t (#438)
+          var mtext = String(p.value || ''), part = mosfetPart(mtext), vtW = mosThreshold(mtext), vt = 1;
+          if (part) {
+            wl = part.k / 2e-4; vt = part.vt;
+            assumptions.push(p.id + ': ' + part.name + ': V_t = ' + format(part.vt, 'V') + ', R_DS(on) ' + format(part.ron, 'Ω') + ' at V_GS = ' + format(part.vgs, 'V') + ' (its datasheet), so k = ' + format(part.k, 'A') + '/V²');
+            if (part.pmos !== (t === 'pmos')) regWarnings.push(p.id + ' is drawn as ' + (t === 'pmos' ? 'a pmos (p-channel)' : 'an nmos (n-channel)') + ', but ' + part.name + ' is ' + (part.pmos ? 'a pmos (p-channel)' : 'an nmos (n-channel)') + ': simulated as drawn');
+          }
+          if (vtW != null) {
+            if (part && Math.abs(vtW - part.vt) > 0.05) assumptions.push(p.id + ': the written threshold ' + format(vtW, 'V') + ' and ' + part.name + '’s V_t of ' + format(part.vt, 'V') + ' disagree: ' + format(vtW, 'V') + ' used');
+            vt = vtW;
+          }
+          els.push({ kind: 'M', id: p.id, pmos: t === 'pmos', nodes: [pin(p, 'd'), pin(p, 'g'), pin(p, 's')], pins: ['d', 'g', 's'], k: 2e-4 * wl, vt: vt, wl: wl });
           break;
         }
         case 'opamp': {
@@ -1477,8 +1509,8 @@
           lines.push(ref('Q', e.id) + ' ' + nn(n[0]) + ' ' + nn(n[1]) + ' ' + nn(n[2]) + ' ' + qm); break;
         }
         case 'M': {
-          var mm = e.pmos ? 'PMOS_SQ' : 'NMOS_SQ';
-          models[mm] = '.model ' + mm + ' ' + (e.pmos ? 'PMOS' : 'NMOS') + '(Level=1 Vto=' + (e.pmos ? -e.vt : e.vt) + ' Kp=200u)';
+          // one model per threshold: a part's or a written V_t (#438); k stays in W/L
+          var mm = modelName(e.pmos ? 'PMOS_SQ' : 'NMOS_SQ', '_VT' + tag(e.vt * 100), function () { return (e.pmos ? 'PMOS' : 'NMOS') + '(Level=1 Vto=' + (e.pmos ? -e.vt : e.vt) + ' Kp=200u)'; });
           lines.push(ref('M', e.id) + ' ' + nn(n[0]) + ' ' + nn(n[1]) + ' ' + nn(n[2]) + ' ' + nn(n[2]) + ' ' + mm + ' W=' + Number(e.wl.toPrecision(6)) + 'u L=1u'); break;
         }
         case 'U': {

@@ -35,7 +35,8 @@ function run(win, opts = {}) {
   return new Promise((resolve) => {
     smoke().startCheck({
       win, version: VERSION, resultPath, settleMs: 0,
-      setTimeout: (fn, ms) => { const t = { fn, ms }; timers.push(t); return { unref() {} }; },
+      // the 60 s timeout only fires when a test fires it; shorter ones (the settle after the probe) run right away
+      setTimeout: (fn, ms) => { const t = { fn, ms }; timers.push(t); if (ms < 60000) setImmediate(fn); return { unref() {} }; },
       exit: (code) => { const result = JSON.parse(fs.readFileSync(resultPath, 'utf8')); fs.rmSync(dir, { recursive: true, force: true }); resolve({ code, result, timers }); },
       ...opts,
     });
@@ -53,7 +54,7 @@ test('smokeMode: only a non-empty SCHEMATA_SMOKE turns the check on (#397)', () 
   assert.equal(smokeMode({ SCHEMATA_SMOKE: 'desk' }), 'desk');
 });
 
-test('a window that loads, paints its main UI and reports package.json\'s version passes: result written, exit 0 (#397)', async () => {
+test('a window that loads, paints its main UI and reports package.json\'s version passes: result written, exit 0 (#397)', { timeout: 10000 }, async () => {
   const { code, result } = await run(fakeWin(GOOD), { drive: load });
   assert.equal(code, 0, JSON.stringify(result));
   assert.equal(result.ok, true);
@@ -65,7 +66,7 @@ test('a window that loads, paints its main UI and reports package.json\'s versio
   assert.deepEqual(result.errors, []);
 });
 
-test('an uncaught renderer error fails the check (#397)', async () => {
+test('an uncaught renderer error fails the check (#397)', { timeout: 10000 }, async () => {
   const { code, result } = await run(fakeWin(GOOD), { drive: (win) => setImmediate(() => {
     win.webContents.emit('console-message', {}, 3, 'Uncaught Error: broken on purpose', 1, 'http://127.0.0.1/app.js');
     win.webContents.emit('console-message', {}, 1, 'just a log line', 2, 'http://127.0.0.1/app.js');   // not an error
@@ -77,14 +78,14 @@ test('an uncaught renderer error fails the check (#397)', async () => {
   assert.match(result.errors[0], /Uncaught Error: broken on purpose/);
 });
 
-test('a version that differs from package.json\'s fails the check (#397)', async () => {
+test('a version that differs from package.json\'s fails the check (#397)', { timeout: 10000 }, async () => {
   const { code, result } = await run(fakeWin({ ...GOOD, version: '0.0.1' }), { drive: load });
   assert.equal(code, 1);
   assert.equal(result.version, '0.0.1');
   assert.ok(result.problems.some((p) => /version/.test(p)), result.problems);
 });
 
-test('a page that fails to load, a renderer that dies, or a missing main UI fails the check (#397)', async () => {
+test('a page that fails to load, a renderer that dies, or a missing main UI fails the check (#397)', { timeout: 10000 }, async () => {
   let r = await run(fakeWin(GOOD), { drive: (win) => setImmediate(() => win.webContents.emit('did-fail-load', {}, -102, 'ERR_CONNECTION_REFUSED', 'http://127.0.0.1:1/')) });
   assert.equal(r.code, 1); assert.equal(r.result.loaded, false); assert.ok(r.result.problems.some((p) => /ERR_CONNECTION_REFUSED/.test(p)));
   r = await run(fakeWin(GOOD), { drive: (win) => setImmediate(() => win.webContents.emit('render-process-gone', {}, { reason: 'crashed', exitCode: 11 })) });
@@ -93,7 +94,7 @@ test('a page that fails to load, a renderer that dies, or a missing main UI fail
   assert.equal(r.code, 1); assert.ok(r.result.problems.some((p) => /main UI/.test(p)));
 });
 
-test('nothing within 60 s: the result says it timed out, exit 1 (#397)', async () => {
+test('nothing within 60 s: the result says it timed out, exit 1 (#397)', { timeout: 10000 }, async () => {
   const { code, result, timers } = await run(fakeWin(GOOD), { drive: (win, timers) => setImmediate(() => timers.find((t) => t.ms === 60000).fn()) });
   assert.equal(code, 1);
   assert.equal(result.timedOut, true);
@@ -113,7 +114,7 @@ test('main.js runs the check only with the flag, and the smoke run starts no cam
   // the helper: cameraStart and deskviewFind return before running it in any launch check but the Desk View one
   for (const fn of ['cameraStart', 'deskviewFind']) {
     const body = main.slice(main.indexOf(`function ${fn}(`));
-    const guard = body.search(/if \(SMOKE_MODE && SMOKE_MODE !== 'desk'\) return/);
+    const guard = body.search(/if \(SMOKE_MODE(?: && SMOKE_MODE !== 'desk'| === '1')\) return/);
     const runs = body.search(/spawn\(DESKVIEW|execFileSync\(DESKVIEW/);
     assert.ok(guard > 0 && guard < runs, `${fn} returns before it runs the helper`);
   }

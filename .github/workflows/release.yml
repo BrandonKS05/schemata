@@ -78,7 +78,9 @@ jobs:
       - name: Check the app in the .dmg (its files, and its version is the tag's)
         run: node scripts/check-app-build.js "$RUNNER_TEMP/dmg" --version "${TAG#v}"
       - name: Start the app in the .dmg hidden (launch check)
-        run: sh scripts/ci-launch-check.sh "$RUNNER_TEMP/dmg/$(ls "$RUNNER_TEMP/dmg" | grep '\.app$' | head -1)" "$RUNNER_TEMP/smoke.json" "$RUNNER_TEMP/smoke.log"
+        run: |
+          apps=("$RUNNER_TEMP"/dmg/*.app)
+          sh scripts/ci-launch-check.sh "${apps[0]}" "$RUNNER_TEMP/smoke.json" "$RUNNER_TEMP/smoke.log"
       - name: Check the launch check's result
         run: node scripts/check-app-smoke.js "$RUNNER_TEMP/smoke.json"
       - name: Unmount the .dmg

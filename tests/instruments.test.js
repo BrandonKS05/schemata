@@ -267,6 +267,30 @@ test('in a browser: decimals line up, rows and parts select each other, the read
     assert.ok(h.head <= 32, 'the Notes header is one row with stale notes (' + h.head + 'px)');
     assert.deepEqual(d.errs, []);
     await d.ctx.close();
+
+    // #318 carry-in from #388: a column lines up on the decimal point, whatever each value's decimal count.
+    // 100 V across 32k, 5k and 3k: the Voltage column reads 100, 80.0, 12.5 and 7.50 V.
+    const ladder = { components: [
+      { id: 'V1', type: 'battery', value: '100V', x: 20, y: 40, rotation: 90 },
+      { id: 'R1', type: 'resistor', value: '32k', x: 40, y: 30, rotation: 0 },
+      { id: 'R2', type: 'resistor', value: '5k', x: 60, y: 30, rotation: 0 },
+      { id: 'R3', type: 'resistor', value: '3k', x: 80, y: 40, rotation: 90 } ],
+      wires: [{ from: 'V1.1', to: 'R1.1' }, { from: 'R1.2', to: 'R2.1' }, { from: 'R2.2', to: 'R3.1' }, { from: 'R3.2', to: 'V1.2' }] };
+    const e = await open(ladder);
+    await e.p.click('#simBtn'); await wait(800);
+    const pts = await e.p.evaluate(() => [...document.querySelectorAll('#simTable tr[data-id]')].map((tr) => {
+      // the x of the decimal point: of the '.' itself, or just after the last digit of a whole number
+      const td = tr.querySelectorAll('td.num')[0], w = document.createTreeWalker(td, NodeFilter.SHOW_TEXT);
+      let n; while ((n = w.nextNode()) && !/\d/.test(n.data));
+      const t = n.data, dot = t.indexOf('.'), r = document.createRange();
+      if (dot >= 0) { r.setStart(n, dot); r.setEnd(n, dot + 1); return { text: t, x: r.getBoundingClientRect().left }; }
+      const last = t.search(/\d(?!.*\d)/); r.setStart(n, last); r.setEnd(n, last + 1); return { text: t, x: r.getBoundingClientRect().right };
+    }));
+    assert.deepEqual(pts.map((q) => q.text).sort(), ['100', '12.5', '7.50', '80.0'], 'the Voltage column: ' + JSON.stringify(pts));
+    const dps = pts.map((q) => q.x);
+    assert.ok(Math.max(...dps) - Math.min(...dps) <= 1, 'the decimal points line up within 1px: ' + JSON.stringify(pts));
+    assert.deepEqual(e.errs, []);
+    await e.ctx.close();
   } finally {
     srv.kill();
   }

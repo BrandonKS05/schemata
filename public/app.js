@@ -2857,11 +2857,12 @@
     box.hidden = true;   // role=alert: write heading and message while hidden, then show once, so it's announced once and whole
     box.setAttribute('data-key', key);
     $('.err-h', box).textContent = v.heading;
-    text.textContent = v.code && !v.detail ? '' : msg || '';   // a coded error's stock sentence: the heading and help say it (#260)
+    var retry = v.retry !== false, tidy = retry ? States.withoutRetry : function (s) { return s || ''; };   // the button says "Try again" (#436)
+    text.textContent = tidy(v.code && !v.detail ? '' : msg || '');   // a coded error's stock sentence: the heading and help say it (#260)
     text.hidden = !text.textContent;
-    help.textContent = v.help || ''; help.hidden = !v.help;
+    help.textContent = tidy(v.help); help.hidden = !help.textContent;
     $('#errSettings').hidden = !v.settings || !desktop;   // key or network trouble: settings is where it's fixed
-    els.errRetry.hidden = v.retry === false;   // a new key, credit or a smaller shot, not a retry, fixes those
+    els.errRetry.hidden = !retry;   // a new key, credit or a smaller shot, not a retry, fixes those
     box.hidden = false;
   }
   // The empty drawing area: a small drawing (style.css), one line saying why, and the one action that helps.
@@ -4470,7 +4471,7 @@
     if (desktop) desktop.getSettings().then(function (st) { state.source = st.capture || 'camera'; CAM.device = st.camera || ''; startSource(); }).catch(function () { startSource(); });
     else startSource();
     // Test hook: feed frames from a canvas or image when there is no Desk View (dev server in a browser).
-    window.__cs = { feed: function (src) { state.running = true; takeFrame(src); }, state: state, cam: CAM, setFit: setFit, SETUP: SETUP, HOME: HOME, LIVE: LIVE, GATE: GATE, TR: TR, PHASE: PHASE, HOMEK: HOMEK, openDeskSetup: openDeskSetup, finishDeskSetup: finishDeskSetup, renderFlow: renderFlow, FLOW: FLOW, SCAN: SCAN, flow: flowDispatch, openSetup: openSetup, closeSetup: closeSetup, status: function (s) { CAM.status = s; renderSetup(s); liveHints(s); }, scanNow: function () { return scan({ live: true, thumb: thumbOf() }); }, LV: LV, TR: TR, describe: describe, setWords: setWords, renderPng: function () { var d = Schematic.render(state.circuit); return svgToPng(d.svg, d.width, d.height, 2, state.description && els.descInPng.checked ? notesText() : ''); }, ask: function (t) { els.askInput.value = t; askAI(); }, richText: richText, plainMath: plainMath };
+    window.__cs = { feed: function (src) { state.running = true; takeFrame(src); }, state: state, cam: CAM, setFit: setFit, SETUP: SETUP, HOME: HOME, LIVE: LIVE, GATE: GATE, TR: TR, PHASE: PHASE, HOMEK: HOMEK, openDeskSetup: openDeskSetup, showError: showError, finishDeskSetup: finishDeskSetup, renderFlow: renderFlow, FLOW: FLOW, SCAN: SCAN, flow: flowDispatch, openSetup: openSetup, closeSetup: closeSetup, status: function (s) { CAM.status = s; renderSetup(s); liveHints(s); }, scanNow: function () { return scan({ live: true, thumb: thumbOf() }); }, LV: LV, TR: TR, describe: describe, setWords: setWords, renderPng: function () { var d = Schematic.render(state.circuit); return svgToPng(d.svg, d.width, d.height, 2, state.description && els.descInPng.checked ? notesText() : ''); }, ask: function (t) { els.askInput.value = t; askAI(); }, richText: richText, plainMath: plainMath };
     // Test-only synthetic camera (#398), only when the page's URL has ?camera=synthetic (the screenshots and their tests):
     // window.__cs.camera(bytes, fps) sends the given JPEG bytes as camera frames through onCamFrame, the path the Desk
     // View helper's frames take, so the desk set-up shows a real picture, mesh and HUD; it returns a function that stops

@@ -72,7 +72,16 @@
     if (s && s.hasPhoto) return { hidden: false, disabled: false, reason: '' };
     return { hidden: false, disabled: true, reason: 'Questions are about a photo. Go back to live and freeze the page to ask.' };
   }
-  var api = { errorView: errorView, emptyFor: emptyFor, metaLine: metaLine, askBar: askBar };
+  // The banner's Try again button already says it (#436): a message or help that ends by asking to try again loses that
+  // ending, whoever wrote it (a stock help, the server's own message, the app's timeout). "Wait a moment, then try again."
+  // keeps "Wait a moment."; "Try again, or with a closer shot…" asks for more than the button does and stays.
+  function withoutRetry(s) {
+    return String(s == null ? '' : s)
+      .replace(/,\s*then try again\.?\s*$/i, '.')
+      .replace(/(^|[.!?…]\s+)try again(?: in a moment)?\.?\s*$/i, '$1')
+      .trim();
+  }
+  var api = { errorView: errorView, emptyFor: emptyFor, metaLine: metaLine, askBar: askBar, withoutRetry: withoutRetry };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else global.States = api;
 })(typeof window !== 'undefined' ? window : globalThis);

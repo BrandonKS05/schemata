@@ -14,7 +14,8 @@ const files = (dir) => fs.readdirSync(dir, { withFileTypes: true }).flatMap((e) 
   e.isDirectory() ? files(path.join(dir, e.name)) : /\.js$/.test(e.name) ? [path.join(dir, e.name)] : []);
 
 test('only the harness runs the merge step: no test keeps a private stub (#389)', () => {
-  const own = files(TESTS).filter((f) => f !== HELPER && /spawnSync\(\s*'bash'/.test(fs.readFileSync(f, 'utf8')))
+  // a private stub: a file that runs bash and reads automerge.yml (another workflow's script run under bash is fine)
+  const own = files(TESTS).filter((f) => { const t = fs.readFileSync(f, 'utf8'); return f !== HELPER && /spawnSync\(\s*'bash'/.test(t) && /automerge\.yml/.test(t); })
     .map((f) => path.relative(ROOT, f));
   assert.deepEqual(own, []);
 });

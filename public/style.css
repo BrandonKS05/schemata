@@ -979,3 +979,11 @@ main.phase-trace .phase-badge, main.phase-trace .vf-zoom { display: none !import
   .recent-info b { white-space: normal; overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; }
   .recent-info small { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 }
+
+/* ---- phone width: the desk set-up flow by finger (#475): Skip, Start scanning and Start anyway are the flow's only actions, so they are a real
+   48px tall (Skip was 34px). Nothing here applies above 600px. */
+@media (max-width: 600px) {
+  .sflow-skip, .sflow-start, .sflow-anyway { min-height: 48px; }
+  .sflow-skip { position: relative; }   /* a pill: hit testing follows its round ends, so its hit area is its square */
+  .sflow-skip::after { content: ''; position: absolute; inset: -1px; border-radius: 0; }
+}

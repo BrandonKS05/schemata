@@ -5,7 +5,8 @@
 //   node scripts/screenshots-repeat.js --against <first capture's dir> --out <dir>
 // A pair matches when its PNGs are identical, or (decoded in the browser) under 0.1% of their pixels differ. Exits 1
 // when any pair differs, a file is missing, or a page error occurred. The Screenshots workflow runs it after
-// scripts/screenshots.js; npm test checks one scene the same way (tests/setup-shots-repeatable.test.js).
+// scripts/screenshots.js, on every pull request that can change the shots (#456; its path filter is pinned in
+// tests/screenshots-paths.test.js). tests/setup-shots-repeatable.test.js tests the compare and pins that step.
 const crypto = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');

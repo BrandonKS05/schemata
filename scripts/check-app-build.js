@@ -11,7 +11,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 
 const ROOT = path.join(__dirname, '..');
-const REQUIRED = ['public/index.html', 'electron/main.js'];
+const REQUIRED = ['public/index.html', 'electron/main.js', 'electron/smoke.js'];   // main.js requires smoke.js (#397)
 
 // every *.app folder up to two levels under dir (out/Schemata.app or out/mac-arm64/Schemata.app)
 function findApps(dir, depth = 2) {
@@ -51,8 +51,11 @@ function check(dir, { version } = {}) {
   const plist = path.join(contents, 'Info.plist');
   if (!fs.existsSync(plist)) problems.push(`no Info.plist in ${contents}`);
   else {
-    found = plistString(fs.readFileSync(plist, 'utf8'), 'CFBundleShortVersionString');
+    const xml = fs.readFileSync(plist, 'utf8');
+    found = plistString(xml, 'CFBundleShortVersionString');
     if (found !== version) problems.push(`Info.plist says version ${found}, package.json says ${version}`);
+    // the launch check's flag is for CI's own run only: the app must never start with it set (#397)
+    if (/SCHEMATA_SMOKE/.test(xml)) problems.push('Info.plist mentions SCHEMATA_SMOKE (an LSEnvironment would start every launch as a check)');
   }
   const res = path.join(contents, 'Resources');
   const archive = path.join(res, 'app.asar');

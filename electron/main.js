@@ -15,7 +15,10 @@ const DEFAULTS = { CLAUDE_MODEL: 'claude-opus-5-5', CLAUDE_EFFORT: 'low' };
 // Where the picture comes from: 'camera' = the helper runs the Desk View camera and flattens the page (the default);
 // 'window' = the Desk View app's own window, captured like a screen share (the old way, kept as the fallback).
 const CAPTURES = ['camera', 'window'];
-const SMOKE = !!process.env.SCHEMATA_SMOKE; // automated launch check: load the page, probe, quit
+// automated launch checks, by SCHEMATA_SMOKE's value: '1' is CI's (electron/smoke.js, #397); 'desk' and 'dvprobe' are the camera ones
+const { smokeMode } = require('./smoke');
+const SMOKE_MODE = smokeMode(process.env);
+const SMOKE = !!SMOKE_MODE;
 
 // "Schemata", or "Schemata (<branch>)" for a side-by-side build (scripts/install-side.js): the name picks the settings
 // folder and the single-instance lock, so each build keeps to itself
@@ -125,7 +128,11 @@ app.whenReady().then(async () => {
     const gateTimer = setInterval(async () => { if (--gateLeft < 0) return clearInterval(gateTimer); const g = await gateProbe(); if (g && g.phase === 'scan') console.log('gate: ' + JSON.stringify(g)); }, 2000);
     gateTimer.unref();
   }
-  if (SMOKE) {
+  if (SMOKE_MODE === '1') {
+    // CI's launch check (#397): hidden window, load, first paint, main UI, version, renderer errors; a JSON result, then quit
+    require('./smoke').startCheck({ win, version: app.getVersion(), resultPath: process.env.SCHEMATA_SMOKE_RESULT || '',
+      exit: (code) => { cameraStop(); app.exit(code); } });
+  } else if (SMOKE) {
     win.webContents.on('did-finish-load', async () => {
       try {
         const probe = await win.webContents.executeJavaScript(`(async () => {
@@ -234,6 +241,7 @@ const { execFileSync, execFile, spawn } = require('child_process');
 const DESKVIEW = app.isPackaged ? path.join(path.dirname(process.execPath), 'deskview') : path.join(ROOT, 'build', 'deskview');
 const DESK_VIEW_APP = '/System/Library/CoreServices/Applications/Desk View.app';
 function deskviewFind() {
+  if (SMOKE_MODE === '1') return { supported: false, running: false };   // CI's launch check runs no helper (#397)
   if (process.platform !== 'darwin' || !fs.existsSync(DESKVIEW)) return { supported: false, running: false };
   try { return { supported: true, ...JSON.parse(execFileSync(DESKVIEW, ['find'], { timeout: 8000 }).toString()) }; }
   catch (e) { console.error('deskview find failed: ' + e.message); return { supported: true, running: false }; }
@@ -305,7 +313,8 @@ async function cameraStart(opts) {
   opts = opts && typeof opts === 'object' ? opts : {};
   cameraStop();
   const gen = camGen;
-  if (process.env.SCHEMATA_SMOKE === 'dvprobe') return { ok: false, code: 'nohelper' };   // that check runs the camera itself
+  // no launch check but the Desk View one starts the camera ('dvprobe' runs the camera itself; '1' needs none, #397)
+  if (SMOKE_MODE && SMOKE_MODE !== 'desk') return { ok: false, code: 'nohelper' };
   if (process.platform !== 'darwin' || !fs.existsSync(DESKVIEW)) return { ok: false, code: 'nohelper' };
   let perm = cameraPermission();
   if (perm === 'not-determined') perm = (await systemPreferences.askForMediaAccess('camera')) ? 'granted' : 'denied';

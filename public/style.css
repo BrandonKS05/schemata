@@ -951,3 +951,20 @@ main.phase-trace .phase-badge, main.phase-trace .vf-zoom { display: none !import
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; }
 }
+
+/* ---- phone width: Recent, LaTeX and Settings by finger (#449). Every control's hit area is at least 48 x 48; a Recent row is two rows,
+   the picture and the title (two lines at most, then "…") over Open and Remove, so the title has room. Nothing here applies above 600px. */
+@media (max-width: 600px) {
+  .latex-dialog .btn, .latex-dialog .btn.small, .sheet-card .btn, .sheet-card .btn.small { height: 48px; min-width: 48px; }
+  .latex-dialog .icon-btn, .sheet-card .icon-btn { width: 48px; height: 48px; }
+  .sheet-card .link { min-height: 48px; display: inline-flex; align-items: center; }
+  .toggle { padding: 14px 0 0 16px; margin-left: -16px; margin-bottom: 0; min-height: 48px; }   /* the label is the checkbox's hit area */
+  .latex-check { min-height: 48px; padding-left: 18px; margin-left: -18px; }
+  .recent-row { display: grid; grid-template-columns: 72px 1fr auto auto; grid-template-areas: "pic info info info" "pic . open del"; align-items: center; gap: 4px 8px; }
+  .recent-pic { grid-area: pic; width: 72px; height: 48px; align-self: start; }
+  .recent-info { grid-area: info; }
+  .recent-row > .btn { grid-area: open; }
+  .recent-row > .icon-btn { grid-area: del; }
+  .recent-info b { white-space: normal; overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; }
+  .recent-info small { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+}

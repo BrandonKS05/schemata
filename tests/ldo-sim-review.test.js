@@ -68,6 +68,46 @@ test('SPICE: the LDO line uses its own dropout and quiescent; the LM317 holds ou
   assert.match(adjDeck.find((l) => /^IU1 /.test(l)), new RegExp(' ' + adjNode + ' DC 50u$'));
 });
 
+// ---- round 2: the readout is against ground, not the ref pin
+test('LM317 at 12 V with 240 / 720: V_out reads 5.04 V and P = (12 - 5.04) x I_out (review of #416)', () => {
+  const r = adjustable('LM317', '12V');
+  near(r.parts.U1.v, 5.04, 0.01, 'r.v');
+  assert.match(r.parts.U1.lines[0], /^V_out 5\.0[34] V$/);
+  near(r.parts.U1.p, (12 - volts(r, 'U1.out')) * r.parts.U1.i, 1e-9, 'P');
+  near(r.parts.U1.p, (12 - 5.036) * (5.036 / 1000 + 5.036 / 960), 1e-3, 'P in watts');
+});
+
+test('LM317 at 5 V in: the dropout warning says input 5.00 V and output 3.00 V (review of #416)', () => {
+  const r = adjustable('LM317', '5V');
+  const q = r.warnings.find((x) => /U1/.test(x) && /dropout/.test(x));
+  assert.ok(q, JSON.stringify(r.warnings));
+  assert.match(q, /input is 5\.00 V/);
+  assert.match(q, /output is 3\.00 V/);
+  near(r.parts.U1.v, 3, 1e-6, 'r.v');
+});
+
+test('LM337 mirrored: V_out reads -5.04 V; in dropout from -5 V the warning says -5.00 V and -3.00 V (review of #416)', () => {
+  const r = adjustable('LM337', '12V', { negative: true });
+  near(r.parts.U1.v, -5.04, 0.01, 'r.v');
+  assert.match(r.parts.U1.lines[0], /^V_out -5\.0[34] V$/);
+  near(r.parts.U1.p, (-12 - volts(r, 'U1.out')) * r.parts.U1.i, 1e-9, 'P');
+  assert.ok(r.parts.U1.p > 0, 'P is positive: ' + r.parts.U1.p);
+  const low = adjustable('LM337', '5V', { negative: true });
+  const q = low.warnings.find((x) => /U1/.test(x) && /dropout/.test(x));
+  assert.ok(q && /input is -5\.00 V/.test(q) && /output is -3\.00 V/.test(q), q);
+});
+
+test('a fixed 1117-3.3 whose gnd pin sits 0.5 V up, on 100 ohm: V_out reads against ground (review of #416)', () => {
+  // gnd pin through a 100 ohm resistor carrying the 5 mA quiescent: gnd pin at 0.5 V, out at 3.8 V
+  const r = solve(render({ components: [c('V1', 'battery', 10, 30, '9V', 90), c('U1', 'ic', 40, 30, 'AMS1117-3.3'), c('RG', 'resistor', 40, 50, '100', 90), c('RL', 'resistor', 70, 30, '1k', 90), c('G', 'ground', 10, 70)],
+    wires: [w('V1.1', 'U1.in'), w('U1.gnd', 'RG.1'), w('RG.2', 'G.1'), w('U1.out', 'RL.1'), w('RL.2', 'G.1'), w('V1.2', 'G.1')] }));
+  assert.ok(r.ok, r.error);
+  near(volts(r, 'U1.gnd'), 0.5, 1e-6, 'gnd pin');
+  near(r.parts.U1.v, 3.8, 1e-6, 'V_out against ground');
+  assert.match(r.parts.U1.lines[0], /^V_out 3\.80 V$/);
+  near(r.parts.U1.p, (9 - 3.8) * r.parts.U1.i, 1e-9, 'P');
+});
+
 test('sweep: LM317 and LM337, source 0-15 V, series 0-1k, load 1-10k: every answer holds for its mode (review of #416)', () => {
   const seen = {};
   for (const neg of [false, true]) for (let vs = 0; vs <= 15; vs += 1) for (const rs of [0, 10, 100, 1000]) for (const load of ['1', '10', '100', '1k', '10k']) {

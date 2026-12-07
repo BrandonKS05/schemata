@@ -1078,12 +1078,15 @@
         r.p = id * (V[n[0]] - V[n[2]]);
         r.i = id;
       } else if (e.kind === 'U') {
-        var vo = V[n[1]] - V[n[2]], vi = V[n[0]] - V[n[2]];
-        r.v = vo; r.i = e._i; r.p = (V[n[0]] - V[n[1]]) * e._i;   // (Vin - Vout) x Iout
+        // the readout is against the circuit's ground, as every other part's is; the ref pin (gnd, or adj) only sets the
+        // output (review of #416: an LM317 read V_out 1.25 V, its output against adj)
+        var vo = V[n[1]], vi = V[n[0]];
+        r.v = vo; r.i = e._i; r.p = (vi - vo) * e._i;   // (Vin - Vout) x Iout
         r.lines = ['V_out ' + format(vo, 'V'), 'I_out ' + format(Math.abs(e._i), 'A'), 'P ' + format(Math.abs(r.p), 'W')];
         r.region = e.drop === 'off' ? 'off' : e.drop ? 'dropout' : 'regulating';
+        var setTo = e.adjustable ? 'the output its divider sets' : 'its ' + format(e.vset, 'V') + ' output' + (Math.abs(V[n[2]]) > 1e-9 ? ' (above its gnd pin, at ' + format(V[n[2]], 'V') + ')' : '');
         if (e.drop === 'off') warnings.push(e.id + ' (' + e.name + ') is off: its input is ' + format(vi, 'V') + ', not enough to give any output');
-        else if (e.drop) warnings.push(e.id + ' (' + e.name + ') is in dropout: its input is ' + format(vi, 'V') + ', less than ' + format(e.dv, 'V') + ' beyond its ' + format(e.vset, 'V') + ' output' + (e.adjustable ? ' above adj' : '') + ', so the output is ' + format(vo, 'V'));
+        else if (e.drop) warnings.push(e.id + ' (' + e.name + ') is in dropout: its input is ' + format(vi, 'V') + ', less than ' + format(e.dv, 'V') + ' beyond ' + setTo + ', so the output is ' + format(vo, 'V'));
         if (Math.abs(r.p) > 1.5 && !e.heatsink) warnings.push(e.id + ' (' + e.name + ') dissipates ' + format(Math.abs(r.p), 'W') + ': above about 1.5 W it needs a heatsink');
       } else if (e.kind === 'E') {
         r.lines = ['V_out ' + format(V[n[0]], 'V'), 'I_out ' + format(-e._i, 'A')];

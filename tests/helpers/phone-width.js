@@ -7,7 +7,8 @@
 // Assumed: "More" (#moreBtn) is the one menu for Recent, Undo edits, Start over and Export at these widths, its items are role=menuitem with those
 // words in their text, Enter on #moreBtn opens it, ArrowDown moves to an item, Escape closes it and puts the focus back on #moreBtn.
 // Assumed: below 600px no element other than the inspector and the sim table shows the part's "<id> · <value> <type>" tooltip text.
-// Each Done-when item is its own test (its own server and browser) and collects every width/theme problem before failing.
+// The checks live in tests/helpers/phone-width.js and run once per file (tests/phone-width-<width>-<scheme>.test.js), so each file stays well under the
+// 60 s a test file may take in CI (scripts/test.js --test-timeout). Each Done-when item is its own subtest (its own server and browser) and collects every width/theme problem before failing.
 // "Not clipped" for the ask bar: with the value set to the placeholder, scrollWidth <= clientWidth (or the placeholder was shortened).
 'use strict';
 const { test } = require('node:test');
@@ -15,9 +16,9 @@ const assert = require('node:assert/strict');
 const { spawn } = require('node:child_process');
 const http = require('node:http');
 const path = require('node:path');
-const { withBrowser } = require('./helpers/browser.js');
+const { withBrowser } = require('./browser.js');
 
-const root = path.join(__dirname, '..');
+const root = path.join(__dirname, '..', '..');
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 const up = (port) => new Promise((res) => { const q = http.get({ host: '127.0.0.1', port, path: '/' }, (r) => { r.resume(); res(r.statusCode === 200); }); q.on('error', () => res(false)); });
 
@@ -35,40 +36,43 @@ function chain() {
   return { components, wires };
 }
 
-const VIEWPORTS = [{ width: 390, height: 844 }, { width: 360, height: 740 }];
-
-// one test: a server and a browser, then fn(env) for every viewport and colour scheme; env.check(cond, message) collects, and the test fails once with all
-function phone(name, fn) {
-  test(`phone width: ${name} (#400)`, { timeout: 300000 }, (t) => withBrowser(t, async (browser) => {
+// a suite for one viewport and one colour scheme: ONE server and ONE browser for the whole file, each Done-when item a subtest; check(cond, message) collects
+// every problem of a subtest before it fails
+const CASES = [];
+function phone(name, fn) { CASES.push({ name, fn }); }
+function suite(vp, scheme) {
+  test(`phone width ${vp.width}x${vp.height} ${scheme} (#400)`, { timeout: 280000 }, (t) => withBrowser(t, async (browser) => {
     const port = 5900 + Math.floor(Math.random() * 100);
     const srv = spawn(process.execPath, [path.join(root, 'scripts', 'dev.js')], { cwd: root, env: Object.assign({}, process.env, { PORT: String(port) }), stdio: 'ignore' });
-    const problems = [];
     try {
       let ok = false;
       for (let i = 0; i < 100 && !(ok = await up(port)); i++) await wait(100);
       assert.ok(ok, 'the dev server answers on port ' + port);
-      for (const vp of VIEWPORTS) for (const scheme of ['light', 'dark']) {
-        const tag = `${vp.width}x${vp.height} ${scheme}`;
-        const check = (cond, msg) => { if (!cond) problems.push(tag + ': ' + msg); };
-        // a fresh page; load = false stays on the scan screen, else the drawing is opened from Recent
-        async function open(circuit, load = true) {
-          const ctx = await browser.newContext({ viewport: vp, colorScheme: scheme, reducedMotion: 'reduce' });
-          await ctx.route('**/api/**', (r) => r.fulfill({ status: 200, contentType: 'application/json', body: '{}' }));
-          await ctx.addInitScript((c) => { if (sessionStorage.getItem('s')) return; sessionStorage.setItem('s', '1'); localStorage.setItem('cs.recent', JSON.stringify([{ id: 't1', title: 'Test', at: Date.now(), circuit: c, notes: null }])); localStorage.setItem('schemata.sim', '0'); }, circuit);
-          const p = await ctx.newPage(); p.on('pageerror', (e) => problems.push(tag + ': page error: ' + e));
-          await p.goto('http://127.0.0.1:' + port + '/'); await wait(800);
-          if (load) {
-            await openRecent(p);
-            await p.evaluate(() => document.querySelector('#recentList .recent-row .btn.primary').click()); await wait(800);
-            await p.keyboard.press('Escape'); await wait(150);
+      for (const { name, fn } of CASES) {
+        await t.test(name, async () => {
+          const problems = [];
+          const tag = `${vp.width}x${vp.height} ${scheme}`;
+          const check = (cond, msg) => { if (!cond) problems.push(tag + ': ' + msg); };
+          // a fresh page; load = false stays on the scan screen, else the drawing is opened from Recent
+          async function open(circuit, load = true) {
+            const ctx = await browser.newContext({ viewport: vp, colorScheme: scheme, reducedMotion: 'reduce' });
+            await ctx.route('**/api/**', (r) => r.fulfill({ status: 200, contentType: 'application/json', body: '{}' }));
+            await ctx.addInitScript((c) => { if (sessionStorage.getItem('s')) return; sessionStorage.setItem('s', '1'); localStorage.setItem('cs.recent', JSON.stringify([{ id: 't1', title: 'Test', at: Date.now(), circuit: c, notes: null }])); localStorage.setItem('schemata.sim', '0'); }, circuit);
+            const p = await ctx.newPage(); p.on('pageerror', (e) => problems.push(tag + ': page error: ' + e));
+            await p.goto('http://127.0.0.1:' + port + '/'); await wait(800);
+            if (load) {
+              await openRecent(p);
+              await p.evaluate(() => document.querySelector('#recentList .recent-row .btn.primary').click()); await wait(800);
+              await p.keyboard.press('Escape'); await wait(150);
+            }
+            return { ctx, p };
           }
-          return { ctx, p };
-        }
-        const sideways = async (p, what) => { const f = await p.evaluate(() => ({ sw: document.documentElement.scrollWidth, iw: innerWidth })); check(f.sw <= f.iw, `${what}: scrollWidth ${f.sw} > innerWidth ${f.iw}`); };
-        await fn({ open, check, sideways, vp, scheme });
+          const sideways = async (p, what) => { const f = await p.evaluate(() => ({ sw: document.documentElement.scrollWidth, iw: innerWidth })); check(f.sw <= f.iw, `${what}: scrollWidth ${f.sw} > innerWidth ${f.iw}`); };
+          await fn({ open, check, sideways, vp, scheme });
+          assert.deepEqual(problems, []);
+        });
       }
     } finally { srv.kill(); }
-    assert.deepEqual(problems, []);
   }));
 }
 // the Recent dialog, from whichever control is on screen: the start-screen button, the bar button or the More menu item
@@ -186,3 +190,5 @@ phone('the LaTeX dialog keeps 12px margins, its code scrolls inside, and Copy La
   check(d.scrollY === 0, 'the page did not scroll');
   await a.ctx.close();
 });
+
+module.exports = { suite };

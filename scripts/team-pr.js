@@ -3,8 +3,11 @@
 // team-stats branch (labelled infra, risk:low, automerge), or updates the one already open, or does nothing.
 // The stats PR's own merge starts the workflow again; its subject tells it to stop there, so it never loops.
 // branchSame: team-stats already holds this exact README. Then an open PR is left alone (no push, no new Tests
-// dispatch, which would cancel the run in flight and could starve the PR of a green run forever).
-//   CHANGED=1|0 EXISTING_PR=<n or empty> HEAD_SUBJECT=<subject> BRANCH_SAME=1|0 node scripts/team-pr.js   → prints the action
+// dispatch, which would cancel the run in flight and could starve the PR of a green run forever); with no PR open,
+// 'open': open one from the branch as it is, without pushing it again (#429: while Actions may not open PRs, every
+// run would otherwise force-push the same README).
+//   CHANGED=1|0 EXISTING_PR=<n or empty> HEAD_SUBJECT=<subject> BRANCH_SAME=1|0 node scripts/team-pr.js
+//   → prints the action: none | create (push, open a PR) | update (push) | open (open a PR, no push)
 const BRANCH = 'team-stats', TITLE = 'README: team stats', LABELS = ['infra', 'risk:low', 'automerge'];
 
 function decideTeamPr({ changed, existingPr, headSubject, branchSame } = {}) {
@@ -12,6 +15,7 @@ function decideTeamPr({ changed, existingPr, headSubject, branchSame } = {}) {
   if (String(headSubject || '').startsWith(TITLE)) return { action: 'none', ...base };
   if (!changed) return { action: 'none', ...base };
   if (existingPr && branchSame) return { action: 'none', ...base };
+  if (branchSame) return { action: 'open', ...base };
   return { action: existingPr ? 'update' : 'create', ...base };
 }
 

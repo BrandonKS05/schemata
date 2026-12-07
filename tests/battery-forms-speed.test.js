@@ -9,6 +9,7 @@ const assert = require('node:assert/strict');
 const { test } = require('node:test');
 require('../public/schematic');
 require('../public/simulate');
+const { measure } = require('./helpers/perf');
 const { render } = globalThis.Schematic;
 const { solve } = globalThis.Simulate;
 
@@ -48,12 +49,8 @@ test('guard: "2 x 9V", "3 x 1.5V", "AA x2", "2xAA", "9V", "4.5V (3xAA)", "AA x0"
 
 test('long values: reading time scales no worse than ~linear, or values are cut to 200 characters (#343)', () => {
   const shapes = [(n) => '9V' + ' '.repeat(n) + 'x2', (n) => ' '.repeat(n) + 'x', (n) => 'x' + ' '.repeat(n) + '2 AA', (n) => '2' + ' '.repeat(n) + 'x'];
-  const median = (label) => {
-    const d = doc(label);
-    const ts = [];
-    for (let i = 0; i < 5; i++) { const t = process.hrtime.bigint(); solve(d); ts.push(Number(process.hrtime.bigint() - t) / 1e6); }
-    return ts.sort((a, b) => a - b)[2];
-  };
+  // the median of 5 runs, on the reference machine's scale (tests/helpers/perf.js, #408), so a busy machine slows a and b alike
+  const median = (label) => { const d = doc(label); return measure(() => solve(d), { runs: 5, warm: 0 }).scaledMs; };
   const n = 1000;
   // Cap check: "x" + spaces + "2 AA" reads 3 V uncapped; cut to its first 200 characters it reads the plain 9 V default.
   const long = shapes[2](5000);

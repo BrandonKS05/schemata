@@ -10,6 +10,10 @@
 // Nothing is installed or launched, and no app opens.
 // The JavaScript tests run with a TMPDIR of their own for this run (#391); a process still naming it once they are done
 // was left running by a test: it is listed, stopped, and fails the run (scripts/test-strays.js).
+// Time budgets (#432, scripts/test-budget.js): no single test over 45 s, and the whole JavaScript run under 240 s,
+// both well below the cliffs (--test-timeout fails a test at 60 s; the run is stopped at 300 s). Every run writes the
+// JSON report (scripts/test-report.js) to SCHEMATA_TEST_REPORT, or to a file of its own when that is unset, and a test
+// or run over its budget fails npm test by name. The env can only lower the budgets, never raise them.
 const { spawnSync } = require('child_process');
 const fs = require('fs');
 const os = require('os');
@@ -31,13 +35,24 @@ function run(cmd, args, opts) {
 const tests = fs.readdirSync(path.join(ROOT, 'tests')).filter((f) => f.endsWith('.test.js')).map((f) => path.join('tests', f));
 // --test-timeout: a test that hangs fails by name after 60 s, and the others still report (the whole run stops at 300 s)
 const runTmp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'schemata-test-run-')));
-// SCHEMATA_TEST_REPORT=<file> (#408): the slowest 20 tests and every failure as JSON there too (scripts/test-report.js)
-const reportFile = process.env.SCHEMATA_TEST_REPORT ? path.resolve(process.env.SCHEMATA_TEST_REPORT) : '';
-const reporters = reportFile ? ['--test-reporter=spec', '--test-reporter-destination=stdout',
-  '--test-reporter=' + path.join(ROOT, 'scripts', 'test-report.js'), '--test-reporter-destination=' + reportFile] : [];
+// the JSON report (#408): SCHEMATA_TEST_REPORT=<file> keeps it there; else it goes to a file of this run's, read below
+const reportFile = process.env.SCHEMATA_TEST_REPORT ? path.resolve(process.env.SCHEMATA_TEST_REPORT)
+  : path.join(fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'schemata-test-report-'))), 'test-report.json');
+const reporters = ['--test-reporter=spec', '--test-reporter-destination=stdout',
+  '--test-reporter=' + path.join(ROOT, 'scripts', 'test-report.js'), '--test-reporter-destination=' + reportFile];
 const js = run(process.execPath, ['--test', '--test-timeout=60000'].concat(reporters, tests), { stdio: 'inherit', env: { ...process.env, TMPDIR: runTmp } });
-if (reportFile) console.log(`test report: ${reportFile}`);
+if (process.env.SCHEMATA_TEST_REPORT) console.log(`test report: ${reportFile}`);
 step('node --test ' + tests.join(' '), js.status === 0);
+// the time budgets (#432)
+{
+  const { budgets, check } = require('./test-budget');
+  const b = budgets();
+  let r;
+  try { r = check(JSON.parse(fs.readFileSync(reportFile, 'utf8')), b); } catch (e) { r = { ok: false, problems: ['no test report to check: ' + e.message] }; }
+  r.problems.forEach((p) => console.log('  over budget: ' + p));
+  step(`no test over ${b.testMs / 1000} s and the whole run under ${b.runMs / 1000} s (scripts/test-budget.js)`, r.ok);
+  if (!process.env.SCHEMATA_TEST_REPORT) fs.rmSync(path.dirname(reportFile), { recursive: true, force: true });
+}
 // anything a test started and never stopped: its command line names this run's folder
 const left = strays(runTmp);
 left.forEach((p) => console.log('  left running: ' + p.pid + ' ' + p.command.slice(0, 160)));

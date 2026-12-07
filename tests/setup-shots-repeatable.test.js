@@ -1,75 +1,70 @@
 // #398 round 2 (#406's review): the set-up screenshots are repeatable, and each is taken once its own content is there.
-//   - Two captures of the four scenes give the same pixels (identical PNGs, or under 0.1% of pixels differing).
-//   - setup-scan is taken at a fixed progress (60% or a little over, the same each run), on a fixed clock.
-//   - setup-align: the camera check ticked, the screen angle read (a number of degrees), the HUD's rows there.
-//   - setup-locked: the Locked badge showing and all three checks ticked, the paper included.
+// npm test checks one scene: setup-locked (it goes through the scan, Desk Alignment and the lock) at 1024 light, taken
+// twice on fresh pages and compared (identical PNGs, or under 0.1% of pixels differing). The Screenshots workflow takes
+// all 16 set-up shots twice and compares them (scripts/screenshots-repeat.js).
 'use strict';
 const assert = require('node:assert/strict');
 const { test } = require('node:test');
-const crypto = require('node:crypto');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
+const yaml = require('js-yaml');
 const { withBrowser } = require('./helpers/browser');
 
 const ROOT = path.join(__dirname, '..');
-const SCENES = ['setup-scan', 'setup-morph', 'setup-align', 'setup-locked'];
-const sha = (f) => crypto.createHash('sha256').update(fs.readFileSync(f)).digest('hex');
+const repeat = () => require(path.join(ROOT, 'scripts', 'screenshots-repeat.js'));
 
-// the share of pixels that differ between two PNGs, read in the browser (no PNG decoder in the repo)
-async function pixelDiff(browser, a, b) {
-  const page = await browser.newPage();
-  try {
-    return await page.evaluate(async ([x, y]) => {
-      const load = async (b64) => { const img = new Image(); img.src = 'data:image/png;base64,' + b64; await img.decode(); return img; };
-      const [p, q] = [await load(x), await load(y)];
-      if (p.width !== q.width || p.height !== q.height) return 1;
-      const px = (img) => { const c = document.createElement('canvas'); c.width = img.width; c.height = img.height; const g = c.getContext('2d'); g.drawImage(img, 0, 0); return g.getImageData(0, 0, c.width, c.height).data; };
-      const [d, e] = [px(p), px(q)];
-      let n = 0;
-      for (let i = 0; i < d.length; i += 4) if (d[i] !== e[i] || d[i + 1] !== e[i + 1] || d[i + 2] !== e[i + 2]) n++;
-      return n / (d.length / 4);
-    }, [fs.readFileSync(a).toString('base64'), fs.readFileSync(b).toString('base64')]);
-  } finally { await page.close(); }
-}
-
-test('the set-up shots: gated on their own content, and the same pixels on a second run (#398, #406 round 2)', { timeout: 300000 }, async (t) => {
-  const { STATES, shoot } = require(path.join(ROOT, 'scripts', 'screenshots.js'));
+test('setup-locked, taken twice: Locked with all three checks, the same pixels both times (#398, #406 round 2)', { timeout: 55000 }, async (t) => {
+  const { SETUP_STATES, compare } = repeat();
+  const { shoot } = require(path.join(ROOT, 'scripts', 'screenshots.js'));
   process.env.MOCK_ANALYSIS = process.env.MOCK_ANALYSIS || '1';
   const { listen } = require(path.join(ROOT, 'lib', 'server'));
   const { server, url } = await listen({ port: 0, host: '127.0.0.1' });
   const dirs = [0, 1].map(() => fs.mkdtempSync(path.join(os.tmpdir(), 'setup-repeat-')));
   try {
     await withBrowser(t, async (browser) => {
-      const states = STATES.filter((s) => SCENES.includes(s.name));
+      const states = SETUP_STATES.filter((s) => s.name === 'setup-locked');
+      assert.equal(states.length, 1);
       const runs = [];
-      for (const dir of dirs) runs.push(await shoot(browser, url + '/', dir, { states, sizes: [[1440, 900]], themes: ['dark'] }));
-      for (const run of runs) {
-        assert.equal(run.length, SCENES.length);
-        for (const s of run) assert.deepEqual(s.errors, [], s.file);
-        const c = Object.fromEntries(run.map((s) => [s.state, s.content]));
-        assert.equal(c['setup-scan'].phase, 'scan');
-        assert.ok(c['setup-scan'].pct >= 60 && c['setup-scan'].pct < 75, 'the scan at a fixed progress: ' + JSON.stringify(c['setup-scan']));
-        assert.equal(c['setup-morph'].phase, 'morph');
-        const al = c['setup-align'];
-        assert.equal(al.phase, 'align');
-        assert.equal(al.checks.camera, true, 'align: the camera ticked ' + JSON.stringify(al));
-        assert.equal(al.checks.angle, true, 'align: the angle ticked ' + JSON.stringify(al));
-        assert.match(al.angleText, /\d+°/, 'align: the angle read');
-        assert.ok(al.alignHud > 0, 'align: HUD rows');
-        const lk = c['setup-locked'];
-        assert.equal(lk.phase, 'locked');
-        assert.equal(lk.badge, true, 'locked: the badge shows ' + JSON.stringify(lk));
-        assert.deepEqual(lk.checks, { camera: true, angle: true, paper: true }, 'locked: all three ticked');
-        assert.ok(lk.alignHud > 0, 'locked: HUD rows');
+      for (const dir of dirs) runs.push(await shoot(browser, url + '/', dir, { states, sizes: [[1024, 700]], themes: ['light'] }));
+      for (const [s] of runs) {
+        assert.deepEqual(s.errors, [], s.file);
+        assert.equal(s.content.phase, 'locked');
+        assert.equal(s.content.badge, true, 'the badge shows ' + JSON.stringify(s.content));
+        assert.deepEqual(s.content.checks, { camera: true, angle: true, paper: true }, 'all three ticked');
+        assert.ok(s.content.alignHud > 0, 'HUD rows');
+        assert.match(s.content.angleText, /\d+°/);
       }
-      assert.deepEqual(runs[0].map((s) => s.content.pct), runs[1].map((s) => s.content.pct), 'the same progress both times');
-      for (const s of runs[0]) {
-        const [a, b] = dirs.map((d) => path.join(d, s.file));
-        if (sha(a) === sha(b)) continue;
-        const diff = await pixelDiff(browser, a, b);
-        assert.ok(diff < 0.001, `${s.file}: ${(diff * 100).toFixed(3)}% of pixels differ between two runs`);
-      }
+      const r = await compare(browser, path.join(dirs[0], runs[0][0].file), path.join(dirs[1], runs[1][0].file));
+      assert.ok(r.same, `${r.file}: ${r.missing ? 'missing' : (r.diff * 100).toFixed(3) + '% of pixels differ'} between two runs`);
     });
   } finally { server.close(); for (const d of dirs) fs.rmSync(d, { recursive: true, force: true }); }
+});
+
+test('the compare: identical files match; a missing one does not (#406)', async () => {
+  const { compare, MAX_DIFF } = repeat();
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'setup-compare-'));
+  try {
+    const png = Buffer.from('the same bytes');   // identical files are compared by hash alone, before any decoding
+    fs.writeFileSync(path.join(dir, 'a.png'), png); fs.writeFileSync(path.join(dir, 'b.png'), png);
+    assert.deepEqual(await compare(null, path.join(dir, 'a.png'), path.join(dir, 'b.png')), { file: 'b.png', same: true, identical: true, diff: 0 });
+    assert.equal((await compare(null, path.join(dir, 'a.png'), path.join(dir, 'gone.png'))).same, false);
+    assert.equal(MAX_DIFF, 0.001);
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('the Screenshots workflow takes the set-up shots twice and compares them, failing on a difference (#406)', () => {
+  const { parseArgs } = repeat();
+  assert.deepEqual(parseArgs(['--against', 'a', '--out', 'b']), { against: 'a', out: 'b' });
+  assert.throws(() => parseArgs(['--out', 'b']), /usage/);
+  const wf = yaml.load(fs.readFileSync(path.join(ROOT, '.github', 'workflows', 'screenshots.yml'), 'utf8'));
+  assert.ok(wf.on.pull_request.paths.includes('scripts/screenshots-repeat.js'));
+  const steps = Object.values(wf.jobs)[0].steps;
+  const first = steps.findIndex((s) => /node scripts\/screenshots\.js --out (\S+)/.test(s.run || ''));
+  const again = steps.findIndex((s) => /node scripts\/screenshots-repeat\.js --against (\S+) --out (\S+)/.test(s.run || ''));
+  assert.ok(first >= 0 && again > first, 'after the first capture');
+  const out = /--out (\S+)/.exec(steps[first].run)[1];
+  assert.equal(/--against (\S+)/.exec(steps[again].run)[1], out, 'against the first capture');
+  assert.ok(!steps[again]['continue-on-error'], 'a difference fails the job');
+  assert.ok(!steps[again].if, 'it always runs after the first capture');
 });

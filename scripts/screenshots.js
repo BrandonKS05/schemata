@@ -94,11 +94,14 @@ function setupScenes() {
     await startSyntheticCamera(page, jpeg, 0);
     await page.evaluate((h) => { Object.assign(window.__cs.FLOW, h || {}); window.__cs.openDeskSetup(true); }, hold);
   };
-  // the Room Scan driven to SCAN_PCT
-  const scanTo = (page) => steps(page, 900, { until: (c) => c.phase === 'scan' && c.picture && c.hudRows > 0 && c.pct >= SCAN_PCT, what: `the Room Scan at ${SCAN_PCT}%` });
+  // the Room Scan driven to pct (SCAN_PCT for the scan and the morph; Desk Alignment needs only a mesh to morph from)
+  const scanTo = async (page, pct = SCAN_PCT) => {
+    await steps(page, 900, { until: (c) => c.phase === 'scan' && c.hudRows > 0 && c.pct >= pct, what: `the Room Scan at ${pct}%` });
+    await gate(page, (c) => c.phase === 'scan' && c.picture, 'the Room Scan with its picture');
+  };
   // then on through the app's own event for the scan's end, to Desk Alignment
   const toAlign = async (page) => {
-    await scanTo(page); await page.evaluate(() => window.__cs.flow('scan-done'));
+    await scanTo(page, ALIGN_SCAN_PCT); await page.evaluate(() => window.__cs.flow('scan-done'));
     await steps(page, 60, { until: (c) => c.phase === 'align', what: 'Desk Alignment' });
   };
   return [
@@ -130,6 +133,7 @@ function setupScenes() {
 const CLOCK_T0 = Date.UTC(2026, 0, 15, 10, 0, 0);
 const STEP_MS = 67;          // one camera frame, at 15 a second
 const SCAN_PCT = 60;
+const ALIGN_SCAN_PCT = 20;   // the scan's end for Desk Alignment and Locked: fewer steps of the clock, each slower than real time
 const MORPH_AT_MS = 680;   // k 0.85 of its 800 ms: the points in place and the wireframe half drawn in
 // The fixture's page (tests/fixtures/desk-page.jpg), as shares of the picture, and the desk's outline around it: what
 // the camera helper would report, so the paper check sees the page in the outline.
@@ -138,20 +142,25 @@ const OUTLINE = (() => {
   const cx = PAGE_QUAD.reduce((a, p) => a + p[0], 0) / 4, cy = PAGE_QUAD.reduce((a, p) => a + p[1], 0) / 4;
   return PAGE_QUAD.map(([x, y]) => [cx + (x - cx) * 1.15, cy + (y - cy) * 1.15]);
 })();
-// n steps of the clock: each sends one frame and waits for it to be the picture, passes the helper's status (the lid at
-// 90°, the desk's outline) and, with seen, the page it sees, then moves the clock one frame on. Stops early once
-// until(content) holds, and throws if it never does.
+// n steps of the clock: each moves the clock one frame on, then reads the screen (without the canvas's pixels: see
+// contentNow), sends one frame and waits for it to be the picture, and passes the helper's status (the lid at 90°, the
+// desk's outline) and, with seen, the page it sees. Two round trips a step. Stops once until(content) holds, and throws
+// if it never does.
 async function steps(page, n, { seen = false, until = null, what = '' } = {}) {
   let c = null;
+  await page.evaluate(`window.__shotsContent = ${contentNow}`);
+  const send = (first) => page.evaluate(async ({ seen: s, quad, outline, first: f }) => {
+    const now = f ? null : window.__shotsContent(false), cam = window.__shotsCamera;
+    await cam.frame();
+    cam.status({ type: 'status', lid: 90, outline });
+    if (s) cam.status({ type: 'seen', page: quad });
+    return now;
+  }, { seen, quad: PAGE_QUAD, outline: OUTLINE, first });
+  await send(true);
   for (let i = 0; i < n; i++) {
-    await page.evaluate(async ({ seen: s, quad, outline }) => {
-      const cam = window.__shotsCamera;
-      await cam.frame();
-      cam.status({ type: 'status', lid: 90, outline });
-      if (s) cam.status({ type: 'seen', page: quad });
-    }, { seen, quad: PAGE_QUAD, outline: OUTLINE });
     await page.clock.runFor(STEP_MS);
-    if (until && until(c = await setupContent(page))) return c;
+    c = await send(false);   // what the step showed; the next frame is sent, but the clock has not moved on
+    if (until && until(c)) return c;
   }
   if (until) throw new Error(`${what} never showed: ${JSON.stringify(c)}`);
   return c;
@@ -165,24 +174,24 @@ async function gate(page, ok, what) {
 // What the set-up screen shows now: its phase, whether a frame reached state.bitmap, whether the Room Scan canvas shows
 // a picture (enough sampled pixels clearly brighter than its dark background, which alone paints near #05090B),
 // the HUD's rows and the bar's percent; and Desk Alignment's checks, angle, HUD rows and the Locked badge.
-function setupContent(page) {
-  return page.evaluate(() => {
-    const flow = document.getElementById('setupFlow'), c = document.getElementById('sfScanCanvas');
-    let lit = 0, seen = 0;
-    const x = c && c.width && c.height ? c.getContext('2d') : null;
-    if (x) {
-      const d = x.getImageData(0, 0, c.width, c.height).data, step = Math.max(1, Math.floor(d.length / 4 / 4000));
-      for (let i = 0; i < d.length / 4; i += step) { seen++; if (0.2126 * d[i * 4] + 0.7152 * d[i * 4 + 1] + 0.0722 * d[i * 4 + 2] > 40) lit++; }
-    }
-    const checks = {};
-    document.querySelectorAll('#sfChecks [data-key]').forEach((li) => { checks[li.dataset.key] = li.classList.contains('ok'); });
-    const badge = document.getElementById('sfBadge');
-    return { phase: flow.hidden ? 'closed' : flow.dataset.phase, bitmap: !!(window.__cs && window.__cs.state.bitmap),
-             picture: seen > 0 && lit / seen > 0.02, lit: seen ? Math.round(lit / seen * 1000) / 1000 : 0,
-             hudRows: document.querySelectorAll('#sfScanHud li').length, pct: parseFloat(document.getElementById('sfScanFill').style.width) || 0,
-             checks, angleText: (document.getElementById('sfAngle') || {}).textContent || '',
-             alignHud: document.querySelectorAll('#sfHud li').length, badge: !!badge && !badge.hidden };
-  });
+function setupContent(page) { return page.evaluate(contentNow, true); }
+// in the page: the content above; withPicture false skips reading the canvas's pixels (picture and lit are then null)
+function contentNow(withPicture) {
+  const flow = document.getElementById('setupFlow'), c = document.getElementById('sfScanCanvas');
+  let lit = 0, seen = 0;
+  const x = withPicture && c && c.width && c.height ? c.getContext('2d') : null;
+  if (x) {
+    const d = x.getImageData(0, 0, c.width, c.height).data, step = Math.max(1, Math.floor(d.length / 4 / 4000));
+    for (let i = 0; i < d.length / 4; i += step) { seen++; if (0.2126 * d[i * 4] + 0.7152 * d[i * 4 + 1] + 0.0722 * d[i * 4 + 2] > 40) lit++; }
+  }
+  const checks = {};
+  document.querySelectorAll('#sfChecks [data-key]').forEach((li) => { checks[li.dataset.key] = li.classList.contains('ok'); });
+  const badge = document.getElementById('sfBadge');
+  return { phase: flow.hidden ? 'closed' : flow.dataset.phase, bitmap: !!(window.__cs && window.__cs.state.bitmap),
+           picture: withPicture ? seen > 0 && lit / seen > 0.02 : null, lit: withPicture ? (seen ? Math.round(lit / seen * 1000) / 1000 : 0) : null,
+           hudRows: document.querySelectorAll('#sfScanHud li').length, pct: parseFloat(document.getElementById('sfScanFill').style.width) || 0,
+           checks, angleText: (document.getElementById('sfAngle') || {}).textContent || '',
+           alignHud: document.querySelectorAll('#sfHud li').length, badge: !!badge && !badge.hidden };
 }
 // The fixture as camera frames through the page's test-only camera (?camera=synthetic): fps a second (15 by default),
 // or with fps 0 none by itself, only those steps() sends.

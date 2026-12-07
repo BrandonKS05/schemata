@@ -50,10 +50,10 @@ test('emptyFor: each state of the drawing area', () => {
   for (const o of [{ frozen: true }, { frozen: true, failed: true }, { frozen: true, emptyRead: true }]) assert.doesNotMatch(e(o).msg, /Waiting for the first read|Hold a drawn circuit/);
 });
 
-test('the error banner does not end with "Try again." beside its Try again button (#436)', () => {
+test('the help as the banner shows it beside its Try again button does not end with "Try again." (#436); the source keeps it for places with no button', () => {
   for (const code of ['server_error', 'bad_json', 'timeout', 'rate_limited', 'network', 'bad_request', 'api_error', 'cut_off', 'refused']) {
     const v = S.errorView('x', code);
-    if (v.retry !== false) assert.doesNotMatch(v.help, /(^|\.\s)Try again\.\s*$/, code + ': ' + v.help);
+    if (v.retry !== false) assert.doesNotMatch(S.withoutRetry(v.help), /try again(?: in a moment)?\.?\s*$/i, code + ': ' + v.help);
   }
 });
 

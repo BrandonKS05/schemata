@@ -77,7 +77,9 @@ test('ci-launch-check.sh starts the app\'s executable with the flag and the resu
   const a = fakeApp('echo "flag=$SCHEMATA_SMOKE"; printf \'{"ok":true}\' > "$SCHEMATA_SMOKE_RESULT"; exit 0');
   try {
     const result = path.join(a.dir, 'smoke.json'), log = path.join(a.dir, 'smoke.log');
-    const r = spawnSync('sh', [RUNNER, a.app, result, log], { encoding: 'utf8', env: { ...process.env, SCHEMATA_SMOKE: '' } });
+    // the timeout (#477): a run whose output something still holds fails here by name, not at the file's 60 s limit
+    const r = spawnSync('sh', [RUNNER, a.app, result, log], { encoding: 'utf8', timeout: 20000, env: { ...process.env, SCHEMATA_SMOKE: '' } });
+    assert.equal(r.error, undefined, 'the run ended by itself');
     assert.equal(r.status, 0, r.stderr);
     assert.match(r.stdout, /flag=1/);
     assert.match(r.stdout, /the app exited with 0/);
@@ -91,7 +93,8 @@ test('ci-launch-check.sh: an app that never quits is killed by the watchdog, and
   try {
     const took = elapsed();   // a hard stop, not a measurement (tests/helpers/perf.js)
     const r = spawnSync('sh', [RUNNER, a.app, path.join(a.dir, 'smoke.json'), path.join(a.dir, 'smoke.log')],
-      { encoding: 'utf8', env: { ...process.env, SCHEMATA_SMOKE_WATCHDOG: '1' } });
+      { encoding: 'utf8', timeout: 20000, env: { ...process.env, SCHEMATA_SMOKE_WATCHDOG: '1' } });
+    assert.equal(r.error, undefined, 'the run ended by itself');
     assert.ok(took() < 15000, 'ended by the watchdog');
     assert.equal(r.status, 0);
     assert.match(r.stdout, /the app exited with 137|killed/);

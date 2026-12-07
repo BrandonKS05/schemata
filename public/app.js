@@ -3359,7 +3359,8 @@
   function useNewPin() {
     if (!state.wiring || !WK) return;
     var id = els.newPinPart.value, name = els.newPinName.value.trim().toLowerCase();
-    if (!id || !name) { els.newPinName.focus(); return; }
+    if (!id) { els.newPinName.focus(); return; }
+    if (!name) { toast('Type a pin name first, like 8 or vcc'); els.newPinName.focus(); return; }   // blank or spaces: say why nothing happened
     if (/[.\s]/.test(name)) { toast('A pin name has no dots or spaces'); els.newPinName.focus(); return; }
     var key = id + '.' + name, first = WK.state().first;
     if (wiringPins().map(function (q) { return q.id; }).indexOf(key) < 0) state.wiring.extra.push({ from: key, to: key, via: [] });

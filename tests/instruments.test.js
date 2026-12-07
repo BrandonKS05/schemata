@@ -148,6 +148,11 @@ test('carry-in: a disabled Notes control is not given focus back after a resize'
   assert.match(body('placeNotes'), /\.disabled/);
 });
 
+test('carry-in from #371: an empty or blank pin name says why nothing happened', () => {
+  const u = body('useNewPin');
+  assert.match(u, /if \(!name\) \{ toast\('Type a pin name/);
+});
+
 // ---- in a real browser: the measured parts of "Done when"
 
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -213,6 +218,14 @@ test('in a browser: decimals line up, rows and parts select each other, the read
     // Simulate off again: the readout goes
     await a.p.click('#simBtn'); await wait(300);
     assert.equal(await a.p.evaluate(() => document.getElementById('popRead').hidden), true, 'the readout hides when Simulate goes off');
+    // carry-in from #371: the new pin field shows its whole placeholder ("8 or vcc")
+    const fit = await a.p.evaluate(() => {
+      const f = document.getElementById('newPin'), i = document.getElementById('newPinName'); f.hidden = false; document.getElementById('editbar').hidden = false;
+      // the field's own text metrics: the placeholder typed in as the value overflows iff scrollWidth exceeds clientWidth
+      i.value = i.placeholder; const room = i.clientWidth, need = i.scrollWidth; i.value = '';
+      f.hidden = true; return { room, need };
+    });
+    assert.ok(fit.need <= fit.room, 'the placeholder fits: ' + JSON.stringify(fit));
     assert.deepEqual(a.errs, []);
     await a.ctx.close();
 

@@ -28,7 +28,7 @@ test('digits after the k are the decimal part: 1k5 is 1500, 1k2 is 1200, 2K25 is
 });
 
 test('a bare k is still thousands, and a plain number is unchanged (guard)', () => {
-  for (const [label, beta] of [['hFE=1k', 1000], ['β=2k', 2000], ['hFE=300', 300], ['beta 1.5k', 1500], ['2N3904', 100]]) {
+  for (const [label, beta] of [['hFE=1k', 1000], ['β=2k', 2000], ['hFE=300', 300], ['beta 1.5k', 1500], ['ZTX450', 100]]) {
     assert.equal(bf(label), beta, label);
   }
 });

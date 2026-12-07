@@ -8,7 +8,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const yaml = require('js-yaml');
-const { runStep } = require('./helpers/automerge-stub');
+const { runStep, STUB_TEST } = require('./helpers/automerge-stub');
 
 const ROOT = path.join(__dirname, '..');
 const WF = path.join(ROOT, '.github', 'workflows');
@@ -153,7 +153,7 @@ test('the gate knows App build: its path filter, its wake-up, judge pending and 
   assert.deepEqual(judge({ files, runs: others, status }), { checks: 'unrun', kick: ['app-build.yml'] });
 });
 
-test('stub: a desktop-build pull request waits for App build, merges once it is green, and gets it dispatched when it never ran (#383)', () => {
+test('stub: a desktop-build pull request waits for App build, merges once it is green, and gets it dispatched when it never ran (#383)', STUB_TEST, () => {
   const { requiredChecks } = plan();
   const files = ['electron/main.js'];
   const LOW = ['automerge', 'risk:low'];

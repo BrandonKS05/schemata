@@ -1,7 +1,6 @@
-// #398 round 2 (#406's review): the set-up screenshots are repeatable, and each is taken once its own content is there.
-// npm test checks one scene: setup-locked (it goes through the scan, Desk Alignment and the lock) at 1024 light, taken
-// twice on fresh pages and compared (identical PNGs, or under 0.1% of pixels differing). The Screenshots workflow takes
-// all 16 set-up shots twice and compares them (scripts/screenshots-repeat.js).
+// #398 round 2 (#406's review): the set-up screenshots are repeatable. Here: the compare (identical PNGs, or under 0.1%
+// of pixels differing) and the pin that the Screenshots workflow takes all 16 set-up shots twice and compares them
+// (scripts/screenshots-repeat.js). The capture itself runs only there since #456 (see below).
 'use strict';
 const assert = require('node:assert/strict');
 const { test } = require('node:test');
@@ -9,37 +8,14 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const yaml = require('js-yaml');
-const { withBrowser } = require('./helpers/browser');
 
 const ROOT = path.join(__dirname, '..');
 const repeat = () => require(path.join(ROOT, 'scripts', 'screenshots-repeat.js'));
 
-test('setup-locked, taken twice: Locked with all three checks, the same pixels both times (#398, #406 round 2)', { timeout: 55000 }, async (t) => {
-  const { SETUP_STATES, compare } = repeat();
-  const { shoot } = require(path.join(ROOT, 'scripts', 'screenshots.js'));
-  process.env.MOCK_ANALYSIS = process.env.MOCK_ANALYSIS || '1';
-  const { listen } = require(path.join(ROOT, 'lib', 'server'));
-  const { server, url } = await listen({ port: 0, host: '127.0.0.1' });
-  const dirs = [0, 1].map(() => fs.mkdtempSync(path.join(os.tmpdir(), 'setup-repeat-')));
-  try {
-    await withBrowser(t, async (browser) => {
-      const states = SETUP_STATES.filter((s) => s.name === 'setup-locked');
-      assert.equal(states.length, 1);
-      const runs = [];
-      for (const dir of dirs) runs.push(await shoot(browser, url + '/', dir, { states, sizes: [[1024, 700]], themes: ['light'] }));
-      for (const [s] of runs) {
-        assert.deepEqual(s.errors, [], s.file);
-        assert.equal(s.content.phase, 'locked');
-        assert.equal(s.content.badge, true, 'the badge shows ' + JSON.stringify(s.content));
-        assert.deepEqual(s.content.checks, { camera: true, angle: true, paper: true }, 'all three ticked');
-        assert.ok(s.content.alignHud > 0, 'HUD rows');
-        assert.match(s.content.angleText, /\d+°/);
-      }
-      const r = await compare(browser, path.join(dirs[0], runs[0][0].file), path.join(dirs[1], runs[1][0].file));
-      assert.ok(r.same, `${r.file}: ${r.missing ? 'missing' : (r.diff * 100).toFixed(3) + '% of pixels differ'} between two runs`);
-    });
-  } finally { server.close(); for (const d of dirs) fs.rmSync(d, { recursive: true, force: true }); }
-});
+// The set-up shots' repeatability (#398, #406) is checked in the Screenshots workflow, not here (#456): it takes all 16
+// set-up shots twice and compares them (the pin below), on every pull request that can change them (its path filter:
+// tests/screenshots-paths.test.js). A capture here was CPU-bound (the app renders its frames inside page.clock.runFor,
+// about 84 ms for each 67 ms frame), so on a loaded machine it ran past its 55 s limit and failed for no fault.
 
 test('the compare: identical files match; a missing one does not (#406)', async () => {
   const { compare, MAX_DIFF } = repeat();

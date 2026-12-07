@@ -594,6 +594,23 @@
       if (m[3]) return m[2] || m[1].indexOf('.') >= 0 ? null : Math.abs(+(m[1] + '.' + m[3]));   // "3.3V3", "3mV3" are no value
       return Math.abs(+m[1]) * (m[2] ? 1e-3 : 1);
     }
+    // BJTs by part number (#439): [pattern, pnp, beta (typical hFE), darlington]. Whole words: nothing alphanumeric on
+    // either side, so "BC5470", "X2N3904", "TIP1200" are none. BC54x / BC55x take their gain group (A 180, B 290, C 520,
+    // none 290); BC337 / BC327 need theirs (-16 160, -25 250, -40 400). A Darlington is beta 1000 and two junctions.
+    var BJT_PARTS = [[/2N3904/, false, 150], [/2N3906/, true, 150], [/2N2222A?/, false, 150], [/2N2907A?/, true, 150],
+      [/BC54[789]([ABC]?)/, false, 'group'], [/BC55[789]([ABC]?)/, true, 'group'], [/BC337-(16|25|40)/, false, 'dash'], [/BC327-(16|25|40)/, true, 'dash'],
+      [/BD139/, false, 100], [/BD140/, true, 100], [/S8050/, false, 200], [/S8550/, true, 200],
+      [/TIP12[012]/, false, 1000, true], [/TIP12[567]/, true, 1000, true], [/BC517/, false, 1000, true], [/MPSA1[34]/, false, 1000, true], [/2N6045/, false, 1000, true]];
+    var DARLINGTON_IS = 0.01 / Math.exp(1.35 / (2 * VT));   // V_BE(on) 1.35 V at 10 mA with nf = 2
+    function bjtPart(text) {
+      for (var i = 0; i < BJT_PARTS.length; i++) {
+        var q = BJT_PARTS[i], m = new RegExp('(?:^|[^A-Za-z0-9])(' + q[0].source + ')(?![A-Za-z0-9])', 'i').exec(text);
+        if (!m) continue;
+        var beta = q[2] === 'group' ? ({ A: 180, B: 290, C: 520 })[(m[2] || '').toUpperCase()] || 290 : q[2] === 'dash' ? +m[2] * 10 : q[2];
+        return { name: m[1].toUpperCase(), pnp: q[1], beta: beta, darlington: !!q[3] };
+      }
+      return null;
+    }
     // the backstop (review of #405): a capacitance of a farad or more, or an inductance of a henry or more, is rare on a
     // drawing, so one that no other note has explained gets a note of its own
     function bigValue(p, v, unit, what, noted) {
@@ -827,10 +844,19 @@
           break;
         }
         case 'npn': case 'pnp':
-          var given = gainGiven(p.value);
-          var note = given == null ? 'Transistors with no gain written (β, beta or hFE): β = 100, I_S = 10 fA' : 'Transistors: I_S = 10 fA';
+          var given = gainGiven(p.value), bpart = bjtPart(String(p.value || ''));
+          var note = given == null && !bpart ? 'Transistors with no gain written (β, beta or hFE): β = 100, I_S = 10 fA' : 'Transistors: I_S = 10 fA';
           if (assumptions.indexOf(note) < 0) assumptions.push(note);
-          els.push({ kind: 'Q', id: p.id, pnp: t === 'pnp', nodes: [pin(p, 'c'), pin(p, 'b'), pin(p, 'e')], pins: ['c', 'b', 'e'], beta: gainOf(p.value), is: 1e-14 });
+          var qe = { kind: 'Q', id: p.id, pnp: t === 'pnp', nodes: [pin(p, 'c'), pin(p, 'b'), pin(p, 'e')], pins: ['c', 'b', 'e'], beta: gainOf(p.value), is: 1e-14, nf: 1 };
+          // a part number sets the gain, and a Darlington its two-junction input; a written gain wins (#439)
+          if (bpart) {
+            if (bpart.darlington) { qe.nf = 2; qe.is = DARLINGTON_IS; }
+            assumptions.push(p.id + ': ' + bpart.name + (bpart.darlington ? ' is a Darlington: β (hFE) ' + bpart.beta + ', V_BE about 1.35 V at 10 mA' : ': β (hFE) ' + bpart.beta + ', its typical gain'));
+            if (given == null) qe.beta = bpart.beta;
+            else if (Math.abs(given - bpart.beta) > 0.03 * bpart.beta) assumptions.push(p.id + ': the written gain ' + given + ' and ' + bpart.name + '’s typical ' + bpart.beta + ' differ: ' + given + ' used');
+            if (bpart.pnp !== (t === 'pnp')) regWarnings.push(p.id + ' is drawn as ' + (t === 'pnp' ? 'a pnp' : 'an npn') + ', but ' + bpart.name + ' is ' + (bpart.pnp ? 'a pnp' : 'an npn') + ': simulated as drawn');
+          }
+          els.push(qe);
           break;
         case 'nmos': case 'pmos': {
           if (!assumptions.some(function (s) { return /^MOSFETs/.test(s); })) assumptions.push('MOSFETs: square law, V_t = 1 V, k′ = 200 µA/V² × W/L (W/L = 10 unless written)');
@@ -935,7 +961,8 @@
   }
   function bjtI(q, vc, vb, ve) {   // into c, b, e
     var s = q.pnp ? -1 : 1, vbe = s * (vb - ve), vbc = s * (vb - vc);
-    var ef = sexp(vbe / VT) - 1, er = sexp(vbc / VT) - 1, br = 1;
+    // nf: the forward emission coefficient, 2 for a Darlington, whose input is two base-emitter junctions in series (#439)
+    var ef = sexp(vbe / ((q.nf || 1) * VT)) - 1, er = sexp(vbc / VT) - 1, br = 1;
     var ic = q.is * (ef - er) - q.is / br * er, ib = q.is / q.beta * ef + q.is / br * er;
     ic += GMIN * (vc - ve) * s; ib += GMIN * vbe;
     return [s * ic, s * ib, -s * (ic + ib)];
@@ -1233,7 +1260,7 @@
         var ic = pinI[e.id + '.c'], ib = pinI[e.id + '.b'], s = e.pnp ? -1 : 1;
         var vbe = s * (V[n[1]] - V[n[2]]), vce = s * (V[n[0]] - V[n[2]]);
         r.lines = ['I_C ' + format(Math.abs(ic), 'A'), 'I_B ' + format(Math.abs(ib), 'A'), 'V_CE ' + format(vce, 'V')];
-        r.region = vbe < 0.5 ? 'cut off' : vce < 0.25 ? 'saturated' : 'active';
+        r.region = vbe < 0.5 * (e.nf || 1) ? 'cut off' : vce < 0.25 ? 'saturated' : 'active';
         r.p = ic * (V[n[0]] - V[n[2]]) + ib * (V[n[1]] - V[n[2]]);
         r.i = ic;
       } else if (e.kind === 'M') {
@@ -1505,7 +1532,9 @@
           lines.push(ref('D', e.id) + ' ' + nn(n[0]) + ' ' + nn(n[1]) + ' ' + model); break;
         }
         case 'Q': {
-          var qm = modelName(e.pnp ? 'QPNP' : 'QNPN', '_B' + tag(e.beta), function () { return (e.pnp ? 'PNP' : 'NPN') + '(Is=1e-14 Bf=' + e.beta + ')'; });
+          var qm = modelName(e.pnp ? 'QPNP' : 'QNPN', '_B' + tag(e.beta) + (e.nf !== 1 ? '_D' : ''), function () {
+            return (e.pnp ? 'PNP' : 'NPN') + '(Is=' + (e.nf !== 1 ? e.is.toExponential(4) : '1e-14') + ' Bf=' + e.beta + (e.nf !== 1 ? ' Nf=' + e.nf : '') + ')';
+          });
           lines.push(ref('Q', e.id) + ' ' + nn(n[0]) + ' ' + nn(n[1]) + ' ' + nn(n[2]) + ' ' + qm); break;
         }
         case 'M': {

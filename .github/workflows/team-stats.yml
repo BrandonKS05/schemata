@@ -11,6 +11,10 @@ name: Team stats
 # holds the same README, the open PR is left alone (no push, no new Tests run to cancel the one in flight).
 # CI on the stats PR: a push or PR made with GITHUB_TOKEN starts no workflows, so this dispatches Tests on the
 # team-stats branch itself (workflow_dispatch is the exception GitHub allows); Automerge then sees a green Tests run.
+# When GitHub Actions may not open pull requests (the repository setting "Allow GitHub Actions to create and approve
+# pull requests" is off, #429): team-stats keeps the pushed README, the job summary links the compare page to open the
+# PR by hand, and the run ends green; no labels or Tests run follow, as there is no PR. Any other failure to open it
+# still fails the run. team-stats already holding this README with no PR open: it is not pushed again (action "open").
 
 on:
   push:
@@ -52,15 +56,31 @@ jobs:
           action=$(CHANGED=$([ "$result" = changed ] && echo 1 || echo 0) EXISTING_PR="$existing" HEAD_SUBJECT="$head_subject" BRANCH_SAME="$same" node scripts/team-pr.js)
           echo "action: $action"
           [ "$action" = none ] && exit 0
-          git config user.name 'github-actions[bot]'
-          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
-          git checkout -B team-stats
-          git add README.md
-          git commit -q -m 'README: team stats'
-          git push --force origin HEAD:refs/heads/team-stats
+          if [ "$action" != open ]; then   # open: team-stats already holds this README
+            git config user.name 'github-actions[bot]'
+            git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+            git checkout -B team-stats
+            git add README.md
+            git commit -q -m 'README: team stats'
+            git push --force origin HEAD:refs/heads/team-stats
+          fi
           body='The README "Team" section, regenerated from the GitHub API by the Team stats workflow (scripts/team.js).'
-          if [ "$action" = create ]; then
-            gh pr create --base main --head team-stats --title 'README: team stats' --body "$body"
+          if [ "$action" = create ] || [ "$action" = open ]; then
+            if ! out=$(gh pr create --base main --head team-stats --title 'README: team stats' --body "$body" 2>&1); then
+              echo "$out"
+              if ! grep -q 'not permitted to create or approve pull requests' <<< "$out"; then exit 1; fi
+              compare="${GITHUB_SERVER_URL:-https://github.com}/${GH_REPO}/compare/main...team-stats?expand=1"
+              echo "::notice title=Team stats::GitHub Actions may not open pull requests here; team-stats holds the new README: $compare"
+              {
+                echo '### Team stats'
+                echo
+                echo 'The team-stats branch holds the regenerated README "Team" section, but GitHub Actions is not permitted to open pull requests in this repository, so no PR was opened.'
+                echo
+                echo "Open it from the compare page: $compare"
+              } >> "$GITHUB_STEP_SUMMARY"
+              exit 0
+            fi
+            echo "$out"
           fi
           n=$(gh pr list --state open --head team-stats --base main --json number --jq '.[0].number')
           gh pr edit "$n" --add-label infra --add-label risk:low --add-label automerge

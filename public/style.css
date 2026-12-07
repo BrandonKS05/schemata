@@ -930,6 +930,16 @@ main.phase-trace .phase-badge, main.phase-trace .vf-zoom { display: none !import
   .pp-card { display: none !important; }
   #inspector { margin-inline: 12px; }
   .sim { padding-left: 12px; padding-right: 12px; }
+  /* every control a finger can reach is at least 48 x 48 (#414; 44 is the floor, 48 leaves room for the edge pixel). Fields
+     and the small buttons get the real size. The top bar keeps #400's 44px look, and the Simulate table's part names stay
+     text, so both reach 48 with an invisible ::after centred on them (a tap there is the control's own) */
+  #addType, #addBtn, #askInput, #askBtn, #popRotate, #popDelete, #popType, #popId, #popValue { min-height: 48px; }
+  #askBtn { min-width: 48px; }
+  .topbar .btn, .topbar .icon-btn, .topbar .cam-chip, .sim-pick { position: relative; }
+  .topbar .btn::after, .topbar .icon-btn::after, .topbar .cam-chip::after, .sim-pick::after {
+    content: ''; position: absolute; left: 50%; top: 50%; width: max(100%, 48px); height: max(100%, 48px); transform: translate(-50%, -50%);
+  }
+  .sim td { height: 48px; }   /* one row per 48px, so the part names' areas don't overlap */
 }
 
 /* ---- motion (#318, spec §2): with reduced motion nothing moves at all: the current dots stop, the lamp holds, no transition */

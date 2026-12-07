@@ -476,7 +476,7 @@ select.field { appearance: none; -webkit-appearance: none; background-image: var
 .st-mark.ok { color: var(--ok); }
 .st-mark.warn { color: var(--warn-text); }
 .st-mark.bad { color: var(--danger); }
-.toast { position: relative; z-index: 41; min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--ink); }   /* in the flow, but drawn above an open sheet's scrim, so a message while it is open is seen */
+.toast { position: relative; z-index: 41; flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--ink); }   /* in the flow, but drawn above an open sheet's scrim, so a message while it is open is seen */
 .st-age { flex: none; color: var(--ink-2); }
 .st-keys { margin-left: auto; display: flex; gap: var(--s3); flex: none; }
 body:not(:has(> main.phase-locked)) .st-keys { display: none; }   /* the editing keys, only while editing */
@@ -889,6 +889,7 @@ main.phase-trace .phase-badge, main.phase-trace .vf-zoom { display: none !import
   main.phase-locked .instruments { border-left: 0; border-top: 1px solid var(--rule); }
   main.phase-locked .result .paper-wrap { flex: none; height: auto; }
   .paper-wrap { min-height: 56vw; }
+  .st-keys { display: none; }   /* spec §3: below 800 the message has the line to itself (#399) */
   .topbar .cam-chip .chip-act { display: none; }
 }
 

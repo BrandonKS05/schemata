@@ -49,6 +49,11 @@ test('index.html: a footer status line after main, with the mark, the message (r
   assert.doesNotMatch(html, /class="editbar-hint"/, 'the hints moved out of the edit bar');
 });
 
+test('at 800px and below the key hints leave the status line (spec §3)', () => {
+  const m = [...css.matchAll(/@media \(max-width: 800px\) \{([\s\S]*?)\n\}/g)].map((x) => x[1]).join('\n');
+  assert.match(m, /\.st-keys\s*\{[^}]*display:\s*none/);
+});
+
 test('the status line never floats: in the flow, 28px, and the columns leave room for it', () => {
   const s = rule('.statusline') || '';
   assert.match(s, /height:\s*var\(--status-h\)/);
@@ -68,12 +73,14 @@ test('toast.js: with stay, a message stays until the next one', () => {
   assert.equal(el.textContent, 'Saved'); assert.equal(el.hidden, false, 'not hidden after the time');
 });
 
-test('statusline.js: the kind of a message, and its age', () => {
+test('statusline.js: the mark for a kind the caller gives, neutral by default, and the age', () => {
+  // #399 round 1: the kind is never guessed from the words (that gave ✓ to failures); a message with no kind has no mark
   const St = require('../public/statusline.js');
-  assert.equal(St.kindOf('Could not build the netlist'), 'bad');
-  assert.equal(St.kindOf('Nothing to export yet'), 'warn');
-  assert.equal(St.kindOf('A pin name has no dots or spaces'), 'warn');
-  assert.equal(St.kindOf('SPICE netlist saved'), 'ok');
+  assert.equal(St.kindOf, undefined, 'no guessing from the words');
+  assert.deepEqual(St.mark('ok'), { glyph: '✓', cls: 'ok' });
+  assert.deepEqual(St.mark('warn'), { glyph: '!', cls: 'warn' });
+  assert.deepEqual(St.mark('bad'), { glyph: '×', cls: 'bad' });
+  for (const k of [undefined, '', 'info', 'Could not build the netlist']) assert.deepEqual(St.mark(k), { glyph: '', cls: '' }, 'neutral for ' + k);
   assert.equal(St.ago(5000), 'just now');
   assert.equal(St.ago(61000), '1 min ago');
   assert.equal(St.ago(5 * 60000), '5 min ago');
@@ -82,12 +89,85 @@ test('statusline.js: the kind of a message, and its age', () => {
   assert.ok(a > 0 && a < b, 'statusline.js loads before app.js');
 });
 
-test('app.js: toast() keeps its message (stay), sets the mark from its kind and ages it', () => {
+test('app.js: toast(msg, kind) keeps its message (stay), marks the kind it is given and ages it', () => {
   const f = body('toast');
+  assert.match(f, /^function toast\(msg, kind\)/);
   assert.match(f, /stay: true/);
-  assert.match(f, /StatusLine\.kindOf\(/);
+  assert.match(f, /StatusLine\.mark\(kind\)/);
   assert.match(f, /els\.stMark/);
   assert.match(app, /StatusLine\.ago\(/);
+});
+
+// #399 round 1: every message in public/ with its kind. A failure is 'bad' (×), nothing happened and why is 'warn' (!), a thing done
+// is 'ok' (✓), and news that is neither has no kind (no mark). A call not listed here must have no kind: it shows neutral, never ✓.
+const KINDS = {
+  "'Page set'": "'ok'",
+  'turn.cut': "'warn'",
+  "'Schematic changed'": "'ok'",
+  'state.readCut': "'warn'",
+  "'Read in ' + Math.round((last.ms || 0) / 1000) + ' s'": "'ok'",
+  "'Still reading, one moment'": null,
+  "'Opened ' + item.title": "'ok'",
+  "'Freezing this view to answer…'": null,
+  "'Questions are about a photo: go back to live and freeze the page'": "'warn'",
+  "'Still reading the picture, one moment'": null,
+  "on ? 'Reading the words on the page too' : 'Words off'": null,
+  'state.descCut': "'warn'",
+  "'Type a pin name first, like 8 or vcc'": "'warn'",
+  "'A pin name has no dots or spaces'": "'warn'",
+  "d < 0 ? 'Nothing to undo' : 'Nothing to redo'": "'warn'",
+  "d < 0 ? 'Undo' : 'Redo'": "'ok'",
+  'ok.why': "'bad'",
+  "'Back to what was read'": "'ok'",
+  "'Cleared'": "'ok'",
+  "c.id + ' checked'": "'ok'",
+  "'Nothing to export yet'": "'warn'",
+  "'Could not build the netlist'": "'bad'",
+  "'SPICE netlist saved'": "'ok'",
+  'msg': "ok ? 'ok' : 'bad'",
+  "'Nothing to save yet'": "'warn'",
+  "'PNG saved'": "'ok'",
+  'e.message': "'bad'",
+  "'SVG saved'": "'ok'",
+  "'PDF saved'": "'ok'",
+  "'Could not make the PDF: ' + e.message": "'bad'",
+  "'LaTeX exporter is unavailable'": "'bad'",
+  "'Could not read schematic for export'": "'bad'",
+  "SettingsActions.plain(e, 'load')": "'bad'",
+  "'Other settings saved. The key wasn’t: it doesn’t look like an Anthropic key' + (st.hasKey ? '. Your saved key is still in use.' : '.')": "'warn'",
+  "st.hasKey ? 'Settings saved' : 'Saved, but no API key yet'": "st.hasKey ? 'ok' : 'warn'",
+  "'Key removed'": "'ok'",
+};
+// toast( ... ) calls in public/*.js, split into the message and the kind at the top-level comma
+function toastCalls() {
+  const out = [];
+  for (const f of fs.readdirSync(path.join(root, 'public')).filter((n) => /\.js$/.test(n) && n !== 'latex-export.js')) {
+    const src = read('public/' + f);
+    for (const m of src.matchAll(/(^|[^\w.])toast\(/g)) {
+      let i = m.index + m[0].length, depth = 1, q = null, comma = -1; const start = i;
+      for (; i < src.length && depth; i++) {
+        const c = src[i];
+        if (q) { if (c === '\\') i++; else if (c === q) q = null; continue; }
+        if (c === "'" || c === '"' || c === '`') q = c;
+        else if (c === '(' || c === '[' || c === '{') depth++;
+        else if (c === ')' || c === ']' || c === '}') depth--;
+        else if (c === ',' && depth === 1 && comma < 0) comma = i;
+      }
+      const args = src.slice(start, i - 1);
+      if (/^msg, kind$/.test(args.trim()) && /function toast\($/.test(src.slice(m.index - 9, m.index + m[0].length))) continue;   // the definition
+      const msg = (comma < 0 ? args : src.slice(start, comma)).trim(), kind = comma < 0 ? null : src.slice(comma + 1, i - 1).trim();
+      out.push({ file: f, msg, kind });
+    }
+  }
+  return out;
+}
+test('every message in public/ has the kind its words mean; an unlisted one has no kind (neutral, never ✓)', () => {
+  const calls = toastCalls();
+  assert.ok(calls.length >= 40, 'found the toast calls: ' + calls.length);
+  const wrong = calls.filter((c) => (c.msg in KINDS ? KINDS[c.msg] : null) !== c.kind);
+  assert.deepEqual(wrong, [], 'kinds to fix (expected: ' + JSON.stringify(wrong.map((c) => KINDS[c.msg] === undefined ? null : KINDS[c.msg])) + ')');
+  const seen = new Set(calls.map((c) => c.msg));
+  assert.deepEqual(Object.keys(KINDS).filter((k) => !seen.has(k)), [], 'every listed message is still sent');
 });
 
 // ---- dialogs
@@ -204,6 +284,20 @@ test('in a browser: the status line covers nothing, dialogs have one primary and
       assert.deepEqual(errs, []);
       await ctx.close();
     }
+    // #399 round 1: at 390 the message has the line to itself, at least 200px (the key hints are gone below 800)
+    const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, reducedMotion: 'reduce' });
+    await ctx.addInitScript((c) => { if (sessionStorage.getItem('s')) return; sessionStorage.setItem('s', '1'); localStorage.setItem('cs.recent', JSON.stringify([{ id: 't1', title: 'Divider', at: Date.now(), circuit: c, notes: null }])); }, divider);
+    const p = await ctx.newPage();
+    await p.goto('http://127.0.0.1:' + port + '/'); await wait(800);
+    await p.evaluate(() => (document.getElementById('recentStartBtn').offsetParent ? document.getElementById('recentStartBtn') : document.getElementById('recentBtn')).click()); await wait(300);
+    await p.evaluate(() => document.querySelector('#recentList .recent-row .btn.primary').click()); await wait(800);
+    const text = await p.evaluate(() => document.getElementById('toast').textContent);
+    assert.ok(text.length > 0, 'a message shows at 390');
+    // the room a long message gets: the line's message part holds a 200-character message, ellipsized at what is left
+    const w = await p.evaluate(() => { const t = document.getElementById('toast'); t.textContent = 'x'.repeat(200); return { msg: t.getBoundingClientRect().width, keys: document.querySelector('.st-keys').getClientRects().length }; });
+    assert.ok(w.msg >= 200, 'the message has at least 200px at 390: ' + JSON.stringify(w));
+    assert.equal(w.keys, 0, 'no key hints at 390');
+    await ctx.close();
   } finally {
     srv.kill();
   }

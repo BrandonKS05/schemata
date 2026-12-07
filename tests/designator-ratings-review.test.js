@@ -34,3 +34,11 @@ test('with only a spaced rating after it, the token is still RKM: "R47 5 %", "R1
     assert.ok(r.notes.some((n) => /RKM/.test(n)), `${value}: ${JSON.stringify(r.notes)}`);
   }
 });
+
+test('round 3: a value with a space before any unit or multiplier the reader knows is one word (review of #381)', () => {
+  for (const [value, want] of [['R10 10 M', 10e6], ['R10 10 kohm', 10e3], ['R10 1 m', 1e-3], ['R10 10 mΩ', 10e-3], ['R10 4.7 kΩ', 4.7e3], ['R10 2.2 Mohm', 2.2e6], ['R10 10 Ω', 10], ['R10 0.25 W 4.7 k', 4.7e3]]) {
+    const r = read(value);
+    assert.ok(close(r.v, want), `${value} read as ${r.v}`);
+    assert.ok(r.notes.some((n) => /R10/.test(n) && /ignored/.test(n)), `${value}: ${r.notes}`);
+  }
+});

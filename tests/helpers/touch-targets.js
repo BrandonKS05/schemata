@@ -61,11 +61,12 @@ async function openApp(browser, port, vp, { sim = false, select = null, chat = f
 }
 
 // every visible control, measured in the page
-function measure(p) {
-  return p.evaluate(() => {
+function measure(p, scope) {   // scope (#460): only the controls inside elements matching this selector; the whole page without it
+  return p.evaluate((scope) => {
     const SEL = 'button, a[href], input:not([type=hidden]), select, textarea, [role=button], [tabindex="0"]';
     const seen = new Set(), out = [];
     for (const el of document.querySelectorAll(SEL)) {
+      if (scope && !el.closest(scope)) continue;
       if (seen.has(el) || el.closest('#paper, svg, [inert], dialog:not([open])') || el.hasAttribute('hidden') || el.closest('[hidden]')) continue;
       if (typeof el.checkVisibility === 'function' ? !el.checkVisibility({ checkVisibilityCSS: true }) : el.offsetParent === null) continue;
       seen.add(el);
@@ -82,7 +83,7 @@ function measure(p) {
       out.push({ label, tag: el.tagName.toLowerCase(), w: Math.round(r.width * 10) / 10, h: Math.round(r.height * 10) / 10, bad });
     }
     return out;
-  });
+  }, scope);
 }
 
 // one file for one viewport: a server and a browser, then three subtests (editing, simulating, chat) that fail listing every offender
@@ -157,4 +158,4 @@ function wideSuite() {
   }));
 }
 
-module.exports = { suite, wideSuite };
+module.exports = { suite, wideSuite, measure };

@@ -32,7 +32,7 @@ test('the over-limit checks run budget at most 3 times with no warm-up; the at-l
   const calls = budgetCalls(SRC);
   const over = calls.filter((c) => /over|x10/.test(c.what));
   const atLimit = calls.filter((c) => !/over|x10/.test(c.what));
-  assert.deepEqual(over.map((c) => c.what).sort(), ['10x over', '10x over, loaded', 'delaunay over a limit 8x under it'].sort(), 'the over-limit checks');
+  assert.deepEqual(over.map((c) => c.what).sort(), ['10x over', '10x over, loaded', 'delaunay over a limit 16x under it'].sort(), 'the over-limit checks');
   for (const c of over) {
     const runs = Number((/runs:\s*(\d+)/.exec(c.text) || [])[1]);
     const warm = Number((/warm:\s*(\d+)/.exec(c.text) || [])[1]);
@@ -45,10 +45,10 @@ test('the over-limit checks run budget at most 3 times with no warm-up; the at-l
 
 // #448 follow-up: "delaunay x10" was never 10x over its 40 ms: delaunay takes about 12 ms, so x10 was about 3x the limit,
 // 1.5x the 2x allowance, and on CI (run 47751913819) it passed. Its over-limit check now sets the limit from delaunay's
-// own measured time, 8x under it: 4x over the allowance on any runner, and one delaunay a run, so still fast.
-test('the delaunay over-limit check sets its limit 8x under delaunay\'s own measured time (#448)', () => {
-  const c = budgetCalls(SRC).find((x) => x.what === 'delaunay over a limit 8x under it');
+// own measured time, 16x under it: 8x over the allowance on any runner, and one delaunay a run, so still fast.
+test('the delaunay over-limit check sets its limit 16x under delaunay\'s own measured time (#448)', () => {
+  const c = budgetCalls(SRC).find((x) => x.what === 'delaunay over a limit 16x under it');
   assert.ok(c, 'the check is there');
-  assert.match(c.text, /budget\(\(\) => DV\.delaunay\(pts\), took \/ 8,/, 'one delaunay against a limit of its own time / 8');
+  assert.match(c.text, /budget\(\(\) => DV\.delaunay\(pts\), took \/ 16,/, 'one delaunay against a limit of its own time / 16');
   assert.match(SRC, /const took = .*\.(scaledMs|fnMs)/, 'took comes from the passing check\'s measurement');
 });

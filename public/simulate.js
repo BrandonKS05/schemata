@@ -17,8 +17,8 @@
   // dropout the input 2 V beyond gnd (its output sits 2 V short of the input, so no nearer than gnd); off always holds
   function regCheck(e, V) {
     var vin = V[e.nodes[0]] - V[e.nodes[2]], s = e.neg ? -1 : 1;
-    if (e.mode === 'regulating') return { ok: s * (vin - e.vset) >= REG_DROPOUT - 1e-6 };
-    if (e.mode === 'dropout') return { ok: s * vin >= REG_DROPOUT - 1e-6 };
+    if (e.mode === 'regulating') return { ok: s * (vin - e.vset) >= e.dv - 1e-6 };
+    if (e.mode === 'dropout') return { ok: s * vin >= e.dv - 1e-6 };
     return { ok: true };
   }
 
@@ -458,23 +458,106 @@
       if (/^(18650|21700|14500)$/.test(k)) return 3.7;
       return null;
     }
-    // A box that names a fixed 78xx (positive) or 79xx (negative) regulator in its value or id: "7805", "LM7805", "L7812",
-    // "MC78M05", "78L05", "7905" (#404). xx is the output in volts. Its pins by the names its wires use (in/vin/i,
-    // gnd/com/g, out/vout/o, any case) or by number in the TO-220 order (78xx: 1 in, 2 gnd, 3 out; 79xx: 1 gnd, 2 in, 3 out).
-    // Returns { name, v, pins: { in, gnd, out } | null, used } or null for any other box.
+    // A box that names a regulator in its value or id (#404, #416). Returns { name, v, dv, q, ref, pins: { in, ref, out } |
+    // null, used, adjMissing } or null for any other box. v is the output against its ref pin (gnd, or adj on an adjustable
+    // part), dv the dropout, q the current from in to ref (the quiescent current, or the adj pin's on an adjustable part).
+    //  - fixed 78xx (positive) and 79xx (negative): "7805", "LM7805", "L7812", "MC78M05", "78L05", "7905"; xx is the
+    //    output in volts; 2 V dropout, 5 mA quiescent; TO-220 78xx 1 in, 2 gnd, 3 out; 79xx 1 gnd, 2 in, 3 out (#404)
+    //  - adjustable LM317 / LM337 (and the 1117 with no voltage): out held 1.25 V beyond adj, 50 uA from adj; LM317
+    //    1 adj, 2 out, 3 in; LM337 1 adj, 2 in, 3 out; the 1117 1 adj, 2 out, 3 in with its 1.1 V dropout (#416)
+    //  - fixed LDOs AMS1117 / LM1117 / LD1117 -x.x (1.1 V dropout, 5 mA; 1 gnd, 2 out, 3 in), LM2937 -xx (0.5 V, 2 mA;
+    //    1 in, 2 gnd, 3 out), LP2950 -xx (0.5 V, 75 uA; TO-92 1 out, 2 gnd, 3 in) (#416). "-3.3", "-33", "V33" are 3.3 V.
+    // Pins by the names its wires use (in/vin/i, gnd/com/g or adj/adjust/a, out/vout/o, any case) or by number.
+    var REG_PIN = { in: /^(in|vin|i)$/i, gnd: /^(gnd|com|g)$/i, adj: /^(adj|adjust|a)$/i, out: /^(out|vout|o)$/i };
     function regulator(p) {
-      var RE = /(?:^|[^a-z0-9])[a-z]{0,3}(78|79)[a-z]?(\d{2})(?![0-9])/i, m = RE.exec(String(p.value || '')) || RE.exec(String(p.id || ''));
-      if (!m || +m[2] === 0) return null;
-      var neg = m[1] === '79', used = [];
-      conns.forEach(function (c) { [c.from, c.to].forEach(function (k) { if (k.indexOf(p.id + '.') === 0 && used.indexOf(k.slice(p.id.length + 1)) < 0) used.push(k.slice(p.id.length + 1)); }); });
-      var by = function (re) { var f = used.filter(function (n) { return re.test(n); }); return f.length === 1 ? f[0] : null; };
-      var pins = { in: by(/^(in|vin|i)$/i), gnd: by(/^(gnd|com|g)$/i), out: by(/^(out|vout|o)$/i) };
-      if (!(pins.in && pins.gnd && pins.out)) {
-        var num = used.every(function (n) { return /^[123]$/.test(n); }) && used.length === 3;
-        pins = num ? (neg ? { gnd: '1', in: '2', out: '3' } : { in: '1', gnd: '2', out: '3' }) : null;
+      var texts = [String(p.value || ''), String(p.id || '')], m, k, kind = null;
+      var ADJ = /(?:^|[^a-z0-9])(?:LM|L)?(317|337)[a-z]*(?![0-9])/i;
+      var LDO = /(?:^|[^a-z0-9])((?:AMS|LM|LD)1117|LM2937|LP2950)[a-z]*(?:[-_ ]?[a-z]*[-_ ]?(\d\.\d{1,2}|\d{2})(?![0-9.]))?/i;
+      var FIX = /(?:^|[^a-z0-9])[a-z]{0,3}(78|79)[a-z]?(\d{2})(?![0-9])/i;
+      for (k = 0; k < 2 && !kind; k++) {
+        if ((m = LDO.exec(texts[k]))) kind = 'ldo';
+        else if ((m = ADJ.exec(texts[k]))) kind = 'adj';
+        else if ((m = FIX.exec(texts[k])) && +m[2] !== 0) kind = 'fix';
       }
-      if (pins && used.some(function (n) { return n !== pins.in && n !== pins.gnd && n !== pins.out; })) pins = null;
-      return { name: m[0].replace(/^[^a-z0-9]/i, '').toUpperCase(), v: (neg ? -1 : 1) * +m[2], pins: pins, used: used };
+      if (!kind) return null;
+      var used = [];
+      conns.forEach(function (c) { [c.from, c.to].forEach(function (q) { if (q.indexOf(p.id + '.') === 0 && used.indexOf(q.slice(p.id.length + 1)) < 0) used.push(q.slice(p.id.length + 1)); }); });
+      var name = m[0].replace(/^[^a-z0-9]/i, '').toUpperCase(), r;
+      if (kind === 'fix') {
+        var neg = m[1] === '79';
+        r = { v: (neg ? -1 : 1) * +m[2], dv: REG_DROPOUT, q: REG_QUIESCENT, refName: 'gnd', order: neg ? ['ref', 'in', 'out'] : ['in', 'ref', 'out'] };
+      } else if (kind === 'adj') {
+        var n337 = m[1] === '337';
+        r = { v: n337 ? -1.25 : 1.25, dv: REG_DROPOUT, q: 50e-6, refName: 'adj', order: n337 ? ['ref', 'in', 'out'] : ['ref', 'out', 'in'], adjustable: true };
+      } else {
+        var fam = m[1].toUpperCase(), vt = m[2];
+        var volts = vt == null ? null : /\./.test(vt) ? +vt : fam === 'LM2937' && +vt <= 15 ? +vt : +vt / 10;
+        if (volts == null && /1117$/.test(fam)) r = { v: 1.25, dv: 1.1, q: 50e-6, refName: 'adj', order: ['ref', 'out', 'in'], adjustable: true };
+        else if (volts == null || !(volts > 0)) return null;
+        else if (/1117$/.test(fam)) r = { v: volts, dv: 1.1, q: 5e-3, refName: 'gnd', order: ['ref', 'out', 'in'] };
+        else if (fam === 'LM2937') r = { v: volts, dv: 0.5, q: 2e-3, refName: 'gnd', order: ['in', 'ref', 'out'] };
+        else r = { v: volts, dv: 0.5, q: 75e-6, refName: 'gnd', order: ['out', 'ref', 'in'] };
+      }
+      var by = function (re) { var f = used.filter(function (n) { return re.test(n); }); return f.length === 1 ? f[0] : null; };
+      var pins = { in: by(REG_PIN.in), ref: by(REG_PIN[r.refName]), out: by(REG_PIN.out) }, adjMissing = false;
+      if (!(pins.in && pins.ref && pins.out)) {
+        var named = pins.in && pins.out && !pins.ref && used.length === 2;
+        var num = used.every(function (n) { return /^[123]$/.test(n); });
+        if (num && used.length === 3) pins = { in: String(r.order.indexOf('in') + 1), ref: String(r.order.indexOf('ref') + 1), out: String(r.order.indexOf('out') + 1) };
+        else {
+          // an adjustable part with in and out wired and nothing on adj: its output is not set (#416)
+          adjMissing = r.adjustable && (named || num && used.length === 2 && used.indexOf(String(r.order.indexOf('ref') + 1)) < 0);
+          pins = null;
+        }
+      }
+      if (pins && used.some(function (n) { return n !== pins.in && n !== pins.ref && n !== pins.out; })) pins = null;
+      return { name: name, v: r.v, dv: r.dv, q: r.q, refName: r.refName, adjustable: !!r.adjustable, pins: pins, used: used, adjMissing: adjMissing };
+    }
+    // A zener's voltage (#419): a voltage written on it wins ("5V1", "12V", "5.1 V"); else its part number's: the 1N47xx
+    // (1 W) and 1N52xx (500 mW, and its MMSZ52xx surface-mount twin) series from their datasheet tables, and BZX55 / BZX79 / BZX84 / BZX85 / BZV55 / BZV85 / BZT52 codes
+    // by the voltage after their tolerance letter ("C5V1" = 5.1 V, "B12" = 12 V). The digits of a part number are never a
+    // voltage ("BZX55C5V1" read as 5 V). Both written and disagreeing: the written one, with a note. Null when neither.
+    var N47 = [3.3, 3.6, 3.9, 4.3, 4.7, 5.1, 5.6, 6.2, 6.8, 7.5, 8.2, 9.1, 10, 11, 12, 13, 15, 16, 18, 20, 22, 24, 27, 30, 33, 36, 39, 43, 47, 51, 56, 62, 68, 75, 82, 91, 100];
+    var N52 = [2.4, 2.5, 2.7, 2.8, 3.0, 3.3, 3.6, 3.9, 4.3, 4.7, 5.1, 5.6, 6.0, 6.2, 6.8, 7.5, 8.2, 8.7, 9.1, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 22, 24, 25, 27, 28, 30, 33, 36, 39, 43, 47, 51, 56, 60, 62, 68, 75];
+    function zenerCode(code) {   // "5V1" -> 5.1, "12" -> 12, "3V3" -> 3.3
+      var m = /^(\d+)(?:V(\d*))?$/i.exec(code);
+      return m ? +(m[1] + (m[2] ? '.' + m[2] : '')) : null;
+    }
+    function zenerVolts(p) {
+      var text = String(p.value == null ? '' : p.value).trim(), toks = text.split(/[\s;\/]+|,(?!\d)/).filter(Boolean);
+      var part = null, partV = null, written = null, seriesPart = false, why = '', m;
+      for (var i = 0; i < toks.length; i++) {
+        var t = toks[i], nx = toks[i + 1];
+        if ((m = /^(?:1N(47|52)|MMSZ(52))(\d\d)[A-D]?(?:T\d)?$/i.exec(t))) {
+          m = [m[0], m[1] || m[2], m[3]];
+          var tbl = m[1] === '47' ? N47 : N52, k = +m[2] - (m[1] === '47' ? 28 : 21);
+          if (k >= 0 && k < tbl.length && !seriesPart) { part = t; partV = tbl[k]; seriesPart = true; why = 'its datasheet voltage'; }
+          continue;
+        }
+        if ((m = /^(?:BZX(?:55|79|84|85)|BZV(?:55|85)|BZT52)-?[A-D](\d+(?:V\d*)?)$/i.exec(t))) {
+          // a BZ series part with its tolerance code ("BZX55C5V1", "BZX79-C12"): it wins over any bare code in the text
+          var cv = zenerCode(m[1]);
+          if (cv != null && cv > 0 && cv <= 200 && !seriesPart) { part = t; partV = cv; seriesPart = true; why = 'the voltage code after its tolerance letter'; }
+          continue;
+        }
+        if (partV == null && (m = /^(?:-?[A-D](\d{1,3}V\d+)|-[A-D](\d{1,3})|[BC](\d{2}))$/i.exec(t))) {
+          // a bare tolerance code (review of #421): the V-decimal form ("C5V1", "B4V7"), after a dash ("-C12"), or B or C
+          // with two digits ("B12", "C12"). Never a designator: "D1", "C1", "D12", "Z2" are names, not volts.
+          var bv = zenerCode(m[1] || m[2] || m[3]);
+          if (bv != null && bv > 0 && bv <= 200) { part = t; partV = bv; why = 'a zener voltage code'; }
+          continue;
+        }
+        if (written == null && (m = /^(\d+(?:\.\d+)?)V(\d*)$/i.exec(t.replace(/^(\d+),(\d+)(?=V$)/i, '$1.$2')))) { written = +(m[1] + (m[2] && m[1].indexOf('.') < 0 ? '.' + m[2] : '')); continue; }
+        if (written == null && /^\d+(?:\.\d+)?$/.test(t) && nx != null && /^(?:V|volts?)$/i.test(nx)) { written = +t; i++; continue; }
+      }
+      if (written != null) {
+        if (partV != null && Math.abs(partV - written) > 1e-9) assumptions.push(p.id + ': ' + part + ' is a ' + format(partV, 'V') + ' zener, which disagrees with the ' + format(written, 'V') + ' written: ' + format(written, 'V') + ' used');
+        return written;
+      }
+      if (partV != null) { assumptions.push(p.id + ': ' + part + ' read as a ' + format(partV, 'V') + ' zener (' + why + ')'); return partV; }
+      // anything else: the value reader, unless a word of letters and digits (a part number) is all there is
+      if (toks.some(function (t) { return /[a-z]\d|\d[a-uw-z]/i.test(t) && !/^\d+(?:\.\d+)?[mkM]?[VW]$/i.test(t); })) return null;
+      return parseValue(p.value, 'V');
     }
     // the backstop (review of #405): a capacitance of a farad or more, or an inductance of a henry or more, is rare on a
     // drawing, so one that no other note has explained gets a note of its own
@@ -517,8 +600,74 @@
     }
     // a power rating written with the value ("1W 10", "10 1/2W", "250mW 1k"): watts, or null when none is readable
     function rating(p) { var w = parseValue(p.value, 'W'); return w > 0 ? w : null; }
+    // A potentiometer's or trimmer's marking (#415). The value is the marking anywhere in the text, not the first number,
+    // which is often the part number: "WH148 B10K", "RK09 B10K", "3296W-1-103", "trim 104". Part numbers are skipped: the
+    // known pot and trimmer series (3296, 3362, 3386 and other four-digit trimmer series by number), and any word of
+    // letters and digits that is not a value ("WH148", "RK097", "R0904N", "PTV09", "3296W"). A taper letter (A, B, C, W)
+    // before the value is the taper, noted. A bare 3-digit code is EIA (103 = 10 kΩ), noted: always when its third digit
+    // is 1-9, and "100", "470" and the like only on a trimmer ("trim", or a trimmer series), else plain ohms.
+    // Returns null when the text needs none of this, { value, notes } to read instead, or { none, notes } when only a
+    // part number is written.
+    var POT_SERIES = /^(?:3006|3266|3296|3299|3306|3329|3362|3386)$/, TRIMMER_SERIES = /^(?:3006|3266|3296|3299|3306|3329|3362|3386)/;
+    var TAPER = { A: 'logarithmic (audio)', B: 'linear', C: 'reverse logarithmic', W: 'W' };
+    function potMarking(p) {
+      var text = String(p.value == null ? '' : p.value).trim();
+      if (!text) return null;
+      var VALUE = new RegExp('^(?:(?:\\d+(?:\\.\\d+)?|\\.\\d+)(?:(?:' + MULT + ')\\d*)?|\\d*(?:' + MULT + ')\\d+)(?:' + OHM + ')?$');
+      var UNIT = new RegExp('^(?:(?:' + MULT + ')(?:' + OHM + ')?|(?:' + OHM + '))$');
+      var isSeries = function (t) {
+        // a designator ("RV1", "VR2", "POT1") is not a part number: the readers after this one say so (#355)
+        if (/^[A-Za-z]{1,3}[1-9]\d?$/.test(t)) return false;
+        return POT_SERIES.test(t) || /^\d{4}[A-Za-z]+$/.test(t) && !VALUE.test(t) || /^[A-Za-z]{2,}\d[A-Za-z\d]*$/.test(t) && !VALUE.test(t) ||
+          /^[A-Za-z]\d+[A-Za-z]+$/.test(t) && !VALUE.test(t) && !/^[ABCW]/i.test(t);
+      };
+      var words = text.split(/[\s,;]+/), toks = [], skipped = [], trimmer = /\btrim/i.test(text);
+      words.forEach(function (wd) {
+        var parts = wd.split('-');
+        if (parts.length > 1 && isSeries(parts[0])) {
+          // a hyphenated part number ("3296W-1-103", "WH148-1A"): its last piece is the value when it reads as one
+          var last = parts[parts.length - 1], tail = parts.length > 2 || /^\d{3}$/.test(last) || /[kKmMRrΩ]/.test(last) && VALUE.test(last);
+          skipped.push(tail && VALUE.test(last) ? parts.slice(0, -1).join('-') : wd);
+          if (TRIMMER_SERIES.test(parts[0])) trimmer = true;
+          if (tail && VALUE.test(last)) toks.push(last);
+          return;
+        }
+        toks.push(wd);
+      });
+      var value = null, taper = null, i, at = -1;
+      for (i = 0; i < toks.length && value == null; i++) {
+        var t = toks[i], nx = toks[i + 1];
+        if (isSeries(t)) { skipped.push(t); if (TRIMMER_SERIES.test(t)) trimmer = true; continue; }
+        var tp = /^([ABCWabcw])(.*)$/.exec(t);
+        if (tp && tp[2] && VALUE.test(tp[2]) && /\d/.test(tp[2])) { taper = tp[1].toUpperCase(); value = tp[2]; at = i; break; }
+        if (tp && !tp[2] && nx != null && VALUE.test(nx) && /\d/.test(nx)) { taper = tp[1].toUpperCase(); value = nx; at = i; i++; if (toks[i + 1] != null && UNIT.test(toks[i + 1]) && /^[\d.]+$/.test(value)) value += toks[++i]; break; }
+        if (VALUE.test(t) && /\d/.test(t)) { value = t; at = i; if (nx != null && UNIT.test(nx) && /^[\d.]+$/.test(t)) value += toks[++i]; break; }
+      }
+      var notes = [], said = '“' + text + '”', rest = toks.slice(i + 1).filter(function (t) { return !isSeries(t); });
+      if (value == null) return skipped.length ? { none: true, ohms: 10000, rest: '', notes: [p.id + ': ' + said + ' is only a part number (' + skipped.join(', ') + '), with no value: assumed ' + format(10000, 'Ω')] } : null;
+      // the rest of the text after the value can name a series too ("B10K WH148", "103 3296")
+      toks.slice(i + 1).forEach(function (t) { if (POT_SERIES.test(t) || TRIMMER_SERIES.test(t) && isSeries(t)) trimmer = true; });
+      var eia = /^\d{3}$/.test(value) && (value.charAt(2) !== '0' || trimmer);
+      // a plain value is left to the readers after this one, unless words follow it: they are never read as its multiplier
+      // ("100 pot", "100 multiturn" are 100 Ω, not pico or milli; review of #415). One before it is a designator, theirs too.
+      if (!eia && !taper && !skipped.length && (at > 0 || !rest.length)) return null;
+      if (skipped.length) notes.push(p.id + ': ' + said + ': ' + skipped.join(', ') + ' is the part number, not the value');
+      if (taper) notes.push(p.id + ': ' + said + ': taper ' + taper + (TAPER[taper] !== taper ? ' (' + TAPER[taper] + ')' : '') + ', value ' + value);
+      if (eia) {
+        var ohms = +value.slice(0, 2) * Math.pow(10, +value.charAt(2));
+        notes.push(p.id + ': ' + said + ': the 3-digit EIA code ' + value + ' = ' + format(ohms, 'Ω'));
+        value = String(ohms);
+      }
+      // the value itself goes on as a number, never as text to be read again: "10000 pot" would read "p" as pico (review
+      // of #415). What else is written after it (a rating, a tolerance) is kept, apart, for the rating reader.
+      return { ohms: parseValue(value), value: value, rest: rest.join(' '), notes: notes };
+    }
+    var regWarnings = [];
     parts.forEach(function (p) {
-      p = withoutOwnId(p);
+      // a pot's marking first (#415): its part number is not its value, nor a designator
+      var potRead = p.type === 'potentiometer' ? potMarking(p) : null;
+      if (potRead) { potRead.notes.forEach(function (n) { assumptions.push(n); }); p = Object.assign({}, p, { value: potRead.rest, potOhms: potRead.ohms }); }
+      else p = withoutOwnId(p);
       var t = p.type, a, b, first = els.length;
       switch (t) {
         case 'resistor':
@@ -527,7 +676,7 @@
           break;
         case 'potentiometer': {
           a = pin(p, '1'); b = pin(p, '2'); var w = pin(p, 'w');
-          var total = Math.max(1e-3, Math.abs(val(p, null, 10000, 'Ω')));
+          var total = Math.max(1e-3, Math.abs(p.potOhms != null ? p.potOhms : val(p, null, 10000, 'Ω')));
           var pos = opts.wipers && opts.wipers[p.id] != null ? opts.wipers[p.id] : 0.5;
           pos = Math.min(0.999, Math.max(0.001, pos));
           els.push({ kind: 'R', id: p.id, part: 'a', nodes: [a, w], r: total * pos, pins: ['1', 'w'] });
@@ -627,7 +776,7 @@
             d.n = 2; d.is = 0.01 / Math.exp(vf / (2 * VT)); d.led = true; d.vf = vf;   // vf at 10 mA
           }
           if (t === 'zener') {
-            var bv = parseValue(p.value, 'V');
+            var bv = zenerVolts(p);
             if (bv == null) { bv = 5.1; assumptions.push(p.id + ': zener voltage taken as 5.1 V'); }
             d.bv = Math.abs(bv);
           }
@@ -669,14 +818,16 @@
         case 'ground': pin(p, '1'); break;
         case 'junction': case 'node': case 'terminal': pin(p, '1'); break;
         default: {
-          // a box naming a fixed 78xx / 79xx regulator, with its in, gnd and out pins matched, is simulated as one (#404)
+          // a box naming a regulator, with its in, gnd (or adj) and out pins matched, is simulated as one (#404, #416)
           var reg = t === 'other' ? regulator(p) : null;
           if (reg && reg.pins) {
-            els.push({ kind: 'U', id: p.id, nodes: [pin(p, reg.pins.in), pin(p, reg.pins.out), pin(p, reg.pins.gnd)], pins: [reg.pins.in, reg.pins.out, reg.pins.gnd],
-              vset: reg.v, neg: reg.v < 0, name: reg.name, heatsink: /heat\s*sink/i.test(String(p.notes || '') + ' ' + String(p.value || '')) });
+            els.push({ kind: 'U', id: p.id, nodes: [pin(p, reg.pins.in), pin(p, reg.pins.out), pin(p, reg.pins.ref)], pins: [reg.pins.in, reg.pins.out, reg.pins.ref],
+              vset: reg.v, neg: reg.v < 0, dv: reg.dv, q: reg.q, refName: reg.refName, adjustable: reg.adjustable, name: reg.name,
+              heatsink: /heat\s*sink/i.test(String(p.notes || '') + ' ' + String(p.value || '')) });
             break;
           }
-          if (reg) assumptions.push(p.id + ': ' + reg.name + ' is a regulator, but its pins (' + reg.used.join(', ') + ') are not in, gnd and out (or 1, 2, 3 in TO-220 order): not simulated');
+          if (reg && reg.adjMissing) regWarnings.push(p.id + ' (' + reg.name + '): adj is not connected: output not set, so it is not simulated');
+          else if (reg) assumptions.push(p.id + ': ' + reg.name + ' is a regulator, but its pins (' + reg.used.join(', ') + ') are not in, ' + reg.refName + ' and out (or 1, 2, 3 in its package order): not simulated');
           pin(p, '1'); pin(p, '2');
           skipped.push(p.id);
         }
@@ -685,6 +836,7 @@
     });
     if (skipped.length) assumptions.push(skipped.join(', ') + ': unknown part' + (skipped.length > 1 ? 's' : '') + ', left out');
     var boxWarnings = onlyThrough(skipped);
+    boxWarnings = regWarnings.concat(boxWarnings);
 
     // Names: a drawn name (node, terminal, rail) when the net has one, else N1, N2...
     var count = 0;
@@ -840,7 +992,7 @@
         var n = e.nodes;
         if (e.kind === 'R') g(n[0], n[1], 1 / e.r);
         else if (e.kind === 'I') { inj(n[0], -e.i * scale); inj(n[1], e.i * scale); }   // current runs from pin 1 to pin 2 inside, out of pin 2
-        else if (e.kind === 'U') { var q = (e.neg ? -REG_QUIESCENT : REG_QUIESCENT) * scale; inj(n[0], -q); inj(n[2], q); }   // in -> gnd
+        else if (e.kind === 'U') { var q = (e.neg ? -e.q : e.q) * scale; inj(n[0], -q); inj(n[2], q); }   // in -> gnd (or adj)
         else if (e.kind === 'D' || e.kind === 'Q' || e.kind === 'M') {
           // linearise: I(V) ≈ I0 + J (V - V0), with J by finite differences
           var I0 = deviceCurrents(e, V), h = 1e-6;
@@ -870,7 +1022,7 @@
           if (uo >= 0) A[uo][r] -= 1;
           // off (too little input to give any output): out sits at gnd
           if (e.drop === 'off') { if (uo >= 0) A[r][uo] += 1; if (ug >= 0) A[r][ug] -= 1; b[r] = 0; }
-          else if (e.drop) { if (ui >= 0) A[r][ui] += 1; if (uo >= 0) A[r][uo] -= 1; b[r] = (e.neg ? -REG_DROPOUT : REG_DROPOUT) * scale; }
+          else if (e.drop) { if (ui >= 0) A[r][ui] += 1; if (uo >= 0) A[r][uo] -= 1; b[r] = (e.neg ? -e.dv : e.dv) * scale; }
           else { if (uo >= 0) A[r][uo] += 1; if (ug >= 0) A[r][ug] -= 1; b[r] = e.vset * scale; }
         } else {   // ideal op-amp: V(out) = A (V(inp) - V(inn)), current into out is the branch unknown
           var o = row(n[0]), p = row(n[1]), m = row(n[2]);
@@ -1013,7 +1165,7 @@
       else if (e.kind === 'V') { i = Math.abs(e._i) < leak ? 0 : e._i; into(e.id, e.pins[0], i); if (e.pins[1]) into(e.id, e.pins[1], -i); }
       else if (e.kind === 'I') { i = e.i; into(e.id, '1', i); into(e.id, '2', -i); }
       else if (e.kind === 'E') { into(e.id, 'out', e._i); into(e.id, 'inp', 0); into(e.id, 'inn', 0); }
-      else if (e.kind === 'U') { var uq = e.neg ? -REG_QUIESCENT : REG_QUIESCENT; into(e.id, e.pins[0], e._i + uq); into(e.id, e.pins[1], -e._i); into(e.id, e.pins[2], -uq); }
+      else if (e.kind === 'U') { var uq = e.neg ? -e.q : e.q; into(e.id, e.pins[0], e._i + uq); into(e.id, e.pins[1], -e._i); into(e.id, e.pins[2], -uq); }
       else if (e.kind === 'D' || e.kind === 'Q' || e.kind === 'M') { var I = deviceCurrents(e, V); e.pins.forEach(function (p, k) { into(e.id, p, I[k]); }); }
       else e.pins.forEach(function (p) { into(e.id, p, 0); });
       e._v = V[n[0]] - V[n[1] || 0];
@@ -1037,12 +1189,15 @@
         r.p = id * (V[n[0]] - V[n[2]]);
         r.i = id;
       } else if (e.kind === 'U') {
-        var vo = V[n[1]] - V[n[2]], vi = V[n[0]] - V[n[2]];
-        r.v = vo; r.i = e._i; r.p = (V[n[0]] - V[n[1]]) * e._i;   // (Vin - Vout) x Iout
+        // the readout is against the circuit's ground, as every other part's is; the ref pin (gnd, or adj) only sets the
+        // output (review of #416: an LM317 read V_out 1.25 V, its output against adj)
+        var vo = V[n[1]], vi = V[n[0]];
+        r.v = vo; r.i = e._i; r.p = (vi - vo) * e._i;   // (Vin - Vout) x Iout
         r.lines = ['V_out ' + format(vo, 'V'), 'I_out ' + format(Math.abs(e._i), 'A'), 'P ' + format(Math.abs(r.p), 'W')];
         r.region = e.drop === 'off' ? 'off' : e.drop ? 'dropout' : 'regulating';
+        var setTo = e.adjustable ? 'the output its divider sets' : 'its ' + format(e.vset, 'V') + ' output' + (Math.abs(V[n[2]]) > 1e-9 ? ' (above its gnd pin, at ' + format(V[n[2]], 'V') + ')' : '');
         if (e.drop === 'off') warnings.push(e.id + ' (' + e.name + ') is off: its input is ' + format(vi, 'V') + ', not enough to give any output');
-        else if (e.drop) warnings.push(e.id + ' (' + e.name + ') is in dropout: its input is ' + format(vi, 'V') + ', less than 2 V beyond its ' + format(e.vset, 'V') + ' output, so the output is ' + format(vo, 'V'));
+        else if (e.drop) warnings.push(e.id + ' (' + e.name + ') is in dropout: its input is ' + format(vi, 'V') + ', less than ' + format(e.dv, 'V') + ' beyond ' + setTo + ', so the output is ' + format(vo, 'V'));
         if (Math.abs(r.p) > 1.5 && !e.heatsink) warnings.push(e.id + ' (' + e.name + ') dissipates ' + format(Math.abs(r.p), 'W') + ': above about 1.5 W it needs a heatsink');
       } else if (e.kind === 'E') {
         r.lines = ['V_out ' + format(V[n[0]], 'V'), 'I_out ' + format(-e._i, 'A')];
@@ -1307,16 +1462,16 @@
           // a behavioural source holds out against gnd: at its setting, at most 2 V short of in, and never past gnd (review
           // of #409). A 0 V source senses the output current and an F source draws the same from in, with the 5 mA quiescent.
           var vin = 'V(' + nn(n[0]) + ',' + nn(n[2]) + ')';
-          var lim = e.neg ? 'min(0,max(' + e.vset + ',' + vin + '+2))' : 'max(0,min(' + e.vset + ',' + vin + '-2))';
+          var lim = e.neg ? 'min(0,max(' + e.vset + ',' + vin + '+' + e.dv + '))' : 'max(0,min(' + e.vset + ',' + vin + '-' + e.dv + '))';
           var inner = String(e.id).replace(/[^A-Za-z0-9_]/g, '_') + '_reg', kk = 2, innerBase = /^\d/.test(inner) ? 'N' + inner : inner;
           inner = innerBase; while (taken[inner.toLowerCase()]) inner = innerBase + '_' + (kk++);
           taken[inner.toLowerCase()] = true;
           var sense = ref('V', e.id, 'sense');
-          lines.push('* ' + e.id + ': ' + e.name + ' regulator: out held at ' + e.vset + ' V, at most 2 V short of in and never past gnd; in carries the output current and 5 mA');
+          lines.push('* ' + e.id + ': ' + e.name + ' regulator: out held ' + e.vset + ' V from ' + e.refName + ', at most ' + e.dv + ' V short of in and never past ' + e.refName + '; in carries the output current and ' + spiceNum(e.q) + 'A to ' + e.refName);
           lines.push(ref('B', e.id) + ' ' + inner + ' ' + nn(n[2]) + ' V=' + lim);
           lines.push(sense + ' ' + inner + ' ' + nn(n[1]) + ' 0');
           lines.push(ref('F', e.id) + ' ' + nn(n[0]) + ' ' + nn(n[2]) + ' ' + sense + ' 1');
-          lines.push(ref('I', e.id) + ' ' + nn(n[0]) + ' ' + nn(n[2]) + ' DC ' + spiceNum(e.neg ? -REG_QUIESCENT : REG_QUIESCENT)); break;
+          lines.push(ref('I', e.id) + ' ' + nn(n[0]) + ' ' + nn(n[2]) + ' DC ' + spiceNum(e.neg ? -e.q : e.q)); break;
         }
         case 'E': {
           // the supply pins, when wired, go to the subcircuit so the output clips at them as it does in the app

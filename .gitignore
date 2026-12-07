@@ -7,3 +7,4 @@ node_modules
 .claude/
 dist/
 build/deskview
+test-report.json

@@ -3676,7 +3676,8 @@
   }
   function deleteSelection() {
     var s = state.sel; if (!s || !state.circuit) return;
-    var next = null, wasIn = document.activeElement && document.activeElement.closest && document.activeElement.closest('#paper');
+    // where the focus was when the delete started: the drawing, or the inspector whose controls are about to hide (#413)
+    var ae = document.activeElement, next = null, wasIn = !!(ae && ae.closest && ae.closest('#paper, #inspector'));
     if (s.kind === 'comp') {
       var list = navParts(), after = PartNav.nextPart(list, s.id, 1);
       next = after !== s.id ? after : null;   // the next part in reading order goes on being selected (#401)
@@ -3690,6 +3691,7 @@
     changed();
     if (next) { if (wasIn) { focusPart(next); setTimeout(function () { if (state.sel && state.sel.id === next) focusPart(next); }, 0); } }   // again after the redraw: parts.js puts focus back near where it was
     else if (s.kind === 'wire' || wasIn) focusPaper();   // { or } goes on from here; with no part left, the drawing
+    if (wasIn) setTimeout(function () { var a = document.activeElement; if (!a || a === document.body || !a.isConnected) focusPaper(); }, 0);   // never left on <body>
   }
   function touches(w, id, split) { var f = split || Schematic.endSplitter(comps()), a = f(w.from), b = f(w.to); return !!(a && a.id === id) || !!(b && b.id === id); }
   function renameComp(comp, newId) {

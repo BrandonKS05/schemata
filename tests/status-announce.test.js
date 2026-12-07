@@ -153,3 +153,33 @@ test('in a browser: walking speaks each part once (its own name), the key help o
     await ctx.close();
   } finally { srv.kill(); }
 }));
+
+// #413 round 2: the inspector's Delete button on the only part hides itself; the focus goes to the drawing, not <body>
+test('in a browser: Delete from the inspector on the last part leaves the focus on #paper and says "R1 deleted."', { timeout: 120000 }, (t) => withBrowser(t, async (browser) => {
+  const port = 3900 + Math.floor(Math.random() * 100);
+  const srv = spawn(process.execPath, [path.join(root, 'scripts', 'dev.js')], { cwd: root, env: Object.assign({}, process.env, { PORT: String(port) }), stdio: 'ignore' });
+  try {
+    let ok = false;
+    for (let i = 0; i < 100 && !(ok = await up(port)); i++) await wait(100);
+    assert.ok(ok, 'the dev server answers');
+    const one = { components: [{ id: 'R1', type: 'resistor', value: '3.9k', x: 40, y: 30, rotation: 0 }], wires: [] };
+    const ctx = await browser.newContext({ viewport: { width: 1280, height: 900 }, reducedMotion: 'reduce' });
+    await ctx.addInitScript((c) => { if (sessionStorage.getItem('s')) return; sessionStorage.setItem('s', '1'); localStorage.setItem('cs.recent', JSON.stringify([{ id: 't1', title: 'Test', at: Date.now(), circuit: c, notes: null }])); }, one);
+    const p = await ctx.newPage(); const errs = []; p.on('pageerror', (e) => errs.push(String(e)));
+    await p.goto('http://127.0.0.1:' + port + '/'); await wait(800);
+    await p.evaluate(() => document.getElementById('recentStartBtn').click()); await wait(300);
+    await p.evaluate(() => document.querySelector('#recentList .recent-row .btn.primary').click()); await wait(800);
+    await p.keyboard.press('Escape'); await wait(150);
+    await p.focus('#paper'); await p.keyboard.press('Tab'); await wait(150);
+    assert.equal(await p.evaluate(() => window.__cs.state.sel && window.__cs.state.sel.id), 'R1');
+    let on = false;   // Tab on to the inspector's Delete
+    for (let i = 0; i < 30 && !on; i++) { await p.keyboard.press('Tab'); await wait(60); on = await p.evaluate(() => document.activeElement && document.activeElement.id === 'popDelete'); }
+    assert.ok(on, 'Tab reaches the inspector\'s Delete');
+    await p.keyboard.press('Enter'); await wait(300);
+    assert.equal(await p.evaluate(() => window.__cs.state.circuit.components.length), 0, 'R1 is gone');
+    assert.equal(await p.evaluate(() => document.activeElement && document.activeElement.id), 'paper', 'the focus is on the drawing, not <body>');
+    assert.equal(await p.evaluate(() => document.getElementById('inspHint').textContent), 'R1 deleted.');
+    assert.deepEqual(errs, []);
+    await ctx.close();
+  } finally { srv.kill(); }
+}));

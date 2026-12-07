@@ -124,6 +124,28 @@ function judge({ files = [], runs = [], listed, status } = {}) {
   return { checks, kick: checks === 'unrun' ? kick : [] };
 }
 
+// The commit status Automerge sets itself (#444) on a head it brought up to date: that head's pull_request runs are
+// held for approval and the runs it dispatches don't show as the pull request's checks, so this is what shows there.
+const OWN_CONTEXT = 'automerge/checks';
+
+// The commit status of a head as the judge reads it (#444): commits/<sha>/status, with Automerge's own context left
+// out (else its own pending status would hold the head it marks), and the combined state worked out again from the
+// rest: failure if any failed or errored, pending if any is pending, else success. own: the state of its own context.
+function commitStatus(raw = {}) {
+  const all = Array.isArray(raw.statuses) ? raw.statuses : null;
+  if (!all) return { state: raw.state, total: Number(raw.total_count) || 0, own: null };
+  const ownS = all.find((s) => s.context === OWN_CONTEXT);
+  const rest = all.filter((s) => s.context !== OWN_CONTEXT);
+  const state = rest.some((s) => s.state === 'failure' || s.state === 'error') ? 'failure'
+    : rest.some((s) => s.state === 'pending') ? 'pending' : 'success';
+  return { state, total: rest.length, own: ownS ? ownS.state : null };
+}
+
+// What automerge/checks says for a judgement (#444); null: say nothing (a head it could not read).
+function ownState(checks) {
+  return { green: 'success', red: 'failure', pending: 'pending', unrun: 'pending' }[checks] || null;
+}
+
 // The review gate for risk:high (#320). The reviewer agents post as schemata-red[bot], and a review's body has a line
 // "Verdict: CLEAN" or "Verdict: ISSUES". Only that account's reviews count (the repository is public: anyone can post
 // a review), and only its newest verdict: ISSUES after a CLEAN is not clean.
@@ -232,7 +254,8 @@ function redIssue({ name, sha, url, event }) {
   };
 }
 
-module.exports = { freshness, matchPaths, prPaths, checksFor, requiredChecks, newestRuns, judge, pick, reviewCommit, reviewGate, redIssue, CHECKS };
+module.exports = { freshness, matchPaths, prPaths, checksFor, requiredChecks, newestRuns, judge, pick, reviewCommit, reviewGate, redIssue,
+  commitStatus, ownState, OWN_CONTEXT, CHECKS };
 
 if (require.main === module) {
   const [cmd, arg] = process.argv.slice(2);
@@ -244,6 +267,10 @@ if (require.main === module) {
     console.log(JSON.stringify(newestRuns(JSON.parse(fs.readFileSync(0, 'utf8') || '[]'))));
   } else if (cmd === 'judge') {
     console.log(JSON.stringify(judge(JSON.parse(fs.readFileSync(0, 'utf8') || '{}'))));
+  } else if (cmd === 'status') {
+    console.log(JSON.stringify(commitStatus(JSON.parse(fs.readFileSync(0, 'utf8') || '{}'))));
+  } else if (cmd === 'own-state') {
+    console.log(ownState(arg) || '');
   } else if (cmd === 'pick') {
     console.log(JSON.stringify(pick(JSON.parse(fs.readFileSync(0, 'utf8') || '[]'), arg, { merged: process.env.MERGED })));
   } else if (cmd === 'review-commit') {
@@ -258,5 +285,5 @@ if (require.main === module) {
   } else if (cmd === 'red') {
     const e = process.env;
     console.log(JSON.stringify(redIssue({ name: e.RUN_NAME, sha: e.RUN_SHA, url: e.RUN_URL, event: e.RUN_EVENT })));
-  } else { console.error('usage: automerge-plan.js fresh <behind_by> | checks < files | newest < runs.json | judge < head.json | pick merge|update < prs.json | required < files | all-checks | red'); process.exit(2); }
+  } else { console.error('usage: automerge-plan.js fresh <behind_by> | checks < files | newest < runs.json | judge < head.json | status < commit-status.json | own-state <checks> | pick merge|update < prs.json | required < files | all-checks | red'); process.exit(2); }
 }

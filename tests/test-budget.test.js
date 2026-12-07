@@ -53,8 +53,9 @@ test('the report credits a test to the file that ran it, not the helper that def
     assert.match(fileOf('b own'), /tests[/\\]b\.test\.js$/);
     assert.ok(!all.some((t) => /helpers/.test(t.file)), JSON.stringify(all));
     assert.ok(Array.isArray(s.report.files) && s.report.files.length === 2, 'each file and its time');
-    assert.match(s.report.files[0].file, /a\.test\.js$/, 'the slowest file first');
-    assert.ok(s.report.files[0].ms >= 150);
+    const a = s.report.files.find((f) => /a\.test\.js$/.test(f.file));
+    assert.ok(a && a.ms >= 150, 'a.test.js took its 200 ms: ' + JSON.stringify(s.report.files));
+    assert.ok(s.report.files[0].ms >= s.report.files[1].ms, 'the slowest file first');
     assert.ok(s.report.totalMs >= s.report.files[0].ms, 'the whole run');
   } finally { s.done(); }
 });

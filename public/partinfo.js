@@ -21,7 +21,15 @@
   // "390 Ω", never "390" at a line's end and "Ω" on the next: a number and its unit, joined by a no-break space
   // (in the card only; the note itself is left as the model wrote it)
   function glue(t) { return t.replace(/(\d)[ \t]+(?=[pnuµμmkKMG]?(?:Ω|ohms?\b|V\b|A\b|F\b|H\b|W\b|Hz\b|s\b)|%|°)/g, '$1 '); }
-  var api = { parse: parse, glue: glue };
+  // what a screen reader hears on the part: "R2, resistor, 1k" (id, type, value; #401), plus "check: …" when unsure
+  function spoken(titleText, dataId) {
+    var lines = String(titleText || '').split('\n'), head = lines[0].split(' · ');
+    var id = head[0].trim() || dataId || '', type = (head[1] || '').trim(), value = head.slice(2).join(' · ').trim();
+    if (/^[A-Z][a-z]/.test(type)) type = type.charAt(0).toLowerCase() + type.slice(1);
+    var check = (lines.filter(function (l) { return /^Check: /.test(l); })[0] || '').replace(/^Check: /, '');
+    return [id, type, value].filter(Boolean).join(', ') + (check ? ', check: ' + check : '');
+  }
+  var api = { parse: parse, glue: glue, spoken: spoken };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else global.PartInfo = api;
 })(typeof window !== 'undefined' ? window : globalThis);

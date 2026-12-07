@@ -2,7 +2,7 @@
 'use strict';
 // Checks the launch check's result (#397), for the App build workflow:
 //   node scripts/check-app-smoke.js <result.json>
-// The built app, started with SCHEMATA_SMOKE=1 SCHEMATA_SMOKE_RESULT=<result.json> (electron/smoke.js), writes whether
+// The built app, started with SCHEMATA_SMOKE set to 1 and SCHEMATA_SMOKE_RESULT to <result.json> (electron/smoke.js), writes whether
 // its hidden window loaded and painted its main UI, which version the page was given, and the renderer's errors.
 // This fails unless it loaded, painted, laid out the main UI, logged no error, and has package.json's version.
 // Exits 0 when all is well, 1 listing every problem (a missing or unreadable result is one).

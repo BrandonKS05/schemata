@@ -1,10 +1,11 @@
 /* Schemata - which edit action a keydown triggers on a frozen drawing (tests/editkeys.test.js); public/app.js runs it.
    Returns 'undo' (⌘Z / Ctrl+Z), 'redo' (⇧⌘Z, ⌘Y, Ctrl+Y), 'escape', and, with a part selected, 'delete' (Delete or
-   Backspace), 'rotate' (R) or 'move:dx,dy' (the arrows, by 2); otherwise null.
+   Backspace), 'rotate' (R) or 'move:dx,dy' (Alt+arrows, one grid step of 2; #401); otherwise null. The plain arrows,
+   like Tab, walk the parts on the drawing (public/app.js, partNavKey).
    e: a keydown (key, metaKey, ctrlKey, shiftKey, altKey, target).
    ctx: { frozen, hasSel, wiring, dialogOpen, settingsOpen, setupOpen }.
    Nothing fires when not frozen, while a dialog or sheet is open (its own keys win), while typing in a field, or for
-   R, Delete or the arrows with ⌘, Ctrl or Alt held: ⌘R reloads, ⌘⌫ and ⌥-arrows belong to the system.
+   R or Delete with ⌘, Ctrl or Alt held, or the arrows with ⌘ or Ctrl: ⌘R reloads, ⌘⌫ and ⌘-arrows belong to the system.
    fieldKeyFor(e): in a part's Value, Id or Text field, 'commit' for Enter and 'cancel' for Escape, otherwise null;
    null too while an input method is composing (its Enter picks a word) or with ⌘, Ctrl or Alt held (#139). */
 (function (global) {
@@ -22,10 +23,10 @@
       if (k === 'y' || k === 'Y') return 'redo';
       return null;
     }
-    if (cmd || e.altKey || !ctx.hasSel) return null;
+    if (cmd || !ctx.hasSel) return null;
+    if (e.altKey) return MOVES[k] ? 'move:' + MOVES[k][0] + ',' + MOVES[k][1] : null;   // a nudge (#401)
     if (k === 'Delete' || k === 'Backspace') return 'delete';
     if (k === 'r' || k === 'R') return 'rotate';
-    if (MOVES[k]) return 'move:' + MOVES[k][0] + ',' + MOVES[k][1];
     return null;
   }
   function fieldKeyFor(e) {

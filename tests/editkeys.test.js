@@ -34,11 +34,14 @@ test('R and r rotate the selected part', () => {
 });
 
 test('the arrows move the selected part by 2', () => {
-  assert.equal(editKeyFor(key('ArrowLeft'), ctx()), 'move:-2,0');
-  assert.equal(editKeyFor(key('ArrowRight'), ctx()), 'move:2,0');
-  assert.equal(editKeyFor(key('ArrowUp'), ctx()), 'move:0,-2');
-  assert.equal(editKeyFor(key('ArrowDown'), ctx()), 'move:0,2');
-  assert.equal(editKeyFor(key('ArrowLeft'), ctx({ hasSel: false })), null);
+  // #401: Alt+arrows nudge one grid step; the plain arrows walk the parts (app.js), so they are not an edit
+  assert.equal(editKeyFor(key('ArrowLeft', { altKey: true }), ctx()), 'move:-2,0');
+  assert.equal(editKeyFor(key('ArrowRight', { altKey: true }), ctx()), 'move:2,0');
+  assert.equal(editKeyFor(key('ArrowUp', { altKey: true }), ctx()), 'move:0,-2');
+  assert.equal(editKeyFor(key('ArrowDown', { altKey: true }), ctx()), 'move:0,2');
+  assert.equal(editKeyFor(key('ArrowLeft', { altKey: true }), ctx({ hasSel: false })), null);
+  for (const k of ['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown']) assert.equal(editKeyFor(key(k), ctx()), null, k + ' alone walks, it does not move');
+  for (const mod of ['metaKey', 'ctrlKey']) assert.equal(editKeyFor(key('ArrowLeft', { [mod]: true, altKey: true }), ctx()), null, mod + '+Alt+arrow is the system\'s');
 });
 
 test('Escape is escape, with or without a selection or a wire in progress', () => {

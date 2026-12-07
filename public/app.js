@@ -81,7 +81,7 @@
     ['frame', 'overlay', 'viewfinder', 'tags', 'cameraMsg', 'cameraMsgText', 'openDeskBtn', 'restartBtn', 'privacyBtn', 'dbg', 'dbgStat', 'dbgGrid', 'dbgForget', 'dbgDefaults', 'setup', 'setupCard', 'setupOutline', 'setupPoly', 'setupHint', 'setupBar', 'setupScore', 'setupUse', 'setupSkip', 'setupFlow', 'sfTitle', 'sfSkip', 'sfScan', 'sfScanStatus', 'sfScanCanvas', 'sfScanHud', 'sfPrompt', 'sfArrow', 'sfRing', 'sfLines', 'sfScanBar', 'sfScanFill', 'sfAlign', 'sfAngle', 'sfHint', 'sfMeter', 'sfMeterFill', 'sfChecks', 'sfBadge', 'sfScene', 'sfHud', 'sfMorph', 'sfStart', 'sfAnyway', 'homeBtn', 'phaseBadge', 'readCard', 'rcTitle', 'rcTime', 'rcSteps', 'rcThink', 'rcList', 'rcMini', 'rcFoot', 'fly', 'liveHint', 'liveHintText', 'liveHintBtn', 'setupBtn', 'hudStatus', 'hudMode', 'hudBar', 'hudInfo', 'hudStats', 'hudLog', 'zoomBar', 'zoomRange', 'zoomLabel', 'zoomReset',
       'settingsBtn', 'liveControls', 'frozenControls', 'shutterBtn', 'retakeBtn',
       'resultCard', 'barTools', 'rail', 'instruments', 'descBox', 'camChip', 'camChipImg', 'camChipState', 'camState', 'camWhy', 'title', 'meta', 'titleBlock', 'tbParts', 'tbWires', 'tbRead', 'clearBtn', 'undoBtn', 'pngBtn', 'svgBtn', 'pdfBtn', 'steadyMark', 'recentBtn', 'recentStartBtn', 'recentDialog', 'recentClose', 'recentList', 'recentEmpty', 'latexBtn', 'latexDialog', 'latexClose', 'latexAnnotations', 'latexCode', 'latexWarnings', 'latexStatus', 'latexCopy', 'simBtn', 'spiceBtn', 'simPanel', 'simControls', 'simError', 'simWarn', 'simTable', 'simAssumeBox', 'simAssume', 'editbar', 'addType', 'addBtn', 'newPin', 'newPinPart', 'newPinName', 'paper', 'errorBox', 'errRetry',
-      'statusLine', 'stMark', 'stAge', 'stKeyLive', 'inspector', 'inspHint', 'inspComp', 'inspWire', 'popType', 'popId', 'popValue', 'popRole', 'popRotate', 'popDelete', 'wireLabel', 'wireDelete',
+      'statusLine', 'stMark', 'stAge', 'stKeyLive', 'inspector', 'inspHint', 'inspComp', 'inspWire', 'popRef', 'popKind', 'popRead', 'readV', 'readI', 'readP', 'simVmin', 'simVmax', 'popType', 'popId', 'popValue', 'popRole', 'popRotate', 'popDelete', 'wireLabel', 'wireDelete',
       'chat', 'chatLog', 'askbar', 'askInput', 'askBtn', 'askReason', 'problems', 'toast', 'inspLabel', 'popText', 'popSize', 'labelDelete', 'descBox', 'descText', 'descRefresh', 'descInPng', 'descQa', 'descQ', 'descA'].forEach(function (id) { els[id] = document.getElementById(id); });
   }
 
@@ -2502,6 +2502,7 @@
     if (box.parentNode === to) return;
     var f = document.activeElement, had = !!f && box.contains(f);
     var back = had ? f : lastFocus && box.contains(lastFocus) && (!f || f === document.body) ? lastFocus : null;
+    if (back && back.disabled) back = null;   // a control disabled meanwhile (Refresh while writing) is not focused again
     if (narrow) els.instruments.appendChild(els.descBox); else els.rail.appendChild(els.descBox);
     if (back && document.activeElement !== back) back.focus({ preventScroll: true });
   }
@@ -2931,7 +2932,7 @@
     state.circuit = ScanMath.dropEmptyLabels(copy(item.circuit)); state.original = ScanMath.dropEmptyLabels(copy(item.circuit)); state.title = item.title; state.drawId = item.id; state.reopened = true;
     state.readCut = ''; state.sel = null; state.wiring = null; state.readAt = item.at; state.scans = 1; state.layout = null; state.src = {};
     state.chat = []; renderChat(); els.tags.innerHTML = ''; LV.scanned = null; clearDesc();
-    if (item.notes) { state.description = item.notes.description || ''; state.question = item.notes.question || ''; state.answer = item.notes.answer || ''; }
+    if (item.notes) { state.description = item.notes.description || ''; state.question = item.notes.question || ''; state.answer = item.notes.answer || ''; state.descSig = circuitSig(); }   // the notes describe the drawing as kept: an edit after this marks them stale (#388)
     histReset();
     // straight into edit mode, with no photo: nothing is read, and the conversation and notes (which ask about a photo) wait
     state.frozen = true; state.hold = false; state.capture = null;
@@ -3368,7 +3369,8 @@
   function useNewPin() {
     if (!state.wiring || !WK) return;
     var id = els.newPinPart.value, name = els.newPinName.value.trim().toLowerCase();
-    if (!id || !name) { els.newPinName.focus(); return; }
+    if (!id) { els.newPinName.focus(); return; }
+    if (!name) { toast('Type a pin name first, like 8 or vcc'); els.newPinName.focus(); return; }   // blank or spaces: say why nothing happened
     if (/[.\s]/.test(name)) { toast('A pin name has no dots or spaces'); els.newPinName.focus(); return; }
     var key = id + '.' + name, first = WK.state().first;
     if (wiringPins().map(function (q) { return q.id; }).indexOf(key) < 0) state.wiring.extra.push({ from: key, to: key, via: [] });
@@ -3558,6 +3560,7 @@
       if (document.activeElement !== els.popId || FIELD_FOR.id !== comp) els.popId.value = comp.id;
       if (document.activeElement !== els.popValue || FIELD_FOR.value !== comp) els.popValue.value = comp.value || '';
       FIELD_FOR.id = FIELD_FOR.value = comp;
+      els.popRef.textContent = comp.id; els.popKind.textContent = typeLabel(comp.type);
       els.popRole.textContent = comp.role || ''; els.popRole.hidden = !comp.role;
       els.popUnsure.hidden = !comp.unclear; if (comp.unclear) els.popUnsureText.textContent = comp.unclear;
       els.popUnsure.classList.toggle('ours', ScanMath.isOurNote(comp));   // our checks' notes say "Check:", the model's "Check on the paper:"
@@ -3569,8 +3572,34 @@
       els.popSize.value = Number(label.size) >= 1.5 ? '2' : Number(label.size) > 0 && Number(label.size) < 0.85 ? '0.7' : '1';
     } else {
       var keep = HINT_LAST && els.inspHint.textContent === HINT_LAST;   // "Wire deleted…" stays until the selection changes
-      els.inspHint.textContent = said || (keep ? HINT_LAST : comps().length ? 'Nothing selected.' : 'Add a part to start.');
+      els.inspHint.textContent = said || (keep ? HINT_LAST : comps().length ? 'Click a part to change it.' : 'Add a part to start.');
     }
+    renderReadout(); markSimRow();
+  }
+  // the readout under the fields (#317): what the selected part is doing, while Simulate is on and has a result for it.
+  // A part with several values (a transistor) or an open switch has its line in the table instead.
+  function renderReadout() {
+    var s = state.sel, comp = s && s.kind === 'comp' && !state.wiring ? findComp(s.id) : null;
+    var p = comp && SIM_LAST && SIM_LAST.parts ? SIM_LAST.parts[comp.id] : null;
+    var on = !!(state.sim && p && !p.lines && !p.open);
+    els.popRead.hidden = !on;
+    if (!on) return;
+    var fmt = Simulate.format;
+    els.readV.innerHTML = unitHtml(fmt(p.v, 'V'));
+    els.readI.innerHTML = unitHtml(fmt(Math.abs(p.i), 'A'));
+    els.readP.innerHTML = p.kind === 'E' ? '<span class="n">—</span>' : unitHtml(fmt(p.p, 'W'));
+  }
+  // "7.16 mA" -> its number and its unit apart, so the digits line up and the unit reads quieter (#317); U+2212 for minus
+  function splitUnit(s) { var m = /^(-?\d[\d.]*)\s+(\S+)$/.exec(String(s == null ? '' : s)); return m ? [m[1].replace('-', '\u2212'), m[2]] : null; }
+  function unitHtml(s) { var u = splitUnit(s); return u ? '<span class="n">' + u[0] + '</span><u>' + escapeHtml(u[1]) + '</u>' : escapeHtml(s || ''); }
+  // the selected part's row in the Simulate table (#317)
+  function markSimRow() {
+    var id = state.sel && state.sel.kind === 'comp' ? state.sel.id : null;
+    $$('tr[data-id]', els.simTable).forEach(function (tr) {
+      var on = tr.getAttribute('data-id') === id, b = $('.sim-pick', tr);
+      tr.classList.toggle('sel', on);
+      if (b) { if (on) b.setAttribute('aria-current', 'true'); else b.removeAttribute('aria-current'); }
+    });
   }
   function fillTypeOptions(sel, current) {
     var types = TYPES.map(function (t) { return t.type; });
@@ -3829,7 +3858,13 @@
     if (text != null) el.textContent = text;
     return el;
   }
+  var SIM_LAST = null;   // the last result the table shows, for the inspector's readout (#317)
+  function simCell(s) {
+    var u = splitUnit(s);
+    return '<td class="num">' + (u ? '<span>' + u[0] + '</span><u>' + escapeHtml(u[1]) + '</u>' : escapeHtml(s || '')) + '</td>';
+  }
   function renderSim(d, shown) {
+    SIM_LAST = null;
     var can = state.sim && !state.incoming && typeof Simulate !== 'undefined';
     // nothing worth a table: an emptied drawing, or parts with no source (not a table of zeros) (#228)
     var note = can && (d || state.circuit) ? SimRows.emptyNote(d ? shown.components || [] : [], null) : null;
@@ -3840,9 +3875,9 @@
       els.simError.hidden = true; els.simWarn.hidden = true; els.simAssumeBox.hidden = true;
       els.simControls.hidden = true; els.simControls.removeAttribute('data-sig'); els.simControls.innerHTML = '';
       els.simTable.innerHTML = '<tr class="sim-empty"><td colspan="4">' + escapeHtml(note) + '</td></tr>';
-      return;
+      renderReadout(); return;
     }
-    if (!on) return;
+    if (!on) { renderReadout(); return; }
     // a transistor or op-amp with a pin no wire reaches has no defined state: say so plainly instead of showing voltages
     var open = ScanMath.openPins(d.parts, d.connections, Schematic.PINS), pre = ScanMath.simNotes(shown.components || [], open);
     var r = pre.blocked ? { ok: false, error: pre.blocked, assumptions: [] } : simulate(d), svg = $('svg', els.paper), fmt = Simulate.format;
@@ -3850,7 +3885,8 @@
     els.simAssumeBox.hidden = !(r.assumptions && r.assumptions.length);
     els.simAssume.innerHTML = (r.assumptions || []).map(function (a) { return '<li>' + escapeHtml(a) + '</li>'; }).join('');
     renderSimControls(d);
-    if (!r.ok || !svg) { els.simTable.innerHTML = ''; els.simWarn.hidden = true; return; }
+    if (!r.ok || !svg) { els.simTable.innerHTML = ''; els.simWarn.hidden = true; renderReadout(); return; }
+    SIM_LAST = r;
     // the numbers rest on parts still marked to check: that goes first
     var unsure = ScanMath.simNotes(shown.components || [], [], function (id) { return !!r.parts[id]; }).unsure;
     var loose = ScanMath.simNotes(shown.components || [], open).loose;   // an open collector or drain: the numbers still stand
@@ -3860,6 +3896,8 @@
 
     var vmax = 0;
     r.nets.forEach(function (n) { if (!n.floating) vmax = Math.max(vmax, Math.abs(n.v)); });
+    els.simVmin.textContent = vmax ? fmt(-vmax, 'V').replace('-', '\u2212') : '0 V';   // the ramp's ends: −Vmax … +Vmax
+    els.simVmax.textContent = vmax ? '+' + fmt(vmax, 'V') : '0 V';
     var layer = svgEl('g', { 'class': 'sim-layer' }), tagged = {};
     d.connections.forEach(function (c) {
       var ni = r.pinNet[c.from], net = r.nets[ni], wi = r.wires[c.i];
@@ -3902,12 +3940,15 @@
     // "warning" for screen readers), not only a colour. A long name wraps, whole, in the Part column (#303).
     var rows = SimRows.rows(shown.components || [], r).map(function (row) {
       var cls = (row.hot ? ' hot' : '') + (row.note ? ' has-note' : '');
-      var name = '<td>' + (row.hot ? '<span aria-hidden="true">⚠ </span><span class="vh">warning: </span>' : '') +
-        '<span class="sim-name" title="' + escapeHtml(row.id) + '">' + escapeHtml(row.id) + '</span></td>';
-      var main = '<tr' + (cls ? ' class="' + cls.slice(1) + '"' : '') + '>' + name + '<td>' + escapeHtml(row.v) + '</td><td>' + escapeHtml(row.i) + '</td><td>' + escapeHtml(row.p) + '</td></tr>';
+      // the name is a button: it selects the part, and the selected part's row is marked (#317)
+      // ⚠ goes inside the button, right against the id, so it stays on the id's first line (#388)
+      var name = '<td><button type="button" class="sim-pick">' + (row.hot ? '<span class="sim-hot" aria-hidden="true">⚠</span><span class="vh">warning: </span>' : '') +
+        '<span class="sim-name" title="' + escapeHtml(row.id) + '">' + escapeHtml(row.id) + '</span></button></td>';
+      var main = '<tr data-id="' + escapeHtml(row.id) + '"' + (cls ? ' class="' + cls.slice(1) + '"' : '') + '>' + name + simCell(row.v) + simCell(row.i) + simCell(row.p) + '</tr>';
       return main + (row.note ? '<tr class="sim-note' + (row.hot ? ' hot' : '') + '"><td colspan="4">' + escapeHtml(row.note) + '</td></tr>' : '');
     });
-    els.simTable.innerHTML = rows.length ? '<tr><th>Part</th><th>Voltage</th><th>Current</th><th>Power</th></tr>' + rows.join('') : '';
+    els.simTable.innerHTML = rows.length ? '<tr><th>Part</th><th class="num">Voltage</th><th class="num">Current</th><th class="num">Power</th></tr>' + rows.join('') : '';
+    markSimRow(); renderReadout();
   }
   function simLine(p) {
     var fmt = Simulate.format;
@@ -3927,16 +3968,22 @@
     if (els.simControls.getAttribute('data-sig') === sig) return;   // do not rebuild a slider while it is being dragged
     els.simControls.setAttribute('data-sig', sig);
     els.simControls.innerHTML = '';
+    // a switch is a segmented Open / Closed control (#317): a group named by the switch, the segment that holds pressed
     sw.forEach(function (c) {
-      var b = document.createElement('button'); b.className = 'btn small';
-      b.textContent = c.id + ': ' + (isOpen(c) ? 'open' : 'closed');
-      b.setAttribute('aria-pressed', isOpen(c) ? 'false' : 'true');   // pressed = closed, conducting (#226)
-      b.setAttribute('data-sw', c.id);
-      b.addEventListener('click', function () { SIM_FOCUS = c.id; state.simOpen[c.id] = !isOpen(c); renderPaper(); });
-      els.simControls.appendChild(b);
+      var g = document.createElement('div'), k = document.createElement('span');
+      g.className = 'seg'; g.setAttribute('role', 'group'); g.setAttribute('aria-label', 'Switch ' + c.id);
+      k.className = 'seg-k'; k.textContent = c.id; k.setAttribute('aria-hidden', 'true'); g.appendChild(k);
+      [['Open', true], ['Closed', false]].forEach(function (o) {
+        var b = document.createElement('button'); b.type = 'button'; b.textContent = o[0];
+        b.setAttribute('aria-pressed', isOpen(c) === o[1] ? 'true' : 'false');
+        b.setAttribute('data-sw', c.id); b.setAttribute('data-open', o[1] ? '1' : '0');
+        b.addEventListener('click', function () { if (isOpen(c) === o[1]) return; SIM_FOCUS = c.id + '/' + (o[1] ? '1' : '0'); state.simOpen[c.id] = o[1]; renderPaper(); });
+        g.appendChild(b);
+      });
+      els.simControls.appendChild(g);
     });
-    if (SIM_FOCUS) {   // the toggle just pressed was rebuilt: it keeps the focus
-      var keep = [].slice.call(els.simControls.querySelectorAll('[data-sw]')).filter(function (x) { return x.getAttribute('data-sw') === SIM_FOCUS; })[0];
+    if (SIM_FOCUS) {   // the segment just pressed was rebuilt: it keeps the focus
+      var keep = [].slice.call(els.simControls.querySelectorAll('[data-sw]')).filter(function (x) { return x.getAttribute('data-sw') + '/' + x.getAttribute('data-open') === SIM_FOCUS; })[0];
       SIM_FOCUS = null; if (keep) keep.focus();
     }
     pots.forEach(function (c) {
@@ -3949,6 +3996,10 @@
   }
   function initSim() {
     els.simBtn.addEventListener('click', function () { setSim(!state.sim); });
+    els.simTable.addEventListener('click', function (e) {   // a row's name selects its part (#317)
+      var b = e.target.closest && e.target.closest('.sim-pick'), tr = b && b.closest('tr[data-id]'), id = tr && tr.getAttribute('data-id');
+      if (id && findComp(id)) select({ kind: 'comp', id: id });
+    });
     els.spiceBtn.addEventListener('click', function () {
       if (!state.circuit || !comps().length) { toast('Nothing to export yet'); return; }
       var net;

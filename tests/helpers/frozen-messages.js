@@ -2,7 +2,7 @@
 // Frozen with nothing read: one clear message, not three (#436), shared by tests/frozen-messages-failed.test.js, -empty.test.js and -live.test.js.
 // Headless Chromium through tests/helpers/browser.js (skips without a browser; fails under SCHEMATA_BROWSER_REQUIRED=1); the server is
 // tests/helpers/dev-server.js; /api/* is answered from a canned `mode`: 'fail' (500, code server_error, the screenshots' error), 'empty' (a schematic with no parts)
-// or 'ok' (public/sample.json); chat questions get a short reply. The camera is the page's own test hook, as scripts/screenshots.js drives it: window.__cs.feed(img) sends
+// or 'ok' (public/sample.json), both as the ndjson stream the app reads; chat questions get a short reply. The camera is the page's own test hook, as scripts/screenshots.js drives it: window.__cs.feed(img) sends
 // tests/fixtures/desk-page.jpg as frames, "live" is that, and the shutter (#shutterBtn) freezes and reads.
 // Assumed (flag on #436 if it should differ):
 //   - the sheet message is the text of "#paper .empty" (its <p>), the sheet's actions are the buttons inside "#paper .empty" found by their text
@@ -42,8 +42,10 @@ async function openPage(browser, srv, vp, scheme, mode, { query = '', recent = n
     st.calls++;
     if (st.mode === 'hang') return new Promise(() => {});   // a read that never answers: nothing finishes while the test looks
     if (st.mode === 'fail') return route.fulfill({ status: 500, contentType: 'application/json', body: JSON.stringify({ error: 'The server could not read this circuit (canned).', code: 'server_error' }) });
-    if (st.mode === 'empty') return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ kind: 'schematic', circuit: { components: [], wires: [] } }) });
-    return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ kind: 'schematic', circuit: SAMPLE }) });
+    // /api/analyze is read only as an ndjson stream (readStream in public/app.js): one JSON event per line, ending with {"type":"done","result":{...}}
+    const done = (circuit) => route.fulfill({ status: 200, contentType: 'application/x-ndjson', body: JSON.stringify({ type: 'done', result: { kind: 'schematic', circuit } }) + '\n' });
+    if (st.mode === 'empty') return done({ components: [], wires: [] });
+    return done(SAMPLE);
   });
   if (recent) await ctx.addInitScript((c) => { if (sessionStorage.getItem('s')) return; sessionStorage.setItem('s', '1'); localStorage.setItem('cs.recent', JSON.stringify([{ id: 't1', title: 'Test', at: Date.now(), circuit: c, notes: null }])); }, recent);
   const p = await ctx.newPage(); p.on('pageerror', (e) => st.errs.push(String(e)));

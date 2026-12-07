@@ -30,6 +30,15 @@ suite('Try again after a read with no parts runs one more read; Back to live goe
   check(!/No parts found in this photo/.test(r.sheet || ''), 'the frozen message is gone: ' + r.sheet);
 }, SIZES.slice(0, 1));
 
+suite('sanity: the canned "ok" read really draws parts (a broken mock cannot pass silently)', async ({ open, check }) => {
+  const { p, st } = await open('ok');
+  await freezeAndRead(p);
+  const r = await READ(p);
+  check(st.calls >= 1, 'the page called /api/analyze');
+  check(r.parts > 0, `an ok read draws parts: ${r.parts} parts, sheet ${JSON.stringify(r.sheet)}, banner ${JSON.stringify(r.bannerWords)}`);
+  check(!r.banner, 'no error banner after an ok read: ' + JSON.stringify(r.bannerWords));
+}, SIZES.slice(0, 1));
+
 suite('with no camera there is no Back to live: an empty drawing opened from Recent says nothing live and offers none', async ({ open, check }) => {
   const { p } = await open('ok', { recent: { components: [], wires: [] } });
   await p.evaluate(() => { const b = ['recentStartBtn', 'recentBtn'].map((i) => document.getElementById(i)).find((e) => e && e.offsetParent !== null); if (b) b.click(); else { document.getElementById('moreBtn').click(); [...document.querySelectorAll('#moreList [role=menuitem]')].find((m) => /Recent/.test(m.textContent)).click(); } }); await wait(400);

@@ -560,11 +560,12 @@ test('β is the number right after β, beta, hfe or hFE, wherever it is in the l
 });
 
 test('a label with a part number and no gain keeps β = 100 (guard)', () => {
-  for (const label of ['', '2N3904', 'BC547', '2N2222A']) near(ic(label), 100 * IB, 0.25 * 100 * IB, `"${label}"`);
+  // unlisted part numbers: listed ones (2N3904, BC547...) take their typical gain since #439
+  for (const label of ['', 'ZTX450', 'ZTX550', 'MJE340']) near(ic(label), 100 * IB, 0.25 * 100 * IB, `"${label}"`);
 });
 
 test('a gain of zero or less, or not a number, is ignored and β stays 100', () => {
-  for (const label of ['BC547 β=0', 'BC547 hFE=-5', 'BC547 beta=abc', 'BC547 hfe=', '2N3904 beta:', 'BC547 hFE=0']) near(ic(label), 100 * IB, 0.25 * 100 * IB, `"${label}"`);
+  for (const label of ['ZTX450 β=0', 'ZTX450 hFE=-5', 'ZTX450 beta=abc', 'ZTX450 hfe=', 'ZTX450 beta:', 'ZTX450 hFE=0']) near(ic(label), 100 * IB, 0.25 * 100 * IB, `"${label}"`);
 });
 
 test('"2N3904 β=300" saturates in the 9 V, 100 k, 1 k repro', () => {
@@ -584,8 +585,8 @@ test('the SPICE model takes Bf from the label: "BC547 hFE=300" is Bf=300', () =>
   assert.match(deck, /^\.model QNPN NPN\(Is=1e-14 Bf=300\)$/m);
   assert.doesNotMatch(deck, /Bf=547/);
   assert.match(toSpice(render(npnAt('2N3904 β=300')), 'T'), /Bf=300\)/);
-  assert.match(toSpice(render(npnAt('BC547')), 'T'), /Bf=100\)/);
-  assert.match(toSpice(render(npnAt('BC547 β=0')), 'T'), /Bf=100\)/);
+  assert.match(toSpice(render(npnAt('ZTX450')), 'T'), /Bf=100\)/);   // unlisted (BC547 is 290 since #439)
+  assert.match(toSpice(render(npnAt('ZTX450 β=0')), 'T'), /Bf=100\)/);
 });
 
 // ---- a lamp is limited by its own rating, not the 1/4 W of a resistor (#172) ----
@@ -833,11 +834,11 @@ test('hFE=1k reaches the SPICE model as Bf=1000, the same as solve uses', () => 
 });
 
 test('hFE=300, β 200 and a bare part number keep their behaviour (guard)', () => {
-  for (const [label, beta] of [['hFE=300', 300], ['β 200', 200], ['2N3904', 100], ['', 100], ['BC547 beta=180', 180], ['hfe 250', 250], ['β=0', 100], ['hFE=abc', 100]]) {
+  for (const [label, beta] of [['hFE=300', 300], ['β 200', 200], ['ZTX450', 100], ['', 100], ['BC547 beta=180', 180], ['hfe 250', 250], ['β=0', 100], ['hFE=abc', 100]]) {
     near(icBig(label), beta * IB2, 0.25 * beta * IB2, `${label}: I_C for β ${beta}`);
   }
   assert.match(toSpice(render(npnBig('hFE=300')), 'T'), /Bf=300\)/);
-  assert.match(toSpice(render(npnBig('2N3904')), 'T'), /Bf=100\)/);
+  assert.match(toSpice(render(npnBig('ZTX450')), 'T'), /Bf=100\)/);   // unlisted (2N3904 is 150 since #439)
 });
 
 // ---- op-amp pin numbers follow the 741 / DIP-8 pinout (#197) ----

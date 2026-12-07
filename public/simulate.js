@@ -574,8 +574,11 @@
     }
     // a written threshold: "Vth=2V", "Vt 2.5V", "VGS(th) 2V", "Vgs(th)=1.5 V", "Vth=500mV"; a pmos's "-2V" is 2 V of threshold
     function mosThreshold(text) {
-      var m = /(?:^|[^A-Za-z0-9])V_?(?:th|t|gs\s*\(\s*th\s*\))\s*[=:]?\s*(-?\d+(?:\.\d+)?|-?\.\d+)\s*(m?)V(?![A-Za-z])/i.exec(text);
-      return m ? Math.abs(+m[1]) * (m[2] ? 1e-3 : 1) : null;
+      // the V can be the decimal point, as in a zener's "3V3" (review of #443): "Vt=3V3" is 3.3 V, "Vth=1V5" 1.5 V
+      var m = /(?:^|[^A-Za-z0-9])V_?(?:th|t|gs\s*\(\s*th\s*\))\s*[=:]?\s*(-?\d+(?:\.\d+)?|-?\.\d+)\s*(m?)V(\d*)(?![A-Za-z0-9])/i.exec(text);
+      if (!m) return null;
+      if (m[3]) return m[2] || m[1].indexOf('.') >= 0 ? null : Math.abs(+(m[1] + '.' + m[3]));   // "3.3V3", "3mV3" are no value
+      return Math.abs(+m[1]) * (m[2] ? 1e-3 : 1);
     }
     // the backstop (review of #405): a capacitance of a farad or more, or an inductance of a henry or more, is rare on a
     // drawing, so one that no other note has explained gets a note of its own

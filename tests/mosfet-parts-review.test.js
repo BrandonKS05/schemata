@@ -41,6 +41,20 @@ test('a written threshold alone gets no part note and no disagreement; "Vth" ins
   assert.ok(Math.abs(Math.abs(m2.i) - 0.016) < 1e-4, String(m2.i));
 });
 
+// ---- round 2: the V as the decimal point
+test('a threshold in R-notation: "Vt=3V3" is 3.3 V, "Vth=1V5" 1.5 V, "VGS(th) 2V1" 2.1 V; "3.3V3" and "3mV3" are no threshold (review of #443)', () => {
+  // the drain current at V_GS = 5 V, generic k = 2 mA/V2: 0.5 x 2m x (5 - V_t)^2
+  const at5 = (v) => Math.abs(pair(v, '').r.parts.M1.i);
+  const want = (vt) => 0.5 * 2e-3 * (5 - vt) ** 2;
+  for (const [text, vt] of [['Vt=3V3', 3.3], ['Vth=1V5', 1.5], ['VGS(th) 2V1', 2.1], ['vth = 2v5', 2.5], ['Vt=3V', 3], ['Vth=3.3V', 3.3]]) {
+    assert.ok(Math.abs(at5(text) - want(vt)) < 1e-6, `${text}: ${at5(text)} A, want ${want(vt)} (V_t ${vt})`);
+  }
+  for (const text of ['Vt=3.3V3', 'Vt=3mV3']) assert.ok(Math.abs(at5(text) - want(1)) < 1e-6, `${text} is no threshold: the generic 1 V`);
+  // a part number with an R-notation threshold that agrees: no disagreement
+  const notes = pair('2N7000 Vth=2V1', '').r.assumptions.filter((a) => /^M1:/.test(a));
+  assert.ok(!notes.some((n) => /disagree/.test(n)), JSON.stringify(notes));
+});
+
 test('the pmos warning names the drawn symbol and the part, and the part is still simulated as drawn (review of #438)', () => {
   const { r } = pair('IRF9540', '');
   const q = r.warnings.find((x) => /^M1 /.test(x));

@@ -960,10 +960,18 @@ main.phase-trace .phase-badge, main.phase-trace .vf-zoom { display: none !import
    Nothing here applies above 600px. */
 @media (max-width: 600px) {
   .vf-zoom button { position: relative; }
-  .vf-zoom button::after { content: ''; position: absolute; left: 50%; top: 50%; width: max(100%, 48px); height: max(100%, 48px); transform: translate(-50%, -50%); }
+  .vf-zoom button::after { content: ''; position: absolute; inset: min(0px, calc(50% - 24px)); }   /* 48 x 48 around the centre, or the button itself when larger: insets, not a translate, so no sub-pixel spill */
   .vf-zoom input[type=range] { height: 48px; margin: -12px 0; }
+  /* the hit areas abut, never overlap (#460 review 1): a 24px button's area reaches 12px out, so the bar's gap is 12px; the wider buttons are a real
+     48px wide, so theirs reach no further than they are drawn */
+  .vf-zoom { gap: 12px; }
+  .vf-zoom button#zoomReset, .vf-zoom button#setupBtn, .vf-zoom button#homeBtn { min-width: 48px; }
   .shutter { position: relative; }
   .shutter::after { content: ''; position: absolute; inset: -3px; border-radius: 0; }
+  /* a press shrinks the inner disc, not the shutter, so the hit area stays its whole square while held */
+  .shutter:active { transform: none; }
+  .shutter span { transition: transform .1s; }
+  .shutter:active span { transform: scale(.94); }
 }
 
 /* ---- phone width: Recent, LaTeX and Settings by finger (#449). Every control's hit area is at least 48 x 48; a Recent row is two rows,

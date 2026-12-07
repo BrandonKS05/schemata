@@ -1,7 +1,8 @@
 /* Parts you can point at, on the drawn schematic (#paper).
    Hovering a part, or reaching it with Tab, draws an amber ring round it and shows a small card under it:
    "R1 · 330 Ω resistor" (plus what to check, when the reading was unsure). Tab enters the drawing once; the arrow
-   keys go to the nearest part that way, Home and End to the first and last, Esc leaves the drawing.
+   keys go to the nearest part that way, Home and End to the first and last, Esc leaves the drawing. On a frozen
+   drawing app.js takes Tab and the arrows first (reading order, each part selected; #401).
    It only reads what the page already draws: each part is <g class="comp" data-id> with a <title> that app.js
    fills in ("R1 · Resistor · 330 Ω", then the part's role and any "Check: …" on the next lines). The ring is a
    separate shape laid over the drawing, so a part's own marks (a selection, "unsure", "to check") still show.

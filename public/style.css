@@ -958,6 +958,9 @@ main.phase-trace .phase-badge, main.phase-trace .vf-zoom { display: none !import
   .latex-dialog .btn, .latex-dialog .btn.small, .sheet-card .btn, .sheet-card .btn.small { height: 48px; min-width: 48px; }
   .latex-dialog .icon-btn, .sheet-card .icon-btn { width: 48px; height: 48px; }
   .sheet-card .link { min-height: 48px; display: inline-flex; align-items: center; }
+  /* the disclosure summaries (Keyboard shortcuts, the simulator's Assumed): a 48px line, not flex, which in Chromium drops the native marker; the marker
+     stays on the text's line */
+  .set-keys summary, .sim-assume summary { min-height: 48px; line-height: 48px; }
   .toggle { padding: 14px 0 0 16px; margin-left: -16px; margin-bottom: 0; min-height: 48px; }   /* the label is the checkbox's hit area */
   .latex-check { min-height: 48px; padding-left: 18px; margin-left: -18px; }
   .recent-row { display: grid; grid-template-columns: 72px 1fr auto auto; grid-template-areas: "pic info info info" "pic . open del"; align-items: center; gap: 4px 8px; }

@@ -3859,9 +3859,22 @@
     return el;
   }
   var SIM_LAST = null;   // the last result the table shows, for the inspector's readout (#317)
-  function simCell(s) {
+  // a value's decimal count: 12.5 has 1, 7.50 has 2, 100 has 0
+  function simDecimals(s) { var u = splitUnit(s), k = u ? u[0].indexOf('.') : -1; return k < 0 ? 0 : u[0].length - k - 1; }
+  // the widest decimal count of each unit in a column: { V: 2, mV: 0 }. Values that share a unit line up on the point;
+  // 9.00 V over 25 rows of 360 mV does not pad 360 to 360.00, which would take the Part column's room (#318)
+  function simDecs(list, k) {
+    var out = {};
+    list.forEach(function (row) { var u = splitUnit(row[k]); if (u) out[u[1]] = Math.max(out[u[1]] || 0, simDecimals(row[k])); });
+    return out;
+  }
+  // a value cell. decs gives its column's widest decimal count per unit: the fraction is padded to it with hidden
+  // figures (a whole number gets the point too), so with the mono face the values line up on their point (#318)
+  function simCell(s, decs) {
     var u = splitUnit(s);
-    return '<td class="num">' + (u ? '<span>' + u[0] + '</span><u>' + escapeHtml(u[1]) + '</u>' : escapeHtml(s || '')) + '</td>';
+    if (!u) return '<td class="num">' + escapeHtml(s || '') + '</td>';
+    var dec = (decs && decs[u[1]]) || 0, have = simDecimals(s), pad = dec > have ? (have ? '' : '.') + new Array(dec - have + 1).join('0') : '';
+    return '<td class="num"><span>' + u[0] + '</span>' + (pad ? '<span class="sim-pad" aria-hidden="true">' + pad + '</span>' : '') + '<u>' + escapeHtml(u[1]) + '</u></td>';
   }
   function renderSim(d, shown) {
     SIM_LAST = null;
@@ -3938,13 +3951,15 @@
     // the table: one row per part the solver knows (public/simrows.js). A part with several values (a transistor, an
     // op-amp) gets them in a row of its own under it, across the table. A part with a warning starts with "⚠" (and
     // "warning" for screen readers), not only a colour. A long name wraps, whole, in the Part column (#303).
-    var rows = SimRows.rows(shown.components || [], r).map(function (row) {
+    var list = SimRows.rows(shown.components || [], r);
+    var dec = ['v', 'i', 'p'].map(function (k) { return simDecs(list, k); });
+    var rows = list.map(function (row) {
       var cls = (row.hot ? ' hot' : '') + (row.note ? ' has-note' : '');
       // the name is a button: it selects the part, and the selected part's row is marked (#317)
       // ⚠ goes inside the button, right against the id, so it stays on the id's first line (#388)
       var name = '<td><button type="button" class="sim-pick">' + (row.hot ? '<span class="sim-hot" aria-hidden="true">⚠</span><span class="vh">warning: </span>' : '') +
         '<span class="sim-name" title="' + escapeHtml(row.id) + '">' + escapeHtml(row.id) + '</span></button></td>';
-      var main = '<tr data-id="' + escapeHtml(row.id) + '"' + (cls ? ' class="' + cls.slice(1) + '"' : '') + '>' + name + simCell(row.v) + simCell(row.i) + simCell(row.p) + '</tr>';
+      var main = '<tr data-id="' + escapeHtml(row.id) + '"' + (cls ? ' class="' + cls.slice(1) + '"' : '') + '>' + name + simCell(row.v, dec[0]) + simCell(row.i, dec[1]) + simCell(row.p, dec[2]) + '</tr>';
       return main + (row.note ? '<tr class="sim-note' + (row.hot ? ' hot' : '') + '"><td colspan="4">' + escapeHtml(row.note) + '</td></tr>' : '');
     });
     els.simTable.innerHTML = rows.length ? '<tr><th>Part</th><th class="num">Voltage</th><th class="num">Current</th><th class="num">Power</th></tr>' + rows.join('') : '';

@@ -132,6 +132,13 @@ test('inputs and selects: 28px, 4px radius, --raised, a --rule-strong border, 13
 
 // ---- motion
 
+test('.field is only the input style: nothing but inputs and selects carries it', () => {
+  // the Settings sheet's labelled rows once used .field too, and took the input's 28px box and border (#318)
+  const tags = [...read('public/index.html').matchAll(/<(\w+)[^>]*\sclass="(?:[^"]*\s)?field(?:\s[^"]*)?"/g)].map((m) => m[1]);
+  assert.ok(tags.length >= 8, 'the controls carry .field: ' + tags.length);
+  assert.deepEqual([...new Set(tags)].sort(), ['input', 'select']);
+});
+
 test('reduced motion stops every animation and transition', () => {
   assert.match(css, /@media \(prefers-reduced-motion: reduce\) \{\s*\*, \*::before, \*::after \{ animation: none !important; transition: none !important; \}/);
 });

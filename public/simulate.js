@@ -533,11 +533,13 @@
         if (VALUE.test(t) && /\d/.test(t)) { value = t; at = i; if (nx != null && UNIT.test(nx) && /^[\d.]+$/.test(t)) value += toks[++i]; break; }
       }
       var notes = [], said = '“' + text + '”', rest = toks.slice(i + 1).filter(function (t) { return !isSeries(t); });
-      if (value == null) return skipped.length ? { none: true, notes: [p.id + ': ' + said + ' is only a part number (' + skipped.join(', ') + '), with no value: assumed ' + format(10000, 'Ω')] } : null;
+      if (value == null) return skipped.length ? { none: true, ohms: 10000, rest: '', notes: [p.id + ': ' + said + ' is only a part number (' + skipped.join(', ') + '), with no value: assumed ' + format(10000, 'Ω')] } : null;
       // the rest of the text after the value can name a series too ("B10K WH148", "103 3296")
       toks.slice(i + 1).forEach(function (t) { if (POT_SERIES.test(t) || TRIMMER_SERIES.test(t) && isSeries(t)) trimmer = true; });
       var eia = /^\d{3}$/.test(value) && (value.charAt(2) !== '0' || trimmer);
-      if (!eia && !taper && !skipped.length) return null;
+      // a plain value is left to the readers after this one, unless words follow it: they are never read as its multiplier
+      // ("100 pot", "100 multiturn" are 100 Ω, not pico or milli; review of #415). One before it is a designator, theirs too.
+      if (!eia && !taper && !skipped.length && (at > 0 || !rest.length)) return null;
       if (skipped.length) notes.push(p.id + ': ' + said + ': ' + skipped.join(', ') + ' is the part number, not the value');
       if (taper) notes.push(p.id + ': ' + said + ': taper ' + taper + (TAPER[taper] !== taper ? ' (' + TAPER[taper] + ')' : '') + ', value ' + value);
       if (eia) {
@@ -545,13 +547,14 @@
         notes.push(p.id + ': ' + said + ': the 3-digit EIA code ' + value + ' = ' + format(ohms, 'Ω'));
         value = String(ohms);
       }
-      // what else is written after the value (a rating, a tolerance) is kept for the readers after this one
-      return { value: [value].concat(rest).join(' '), notes: notes };
+      // the value itself goes on as a number, never as text to be read again: "10000 pot" would read "p" as pico (review
+      // of #415). What else is written after it (a rating, a tolerance) is kept, apart, for the rating reader.
+      return { ohms: parseValue(value), value: value, rest: rest.join(' '), notes: notes };
     }
     parts.forEach(function (p) {
       // a pot's marking first (#415): its part number is not its value, nor a designator
       var potRead = p.type === 'potentiometer' ? potMarking(p) : null;
-      if (potRead) { potRead.notes.forEach(function (n) { assumptions.push(n); }); p = Object.assign({}, p, { value: potRead.none ? '10k' : potRead.value }); }
+      if (potRead) { potRead.notes.forEach(function (n) { assumptions.push(n); }); p = Object.assign({}, p, { value: potRead.rest, potOhms: potRead.ohms }); }
       else p = withoutOwnId(p);
       var t = p.type, a, b, first = els.length;
       switch (t) {
@@ -561,7 +564,7 @@
           break;
         case 'potentiometer': {
           a = pin(p, '1'); b = pin(p, '2'); var w = pin(p, 'w');
-          var total = Math.max(1e-3, Math.abs(val(p, null, 10000, 'Ω')));
+          var total = Math.max(1e-3, Math.abs(p.potOhms != null ? p.potOhms : val(p, null, 10000, 'Ω')));
           var pos = opts.wipers && opts.wipers[p.id] != null ? opts.wipers[p.id] : 0.5;
           pos = Math.min(0.999, Math.max(0.001, pos));
           els.push({ kind: 'R', id: p.id, part: 'a', nodes: [a, w], r: total * pos, pins: ['1', 'w'] });

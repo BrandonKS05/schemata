@@ -64,3 +64,23 @@ test('on a trimmer, a 3-digit code ending in 0 is EIA; elsewhere it is plain ohm
   assert.ok(close(pot('470 3296').total, 47));
   assert.ok(close(pot('B 470').total, 470));
 });
+
+// ---- round 2: a word after the value is never read as its multiplier ("pot" as pico, "multiturn" as milli)
+const halves = (value) => {
+  const d = render({ components: [c('V1', 'battery', 10, 30, '10V', 90), c('P1', 'potentiometer', 30, 10, value), c('G', 'ground', 10, 50)], wires: [w('V1.1', 'P1.1'), w('P1.2', 'G.1'), w('V1.2', 'G.1')] });
+  return toSpice(d).split('\n').filter((l) => /^RP1_[ab]\s/.test(l)).map((l) => num(l.trim().split(/\s+/).pop()));
+};
+test('the netlist halves for a value followed by a word: 103 pot, 502 pot, 104 trim, 10k pot, 10k lin, 1M log, 100k multiturn (review of #415)', () => {
+  for (const [text, want] of [['103 pot', 10e3], ['502 pot', 5e3], ['104 trim', 100e3], ['10k pot', 10e3], ['10k lin', 10e3], ['1M log', 1e6], ['100k multiturn', 100e3],
+    ['100 pot', 100], ['470 pot', 470], ['10000 pot', 10e3], ['100 multiturn', 100], ['100 lin', 100], ['10k turn', 10e3], ['1 meg', 1e6], ['B10K pot', 10e3], ['2k2 pot', 2.2e3]]) {
+    const h = halves(text);
+    assert.equal(h.length, 2, text);
+    assert.ok(close(h[0], want / 2) && close(h[1], want / 2), `${text}: halves ${h.join(' + ')}, want ${want / 2} each`);
+  }
+});
+
+test('a rating after a plain value still reaches the rating reader: "100 1/4W" over-rated at 10 V, "100 2W" not (review of #415)', () => {
+  const over = (x) => (x.r.warnings || []).some((q) => /P1/.test(q) && /W\b|watt|rating/i.test(q));
+  assert.ok(over(pot('100 1/4W')), JSON.stringify(pot('100 1/4W').r.warnings));
+  assert.ok(!over(pot('100 2W')));
+});

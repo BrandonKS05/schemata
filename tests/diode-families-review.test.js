@@ -44,3 +44,10 @@ test('the family note names the word that decided it, as written: "Ge, 1N34" nam
   const mixed = circuit('1N4148 / BAT85').r.assumptions.filter((a) => a.startsWith('D1:'));
   assert.ok(mixed.some((a) => a.includes('“BAT85”') && /Schottky/.test(a)), JSON.stringify(mixed));
 });
+
+// ---- round 2: MBR parts with a package letter
+test('MBR with a package letter is Schottky: MBRS140, MBRS340, MBRD620, MBRA140, MBRB1045, MBRF10100, and with reel suffixes; "MBR" and "MBRX" alone stay silicon (review of #426)', () => {
+  const model = (v) => (/^D1 \S+ \S+ (\S+)/m.exec(toSpice(circuit(v).d)) || [])[1];
+  for (const v of ['MBRS140', 'MBRS340', 'MBRD620', 'MBRA140', 'MBRB1045', 'MBRF10100', 'MBRS140T3', 'MBR0520LT1G', 'mbrs140']) assert.match(model(v), /^DSCH/, v);
+  for (const v of ['MBR', 'MBRX', 'MBRS', 'MBRS14', 'BAT850', '1N58190']) assert.match(model(v), /^DSI/, v);
+});

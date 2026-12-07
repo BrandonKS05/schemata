@@ -940,6 +940,9 @@ main.phase-trace .phase-badge, main.phase-trace .vf-zoom { display: none !import
     content: ''; position: absolute; left: 50%; top: 50%; width: max(100%, 48px); height: max(100%, 48px); transform: translate(-50%, -50%);
   }
   .sim td { height: 48px; }   /* one row per 48px, so the part names' areas don't overlap */
+  /* fields are 16px, or iOS Safari zooms the page when one takes focus (#428) */
+  input, select, textarea, .field, .askbar input, .sheet-field input, .sheet-field select, #latexCode { font-size: 16px; }   /* the same selectors that set the smaller size */
+  .sheet-field input, .sheet-field select { min-height: 48px; }   /* Settings's fields, like #414's */
 }
 
 /* ---- motion (#318, spec §2): with reduced motion nothing moves at all: the current dots stop, the lamp holds, no transition */

@@ -13,6 +13,14 @@
   var OPAMP_GAIN = 1e6;
   // a fixed 78xx / 79xx regulator (#404): it needs its input 2 V beyond its output, and draws 5 mA itself
   var REG_DROPOUT = 2, REG_QUIESCENT = 5e-3;
+  // whether a regulator's mode holds at node voltages V: regulating needs the input 2 V beyond the output it is set to,
+  // dropout the input 2 V beyond gnd (its output sits 2 V short of the input, so no nearer than gnd); off always holds
+  function regCheck(e, V) {
+    var vin = V[e.nodes[0]] - V[e.nodes[2]], s = e.neg ? -1 : 1;
+    if (e.mode === 'regulating') return { ok: s * (vin - e.vset) >= REG_DROPOUT - 1e-6 };
+    if (e.mode === 'dropout') return { ok: s * vin >= REG_DROPOUT - 1e-6 };
+    return { ok: true };
+  }
 
   // ---- values
   var PREFIX = { f: 1e-15, p: 1e-12, n: 1e-9, u: 1e-6, 'µ': 1e-6, 'μ': 1e-6, m: 1e-3, k: 1e3, K: 1e3, M: 1e6, G: 1e9, R: 1, r: 1 };
@@ -927,14 +935,18 @@
     var opamps = net.els.filter(function (e) { return e.kind === 'E' && (e.vp != null || e.vn != null); });
     var regs = net.els.filter(function (e) { return e.kind === 'U'; });
     var sol = operatingPoint();
-    for (var round = 0; sol && (opamps.length || regs.length) && round < 8; round++) {
+    // A regulator's mode only steps down within one solve, regulating -> dropout -> off (review of #409): stepping straight
+    // from regulating to off, or back up, let a weak supply cycle between the two and end on an answer that holds for
+    // neither. Each step happens once at most, so the rounds are capped by that and the op-amps' own few.
+    var REG_RANK = { regulating: 0, dropout: 1, off: 2 };
+    regs.forEach(function (e) { e.mode = 'regulating'; e.drop = false; });
+    for (var round = 0; sol && (opamps.length || regs.length) && round < 8 + 2 * regs.length; round++) {
       var moved = false;
-      // a regulator goes into dropout when its input is less than 2 V beyond the output it is set to, and out again
       regs.forEach(function (e) {
-        // and off when the input is not even 2 V beyond gnd: it cannot pull its output past gnd
-        var Vs = sol.V, vin = Vs[e.nodes[0]] - Vs[e.nodes[2]], room = e.neg ? e.vset - vin : vin - e.vset, up = e.neg ? -vin : vin;
-        var want = up < REG_DROPOUT - 1e-9 ? 'off' : room < REG_DROPOUT - 1e-9 ? true : false;
-        if (want !== e.drop) { e.drop = want; moved = true; }
+        var c = regCheck(e, sol.V);
+        // regulating with too little headroom: dropout. In dropout with the input not even 2 V beyond gnd: off.
+        var next = e.mode === 'regulating' && !c.ok ? 'dropout' : e.mode === 'dropout' && !c.ok ? 'off' : e.mode;
+        if (REG_RANK[next] > REG_RANK[e.mode]) { e.mode = next; e.drop = next === 'off' ? 'off' : true; moved = true; }
       });
       opamps.forEach(function (e) {
         var Vs = sol.V, out = Vs[e.nodes[0]], vd = Vs[e.nodes[1]] - Vs[e.nodes[2]];
@@ -947,6 +959,8 @@
       sol = operatingPoint();
     }
     if (!sol) return { ok: false, error: whyNoSolution(net.els) || 'The solver could not find a DC operating point for this circuit.', assumptions: net.assumptions };
+    // the mode each regulator ended in must hold for the voltages solved with it; off is the last resort
+    regs.forEach(function (e) { if (e.mode !== 'off' && !regCheck(e, sol.V).ok) warnings.push(e.id + ' (' + e.name + '): the simulation couldn’t settle on whether it regulates, so its voltages may be wrong'); });
     var V = sol.V, live = connected(net);
     var nets = net.nets.map(function (n, i) { return { name: n.name, v: V[i], floating: !live[i], pins: n.pins }; });
 
@@ -1262,10 +1276,19 @@
           lines.push(ref('M', e.id) + ' ' + nn(n[0]) + ' ' + nn(n[1]) + ' ' + nn(n[2]) + ' ' + nn(n[2]) + ' ' + mm + ' W=' + Number(e.wl.toPrecision(6)) + 'u L=1u'); break;
         }
         case 'U': {
-          // a behavioural source holds out against gnd, at most 2 V short of in; the input current is not modelled
-          var lim = e.neg ? 'max(' + e.vset + ',V(' + nn(n[0]) + ',' + nn(n[2]) + ')+2)' : 'min(' + e.vset + ',V(' + nn(n[0]) + ',' + nn(n[2]) + ')-2)';
-          lines.push('* ' + e.id + ': ' + e.name + ' regulator, out held at ' + e.vset + ' V (input current and 5 mA quiescent not modelled)');
-          lines.push(ref('B', e.id) + ' ' + nn(n[1]) + ' ' + nn(n[2]) + ' V=' + lim); break;
+          // a behavioural source holds out against gnd: at its setting, at most 2 V short of in, and never past gnd (review
+          // of #409). A 0 V source senses the output current and an F source draws the same from in, with the 5 mA quiescent.
+          var vin = 'V(' + nn(n[0]) + ',' + nn(n[2]) + ')';
+          var lim = e.neg ? 'min(0,max(' + e.vset + ',' + vin + '+2))' : 'max(0,min(' + e.vset + ',' + vin + '-2))';
+          var inner = String(e.id).replace(/[^A-Za-z0-9_]/g, '_') + '_reg', kk = 2, innerBase = /^\d/.test(inner) ? 'N' + inner : inner;
+          inner = innerBase; while (taken[inner.toLowerCase()]) inner = innerBase + '_' + (kk++);
+          taken[inner.toLowerCase()] = true;
+          var sense = ref('V', e.id, 'sense');
+          lines.push('* ' + e.id + ': ' + e.name + ' regulator: out held at ' + e.vset + ' V, at most 2 V short of in and never past gnd; in carries the output current and 5 mA');
+          lines.push(ref('B', e.id) + ' ' + inner + ' ' + nn(n[2]) + ' V=' + lim);
+          lines.push(sense + ' ' + inner + ' ' + nn(n[1]) + ' 0');
+          lines.push(ref('F', e.id) + ' ' + nn(n[0]) + ' ' + nn(n[2]) + ' ' + sense + ' 1');
+          lines.push(ref('I', e.id) + ' ' + nn(n[0]) + ' ' + nn(n[2]) + ' DC ' + spiceNum(e.neg ? -REG_QUIESCENT : REG_QUIESCENT)); break;
         }
         case 'E': {
           // the supply pins, when wired, go to the subcircuit so the output clips at them as it does in the app

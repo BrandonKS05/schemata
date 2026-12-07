@@ -322,18 +322,24 @@
       // ("10k", "2k2", "1e3", "4.7kΩ"; "10K/1%" with its tolerance). Ratings and tolerances before it ("0.5W", "5%", "1/4W")
       // are passed over (#376). With only those, or nothing, after it, the token is the RKM value (review of #365)
       var VALUE = new RegExp('^(?:\\d+(?:\\.\\d+)?|\\.\\d+)(?:e[+-]?\\d+)?(?:(?:' + MULT + ')\\d*)?(?:' + OHM + ')?$', 'i');
-      // a number then a space and a unit or multiplier the value reader knows ("10 k", "2.2 Mohm", "10 mΩ"), or a rating
-      // unit ("0.25 W", "5 %", "16 V"), is one word
-      var SPACED = new RegExp('([\\d.]+(?:\\/[\\d.]+)?)\\s+((?:' + MULT + ')?(?:' + OHM + ')|' + MULT + '|%|w|watts?|v|volts?)(?![\\p{L}\\d])', 'giu');
       var RATING = /^(?:[\d.]+(?:\/[\d.]+)?\s*(?:w|watts?|v|volts?)|[\d.]+\s*%|±[\d.]+%?)$/i;
       var found = null, what = '';
       if (m) {
-        // a value or rating written with a space before its unit is one word, so its bare number is not taken for the
-        // value (review of #381)
-        var words = m[3].replace(SPACED, '$1$2').split(/[\s,;]+/);
+        // a number and the word after it are one word when together they are a rating ("0.25 W", "5 %", "16 V") or
+        // parseValue reads them as a different value from the number alone ("10 k", "1 mega", "10 kilo", "2.2 Mohm"): the
+        // reader itself decides, so the join takes exactly what it takes (review of #381)
+        var raw = m[3].split(/[\s,;]+/), words = [], joined = [];
+        for (var j = 0; j < raw.length; j++) {
+          var w0 = raw[j], w1 = raw[j + 1];
+          if (w1 != null && /^(?:[\d.]+(?:\/[\d.]+)?|±[\d.]+)$/.test(w0)) {
+            var alone = parseValue(w0), both = parseValue(w0 + w1);
+            if (RATING.test(w0 + w1) || (alone != null && both != null && both !== alone)) { words.push(w0 + w1); joined.push(true); j++; continue; }
+          }
+          words.push(w0); joined.push(false);
+        }
         for (var i = 0; i < words.length && found == null; i++) {
           var word = words[i].replace(/\/[\d.]+\s*%$/, '');
-          if (VALUE.test(word)) { found = word; what = m[1] + m[2]; }
+          if (VALUE.test(word) || (joined[i] && !RATING.test(word) && parseValue(word) != null)) { found = word; what = m[1] + m[2]; }
           // "R10 k": a bare multiplier takes the designator's number, the letters before it the designator (#376)
           else if (i === 0 && /^(?:k|meg|m)$/i.test(word) && m[1].toLowerCase() === 'r') { found = m[2] + word; what = m[1] + m[2]; }
           else if (!RATING.test(word)) break;

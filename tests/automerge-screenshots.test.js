@@ -19,10 +19,11 @@ const UI = ['public/app.js'];
 test('Screenshots is a check the plan knows, with its own path filter (#380)', () => {
   const { CHECKS, checksFor, requiredChecks } = plan();
   assert.ok(CHECKS.includes('screenshots.yml'));
-  for (const f of ['public/app.js', 'public/style.css', 'scripts/screenshots.js', 'tests/fixtures/desk-page.jpg']) {
+  // api/analyze.js and lib/server.js since #456: the screenshot scripts load them (tests/screenshots-paths.test.js)
+  for (const f of ['public/app.js', 'public/style.css', 'scripts/screenshots.js', 'tests/fixtures/desk-page.jpg', 'api/analyze.js', 'lib/server.js']) {
     assert.ok(checksFor([f]).includes('screenshots.yml'), f);
   }
-  for (const f of ['lib/x.js', 'api/analyze.js', 'README.md', 'scripts/release-notes.js']) {
+  for (const f of ['lib/x.js', 'README.md', 'scripts/release-notes.js']) {
     assert.ok(!checksFor([f]).includes('screenshots.yml'), f);
   }
   assert.ok(requiredChecks(UI).includes('Screenshots'));

@@ -14,11 +14,15 @@
 // both well below the cliffs (--test-timeout fails a test at 60 s; the run is stopped at 300 s). Every run writes the
 // JSON report (scripts/test-report.js) to SCHEMATA_TEST_REPORT, or to a file of its own when that is unset, and a test
 // or run over its budget fails npm test by name. The env can only lower the budgets, never raise them.
+// Shards (#471, scripts/test-shards.js): SCHEMATA_TEST_SHARD=browser runs only the test files that use the headless
+// browser, =rest the others plus the Desk View and SPICE checks; CI runs the two as parallel jobs, each under the same
+// budgets. Unset (a local npm test), everything runs. Any other name fails at once.
 const { spawnSync } = require('child_process');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { strays, stop } = require('./test-strays');
+const { filesFor, allTests } = require('./test-shards');
 
 const ROOT = path.join(__dirname, '..');
 let failed = 0;
@@ -31,8 +35,12 @@ function run(cmd, args, opts) {
   return spawnSync(cmd, args, Object.assign({ cwd: ROOT, encoding: 'utf8', timeout: 300000 }, opts));
 }
 
+const shard = process.env.SCHEMATA_TEST_SHARD || '';
+let tests;
+try { tests = shard ? filesFor(shard) : allTests(); } catch (e) { console.error('FAIL ' + e.message); process.exit(2); }
+if (shard) console.log(`shard ${shard}: ${tests.length} test files`);
+
 // 1. JavaScript tests
-const tests = fs.readdirSync(path.join(ROOT, 'tests')).filter((f) => f.endsWith('.test.js')).map((f) => path.join('tests', f));
 // --test-timeout: a test that hangs fails by name after 60 s, and the others still report (the whole run stops at 300 s)
 const runTmp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'schemata-test-run-')));
 // the JSON report (#408): SCHEMATA_TEST_REPORT=<file> keeps it there; else it goes to a file of this run's, read below
@@ -60,13 +68,17 @@ stop(left);
 step('no process left running by the tests', left.length === 0, left.length ? left.length + ' stopped' : '');
 fs.rmSync(runTmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
 
-// 2. Desk View helper: scripts/deskview-check.js (build when stale, selftest, seentest; skipped off macOS)
-const dv = run(process.execPath, [path.join(__dirname, 'deskview-check.js')], { stdio: 'inherit' });
-if (dv.status !== 0) failed++;
+if (shard === 'browser') {
+  console.log('Desk View and SPICE checks: skipped in the browser shard (the rest shard runs them)');
+} else {
+  // 2. Desk View helper: scripts/deskview-check.js (build when stale, selftest, seentest; skipped off macOS)
+  const dv = run(process.execPath, [path.join(__dirname, 'deskview-check.js')], { stdio: 'inherit' });
+  if (dv.status !== 0) failed++;
 
-// 3. The SPICE export, checked by ngspice against solve()
-const ng = run(process.execPath, [path.join(__dirname, 'ngspice-check.js')], { stdio: 'inherit' });
-if (ng.status !== 0) failed++;
+  // 3. The SPICE export, checked by ngspice against solve()
+  const ng = run(process.execPath, [path.join(__dirname, 'ngspice-check.js')], { stdio: 'inherit' });
+  if (ng.status !== 0) failed++;
+}
 
 console.log(failed ? failed + ' check(s) failed' : 'all checks passed');
 process.exit(failed ? 1 : 0);

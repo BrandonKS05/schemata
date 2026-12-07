@@ -33,15 +33,18 @@ test('under the load of 4 busy processes the same two answers hold (#340)', asyn
   });
 });
 
-test('a real limit: delaunay 10x slower than it is fails its 40 ms, as it is it passes (#340)', () => {
-  const { budget } = perf();
+test('a real limit: delaunay passes its 40 ms, and fails a limit 16x under its own time (#340, #448)', () => {
+  const { budget, STRICT } = perf();
   const m = require('../public/deskvision');
   const DV = m && typeof m === 'object' && Object.keys(m).length ? m : globalThis.DeskVision;
   let s = 5 >>> 0;
   const r = () => { s = (Math.imul(s, 1664525) + 1013904223) >>> 0; return s / 4294967296; };
   const pts = Array.from({ length: 600 }, () => ({ x: r() * 320, y: r() * 240 }));
-  budget(() => DV.delaunay(pts), 40, { what: 'delaunay' });
-  assert.throws(() => budget(() => { for (let i = 0; i < 10; i++) DV.delaunay(pts); }, 40, { what: 'delaunay x10', runs: 3, warm: 0 }), /delaunay x10/);
+  const at = budget(() => DV.delaunay(pts), 40, { what: 'delaunay' });
+  // delaunay takes about 12 ms, so "x10 against 40 ms" was only 1.5x over the 2x allowance and could pass (#448, CI run
+  // 47751913819). A limit 16x under its own measured time is 8x over the allowance on any runner.
+  const took = STRICT ? at.fnMs : at.scaledMs;
+  assert.throws(() => budget(() => DV.delaunay(pts), took / 16, { what: 'delaunay over a limit 16x under it', runs: 3, warm: 0 }), /delaunay over a limit 16x under it/);
 });
 
 test('the timing tests use the shared helper, not their own wall-clock copies (#340)', () => {

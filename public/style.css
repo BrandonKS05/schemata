@@ -974,6 +974,15 @@ main.phase-trace .phase-badge, main.phase-trace .vf-zoom { display: none !import
   .shutter:active span { transform: scale(.94); }
 }
 
+/* ---- phone width: the camera bar fits the viewfinder at any zoom (#474). Above zoom 1 it also shows Reset, Page and Desk, too wide for one row on a
+   phone, so it wraps into a second row, centred. It is centred by its insets, not by left: 50% and a translate, which would cap its width at half the
+   viewfinder and wrap it at zoom 1 too. The rows are 24px apart: each row's hit areas reach 12px out (#460), so they abut. Above 600px nothing changes. */
+@media (max-width: 600px) {
+  .vf-zoom { left: 8px; right: 8px; width: fit-content; max-width: calc(100% - 16px); margin: 0 auto; transform: none; flex-wrap: wrap; justify-content: center; row-gap: 24px; }
+  /* above zoom 1 (Reset shown) the bar is two rows, about 84px: the phase badge sits above it and its hit areas, not on them */
+  .viewfinder:has(#zoomReset:not([hidden])) .phase-badge { bottom: 112px; }
+}
+
 /* ---- phone width: Recent, LaTeX and Settings by finger (#449). Every control's hit area is at least 48 x 48; a Recent row is two rows,
    the picture and the title (two lines at most, then "…") over Open and Remove, so the title has room. Nothing here applies above 600px. */
 @media (max-width: 600px) {

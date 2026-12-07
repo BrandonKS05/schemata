@@ -5,7 +5,7 @@ name: Tests
 # The browser tests (tests/helpers/browser.js) run here in one headless Chromium. The LaTeX exporter has its own job
 # (latex-export.yml).
 # npm test also writes test-report.json (the slowest 20 tests and every failure, scripts/test-report.js), uploaded as
-# the "test-report" artifact for 14 days (#408).
+# the "test-report-browser" and "test-report-rest" artifacts for 14 days (#408, #471).
 
 on:
   push:
@@ -23,9 +23,16 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # Two shards in parallel (#471, scripts/test-shards.js): the test files that use the headless browser, and the rest.
+  # Each job has the same budgets (45 s a test, 240 s a run), so a growing suite doesn't push one job off its cliff.
+  # The run fails when either job fails, and the automerge gate judges the run, so a pull request needs both.
   npm-test:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
+    strategy:
+      fail-fast: false   # one shard failing doesn't cancel the other: both reports, every failure
+      matrix:
+        shard: [browser, rest]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -51,12 +58,13 @@ jobs:
         env:
           SCHEMATA_BROWSER_REQUIRED: '1'   # here a missing browser fails the browser tests rather than skipping them
           SCHEMATA_TEST_REPORT: test-report.json   # the slowest 20 tests and every failure (#408)
+          SCHEMATA_TEST_SHARD: ${{ matrix.shard }}
         run: npm test
       # the report, also when tests fail: what was slow, and what failed, for scripts/flaky.js and for whoever looks
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: test-report
+          name: test-report-${{ matrix.shard }}
           path: test-report.json
           if-no-files-found: warn
           retention-days: 14

@@ -31,7 +31,12 @@ function run(cmd, args, opts) {
 const tests = fs.readdirSync(path.join(ROOT, 'tests')).filter((f) => f.endsWith('.test.js')).map((f) => path.join('tests', f));
 // --test-timeout: a test that hangs fails by name after 60 s, and the others still report (the whole run stops at 300 s)
 const runTmp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'schemata-test-run-')));
-const js = run(process.execPath, ['--test', '--test-timeout=60000'].concat(tests), { stdio: 'inherit', env: { ...process.env, TMPDIR: runTmp } });
+// SCHEMATA_TEST_REPORT=<file> (#408): the slowest 20 tests and every failure as JSON there too (scripts/test-report.js)
+const reportFile = process.env.SCHEMATA_TEST_REPORT ? path.resolve(process.env.SCHEMATA_TEST_REPORT) : '';
+const reporters = reportFile ? ['--test-reporter=spec', '--test-reporter-destination=stdout',
+  '--test-reporter=' + path.join(ROOT, 'scripts', 'test-report.js'), '--test-reporter-destination=' + reportFile] : [];
+const js = run(process.execPath, ['--test', '--test-timeout=60000'].concat(reporters, tests), { stdio: 'inherit', env: { ...process.env, TMPDIR: runTmp } });
+if (reportFile) console.log(`test report: ${reportFile}`);
 step('node --test ' + tests.join(' '), js.status === 0);
 // anything a test started and never stopped: its command line names this run's folder
 const left = strays(runTmp);

@@ -24,7 +24,7 @@ test('the harness: a generous step limit, one per-test option, and sleep stubbed
   assert.ok(h.STEP_TIMEOUT_MS >= 240000, `step limit ${h.STEP_TIMEOUT_MS}`);
   assert.ok(h.STUB_TEST && h.STUB_TEST.timeout >= h.STEP_TIMEOUT_MS, 'the per-test limit covers a whole step');
   const src = fs.readFileSync(HELPER, 'utf8');
-  assert.match(src, /spawnSync\('bash'[^)]*timeout: STEP_TIMEOUT_MS/, 'the step runs under that limit');
+  assert.match(src, /spawnSync\('bash', \['-c', step\(\)\], \{[^}]*timeout: STEP_TIMEOUT_MS/, 'the step runs under that limit');
   assert.match(src, /'sleep'\)/, 'a sleep stub is put on PATH');
 });
 

@@ -109,6 +109,14 @@
       }
     }
     if (!k) return { type: null, value: '' };
+    // a capacitor's polarity words decide between the two symbols, whichever word matched the part (review of #459):
+    // "electrolytic cap", "tantalum cap", "polarized cap" are polarized; "non-polarized", "non polarized" and "bipolar"
+    // (a bipolar electrolytic has no polarity) are not
+    if (k === 'capacitor' || k === 'capacitor_polarized') {
+      var said = toks.join(' ').toLowerCase().replace(/-/g, ' ');
+      if (/\b(?:non|un)\s*polari[sz]ed\b|\bnon\s*polar\b|\bbipolar\b/.test(said)) k = 'capacitor';
+      else if (/\b(?:electrolytic|tantalum|polari[sz]ed)\b/.test(said)) k = 'capacitor_polarized';
+    }
     if (value) return { type: k, value: value };
     var around = toks.slice(0, nLead).concat(trail);
     var fit = around.filter(function (t) { return fitsPart(k, t); })[0];

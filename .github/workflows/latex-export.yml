@@ -108,7 +108,7 @@ jobs:
       - name: The checked-in bundle is out of date
         if: ${{ steps.bundle.outputs.same == 'false' }}
         run: |
-          echo "::error::public/latex-export.js is not the bundle built from ocaml/. Fetch the built one into public/ with: gh run download ${{ github.run_id }} -n latex-export-bundle -D public   then commit it and push (docs/latex-export.md)."
+          echo "::error::public/latex-export.js is not the bundle built from ocaml/. Fetch the built one from the repository root with: gh run download ${{ github.run_id }} -n latex-export-bundle && mv latex-export.js public/latex-export.js   then commit it and push (docs/latex-export.md)."
           exit 1
       - name: Test geometry
         run: node --test tests/latex-export/geometry.test.js

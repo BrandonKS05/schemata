@@ -69,7 +69,9 @@ test('the artifact: latex-export-bundle, 7 days, the staged file; then a failure
   assert.ok(cmpAt() < upAt() && upAt() < failAt(), 'compare, upload, then fail');
   const fail = steps[failAt()].run;
   assert.match(fail, /::error::/);
-  assert.match(fail, /gh run download \$\{\{ github\.run_id \}\} -n latex-export-bundle/);
+  // gh run download will not overwrite a file, so -D public fails while public/latex-export.js exists: fetch, then move
+  assert.match(fail, /gh run download \$\{\{ github\.run_id \}\} -n latex-export-bundle && mv latex-export\.js public\/latex-export\.js/);
+  assert.doesNotMatch(fail, /-D public/);
   assert.match(fail, /docs\/latex-export\.md/);
   // the formatting check still fails the job as before
   assert.ok(steps.some((s) => /git diff --exit-code -- ocaml/.test(s.run || '')));
@@ -87,7 +89,8 @@ test('the job stays read-only: contents read, no token, credentials not kept, no
 test('docs/latex-export.md describes the loop: change ocaml/, push, download the artifact, commit it, push again (#385)', () => {
   const doc = fs.readFileSync(path.join(ROOT, 'docs', 'latex-export.md'), 'utf8');
   assert.match(doc, /ocaml\//);
-  assert.match(doc, /gh run download <id> -n latex-export-bundle/);
+  assert.match(doc, /gh run download <id> -n latex-export-bundle\s*\n?\s*mv latex-export\.js public\/latex-export\.js/);
+  assert.doesNotMatch(doc, /-D public/);
   assert.match(doc, /public\/latex-export\.js/);
   assert.match(doc, /git (add|commit)/);
   assert.match(doc, /push/);

@@ -517,8 +517,73 @@
     }
     // a power rating written with the value ("1W 10", "10 1/2W", "250mW 1k"): watts, or null when none is readable
     function rating(p) { var w = parseValue(p.value, 'W'); return w > 0 ? w : null; }
+    // A potentiometer's or trimmer's marking (#415). The value is the marking anywhere in the text, not the first number,
+    // which is often the part number: "WH148 B10K", "RK09 B10K", "3296W-1-103", "trim 104". Part numbers are skipped: the
+    // known pot and trimmer series (3296, 3362, 3386 and other four-digit trimmer series by number), and any word of
+    // letters and digits that is not a value ("WH148", "RK097", "R0904N", "PTV09", "3296W"). A taper letter (A, B, C, W)
+    // before the value is the taper, noted. A bare 3-digit code is EIA (103 = 10 kΩ), noted: always when its third digit
+    // is 1-9, and "100", "470" and the like only on a trimmer ("trim", or a trimmer series), else plain ohms.
+    // Returns null when the text needs none of this, { value, notes } to read instead, or { none, notes } when only a
+    // part number is written.
+    var POT_SERIES = /^(?:3006|3266|3296|3299|3306|3329|3362|3386)$/, TRIMMER_SERIES = /^(?:3006|3266|3296|3299|3306|3329|3362|3386)/;
+    var TAPER = { A: 'logarithmic (audio)', B: 'linear', C: 'reverse logarithmic', W: 'W' };
+    function potMarking(p) {
+      var text = String(p.value == null ? '' : p.value).trim();
+      if (!text) return null;
+      var VALUE = new RegExp('^(?:(?:\\d+(?:\\.\\d+)?|\\.\\d+)(?:(?:' + MULT + ')\\d*)?|\\d*(?:' + MULT + ')\\d+)(?:' + OHM + ')?$');
+      var UNIT = new RegExp('^(?:(?:' + MULT + ')(?:' + OHM + ')?|(?:' + OHM + '))$');
+      var isSeries = function (t) {
+        // a designator ("RV1", "VR2", "POT1") is not a part number: the readers after this one say so (#355)
+        if (/^[A-Za-z]{1,3}[1-9]\d?$/.test(t)) return false;
+        return POT_SERIES.test(t) || /^\d{4}[A-Za-z]+$/.test(t) && !VALUE.test(t) || /^[A-Za-z]{2,}\d[A-Za-z\d]*$/.test(t) && !VALUE.test(t) ||
+          /^[A-Za-z]\d+[A-Za-z]+$/.test(t) && !VALUE.test(t) && !/^[ABCW]/i.test(t);
+      };
+      var words = text.split(/[\s,;]+/), toks = [], skipped = [], trimmer = /\btrim/i.test(text);
+      words.forEach(function (wd) {
+        var parts = wd.split('-');
+        if (parts.length > 1 && isSeries(parts[0])) {
+          // a hyphenated part number ("3296W-1-103", "WH148-1A"): its last piece is the value when it reads as one
+          var last = parts[parts.length - 1], tail = parts.length > 2 || /^\d{3}$/.test(last) || /[kKmMRrΩ]/.test(last) && VALUE.test(last);
+          skipped.push(tail && VALUE.test(last) ? parts.slice(0, -1).join('-') : wd);
+          if (TRIMMER_SERIES.test(parts[0])) trimmer = true;
+          if (tail && VALUE.test(last)) toks.push(last);
+          return;
+        }
+        toks.push(wd);
+      });
+      var value = null, taper = null, i, at = -1;
+      for (i = 0; i < toks.length && value == null; i++) {
+        var t = toks[i], nx = toks[i + 1];
+        if (isSeries(t)) { skipped.push(t); if (TRIMMER_SERIES.test(t)) trimmer = true; continue; }
+        var tp = /^([ABCWabcw])(.*)$/.exec(t);
+        if (tp && tp[2] && VALUE.test(tp[2]) && /\d/.test(tp[2])) { taper = tp[1].toUpperCase(); value = tp[2]; at = i; break; }
+        if (tp && !tp[2] && nx != null && VALUE.test(nx) && /\d/.test(nx)) { taper = tp[1].toUpperCase(); value = nx; at = i; i++; if (toks[i + 1] != null && UNIT.test(toks[i + 1]) && /^[\d.]+$/.test(value)) value += toks[++i]; break; }
+        if (VALUE.test(t) && /\d/.test(t)) { value = t; at = i; if (nx != null && UNIT.test(nx) && /^[\d.]+$/.test(t)) value += toks[++i]; break; }
+      }
+      var notes = [], said = '“' + text + '”', rest = toks.slice(i + 1).filter(function (t) { return !isSeries(t); });
+      if (value == null) return skipped.length ? { none: true, ohms: 10000, rest: '', notes: [p.id + ': ' + said + ' is only a part number (' + skipped.join(', ') + '), with no value: assumed ' + format(10000, 'Ω')] } : null;
+      // the rest of the text after the value can name a series too ("B10K WH148", "103 3296")
+      toks.slice(i + 1).forEach(function (t) { if (POT_SERIES.test(t) || TRIMMER_SERIES.test(t) && isSeries(t)) trimmer = true; });
+      var eia = /^\d{3}$/.test(value) && (value.charAt(2) !== '0' || trimmer);
+      // a plain value is left to the readers after this one, unless words follow it: they are never read as its multiplier
+      // ("100 pot", "100 multiturn" are 100 Ω, not pico or milli; review of #415). One before it is a designator, theirs too.
+      if (!eia && !taper && !skipped.length && (at > 0 || !rest.length)) return null;
+      if (skipped.length) notes.push(p.id + ': ' + said + ': ' + skipped.join(', ') + ' is the part number, not the value');
+      if (taper) notes.push(p.id + ': ' + said + ': taper ' + taper + (TAPER[taper] !== taper ? ' (' + TAPER[taper] + ')' : '') + ', value ' + value);
+      if (eia) {
+        var ohms = +value.slice(0, 2) * Math.pow(10, +value.charAt(2));
+        notes.push(p.id + ': ' + said + ': the 3-digit EIA code ' + value + ' = ' + format(ohms, 'Ω'));
+        value = String(ohms);
+      }
+      // the value itself goes on as a number, never as text to be read again: "10000 pot" would read "p" as pico (review
+      // of #415). What else is written after it (a rating, a tolerance) is kept, apart, for the rating reader.
+      return { ohms: parseValue(value), value: value, rest: rest.join(' '), notes: notes };
+    }
     parts.forEach(function (p) {
-      p = withoutOwnId(p);
+      // a pot's marking first (#415): its part number is not its value, nor a designator
+      var potRead = p.type === 'potentiometer' ? potMarking(p) : null;
+      if (potRead) { potRead.notes.forEach(function (n) { assumptions.push(n); }); p = Object.assign({}, p, { value: potRead.rest, potOhms: potRead.ohms }); }
+      else p = withoutOwnId(p);
       var t = p.type, a, b, first = els.length;
       switch (t) {
         case 'resistor':
@@ -527,7 +592,7 @@
           break;
         case 'potentiometer': {
           a = pin(p, '1'); b = pin(p, '2'); var w = pin(p, 'w');
-          var total = Math.max(1e-3, Math.abs(val(p, null, 10000, 'Ω')));
+          var total = Math.max(1e-3, Math.abs(p.potOhms != null ? p.potOhms : val(p, null, 10000, 'Ω')));
           var pos = opts.wipers && opts.wipers[p.id] != null ? opts.wipers[p.id] : 0.5;
           pos = Math.min(0.999, Math.max(0.001, pos));
           els.push({ kind: 'R', id: p.id, part: 'a', nodes: [a, w], r: total * pos, pins: ['1', 'w'] });

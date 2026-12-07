@@ -61,8 +61,8 @@ test('the readout follows the simulation: filled from its result when Simulate i
   assert.match(body('renderSim'), /renderReadout\(/, 'a new result refreshes it');
 });
 
-test('with nothing selected the column says "Click a part to change it."', () => {
-  assert.match(body('renderInspector'), /'Click a part to change it\.'/);
+test('with nothing selected the column says how to pick a part, by click or keyboard (#401)', () => {
+  assert.match(body('renderInspector'), /'Click a part, or Tab into the drawing and use the arrows, to change it\.'/);
   assert.doesNotMatch(app, /'Nothing selected\.'/);
 });
 

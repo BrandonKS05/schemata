@@ -2547,6 +2547,7 @@
     var known = {}; comps().forEach(function (c) { known[c.id] = true; });
     state.incoming = { components: [], wires: [], labels: [], at: {}, known: known, chat: !!opts.chat, shot: opts.chat ? null : shot, careful: careful, t0: performance.now() };
     state.busy = true; TR.busySince = performance.now(); setChip(); showError(null);
+    state.readFailed = false; state.emptyRead = false;   // what the last frozen read left (#436): this one decides again
     if (!opts.chat) setStale(false);   // this frame is being read, so its reticles can show as they arrive
     if (careful) liveStart(shot, inkSnap());   // from now on, everything the read does is drawn as it happens
     state.incoming.held = {};
@@ -2610,7 +2611,8 @@
         if (opts.thumb) LV.scanned = opts.thumb;
         if (!list.length) {
           if (opts.live) { if (careful) { liveFail('No circuit in this picture', 'The model found no circuit inside the box. Put a drawing under the camera and hold it still.'); GATE.blocked = GATE.held || GATE.box; release(); } hudLog('– nothing read in this frame'); if (!comps().length) { metaProgress('No circuit in view yet'); keepMeta = true; } return; }
-          throw new Error((r.summary && r.kind === 'unclear' ? r.summary + ' ' : '') + 'No circuit could be read from this frame. Lay the paper flat under the camera, zoom in on the drawing and try again.');
+          var none = new Error((r.summary && r.kind === 'unclear' ? r.summary + ' ' : '') + 'No circuit could be read from this frame. Lay the paper flat under the camera, zoom in on the drawing and try again.');
+          none.empty = true; throw none;   // frozen, the sheet says it ("No parts found in this photo.", #436), not the error banner
         }
         var cutRead = CutOff.read(last);   // a read cut off keeps its whole parts and wires, with a note in the header (#258)
         state.readCut = cutRead.truncated ? CutOff.circuitNote(cutRead.note, list.filter(function (x) { return x && !isNet(x); }).length) : '';
@@ -2642,6 +2644,7 @@
         }
         state.incoming = null;
         applyResult(r, shot, opts);
+        if (opts.frozen && !opts.chat) state.emptyRead = !navParts().length;   // "No parts found in this photo." (#436)
         hudLog('✓ locked · <b>' + comps().filter(function (c) { return !isNet(c); }).length + '</b> parts · <b>' + wires().length + '</b> wires · ' + ((last.ms || 0) / 1000).toFixed(1) + ' s', 'ok');
         if (opts.frozen) toast('Read in ' + Math.round((last.ms || 0) / 1000) + ' s', 'ok');
         if (state.readCut) toast(state.readCut, 'warn');
@@ -2652,7 +2655,8 @@
         hudLog('✗ ' + escapeHtml(msg.slice(0, 60)), 'bad');
         if (opts.chat) { if (turn) { turn.a = msg; turn.error = true; turn.pending = false; renderChat(); } }
         else if (opts.live) { LV.failedAt = Date.now(); metaProgress('Last read failed: ' + msg); keepMeta = true; }
-        else showError(msg, err && err.code);
+        else if (opts.frozen && err && err.empty) state.emptyRead = true;   // a read that found nothing is not an error (#436)
+        else { showError(msg, err && err.code); if (opts.frozen) state.readFailed = true; }   // "The read didn't finish." (#436)
         // only a refused key (bad_key) or a missing one (no_key) opens Settings, from the server's code, not from the wording
         if (desktop && err && (err.code === 'bad_key' || err.code === 'no_key')) { setLive(false); openSettings('Add your Anthropic API key to read circuits.'); }
       })
@@ -2853,16 +2857,20 @@
     box.hidden = true;   // role=alert: write heading and message while hidden, then show once, so it's announced once and whole
     box.setAttribute('data-key', key);
     $('.err-h', box).textContent = v.heading;
-    text.textContent = v.code && !v.detail ? '' : msg || '';   // a coded error's stock sentence: the heading and help say it (#260)
+    var retry = v.retry !== false, tidy = retry ? States.withoutRetry : function (s) { return s || ''; };   // the button says "Try again" (#436)
+    text.textContent = tidy(v.code && !v.detail ? '' : msg || '');   // a coded error's stock sentence: the heading and help say it (#260)
     text.hidden = !text.textContent;
-    help.textContent = v.help || ''; help.hidden = !v.help;
+    help.textContent = tidy(v.help); help.hidden = !help.textContent;
     $('#errSettings').hidden = !v.settings || !desktop;   // key or network trouble: settings is where it's fixed
-    els.errRetry.hidden = v.retry === false;   // a new key, credit or a smaller shot, not a retry, fixes those
+    els.errRetry.hidden = !retry;   // a new key, credit or a smaller shot, not a retry, fixes those
     box.hidden = false;
   }
   // The empty drawing area: a small drawing (style.css), one line saying why, and the one action that helps.
-  function emptyState(msg, act) {
-    return '<div class="empty"><div class="empty-pic" aria-hidden="true"></div><p>' + msg + '</p>' + (act ? '<button class="btn small" type="button" data-empty-act="' + act + '">' + { add: 'Add a part', settings: 'Open settings' }[act] + '</button>' : '') + '</div>';
+  function emptyState(msg, acts) {
+    var label = { add: 'Add a part', settings: 'Open settings', retry: 'Try again', live: 'Back to live' };
+    acts = acts ? [].concat(acts) : [];
+    return '<div class="empty"><div class="empty-pic" aria-hidden="true"></div><p tabindex="-1">' + msg + '</p>' +
+      (acts.length ? '<div class="empty-acts">' + acts.map(function (a) { return '<button class="btn small" type="button" data-empty-act="' + a + '">' + label[a] + '</button>'; }).join('') + '</div>' : '') + '</div>';
   }
 
   // ---------- freeze → edit, back to live
@@ -2892,7 +2900,7 @@
     // Back to live from a reopened drawing: live reads merge the page under the camera into it, so it goes on as a new
     // drawing and the saved one stays as it was.
     if (state.reopened) { clearTimeout(recentTimer); saveRecent(); state.drawId = null; state.reopened = false; state.forkFrom = state.circuit ? JSON.stringify(state.circuit) : null; }
-    state.frozen = false; state.capture = null;
+    state.frozen = false; state.capture = null; state.readFailed = false; state.emptyRead = false;
     els.zoomBar.hidden = false; hudLog('▶ back to live');
     els.liveControls.hidden = false; els.frozenControls.hidden = true;
     showError(null); clearDesc(); state.chat = []; renderChat();
@@ -2950,7 +2958,7 @@
     if (item.notes) { state.description = item.notes.description || ''; state.question = item.notes.question || ''; state.answer = item.notes.answer || ''; state.descSig = circuitSig(); }   // the notes describe the drawing as kept: an edit after this marks them stale (#388)
     histReset();
     // straight into edit mode, with no photo: nothing is read, and the conversation and notes (which ask about a photo) wait
-    state.frozen = true; state.hold = false; state.capture = null;
+    state.frozen = true; state.hold = false; state.capture = null; state.readFailed = false; state.emptyRead = false;
     if (PHASE.now === 'scan') liveStop();
     els.zoomBar.hidden = true; els.liveControls.hidden = true; els.frozenControls.hidden = false;
     setEditable(true); setChip();
@@ -3438,7 +3446,7 @@
       });
     }
     else if (state.busy && TR.tracer && TR.tracer.count) { els.paper.innerHTML = ''; els.paper.appendChild(TR.paperGhost); TR.pctx.putImageData(TR.tracer.image([81, 73, 65], 1, null), 0, 0); }   // the ink skeleton while the first read is in flight
-    else { var es = States.emptyFor({ busy: state.busy, circuit: !!state.circuit, live: state.live, noKey: state.noKey, canEdit: state.frozen || !!state.frames }); els.paper.innerHTML = emptyState(es.msg, es.act); }
+    else { var es = States.emptyFor({ busy: state.busy, circuit: !!state.circuit, live: state.live, noKey: state.noKey, canEdit: state.frozen || !!state.frames, frozen: state.frozen, failed: !!state.readFailed, emptyRead: !!state.emptyRead, canLive: !!state.frames }); els.paper.innerHTML = emptyState(es.msg, es.acts || es.act); }
     if (d && inc) {
       var cls = function (t) { var age = now - t; return age < GHOST_MS ? 'ghost' : age < GHOST_MS + 700 ? 'settle' : ''; };
       shown.components.forEach(function (c) {
@@ -3662,7 +3670,19 @@
   }
   // key: the kind of edit, for undo ("value:R1" typing a value, "label:2" typing a label, "move:R1" an arrow-key nudge):
   // a run of the same kind of edit, each at most a second after the last, undoes in one step. Other edits pass none.
-  function changed(key) { state.readCut = '';   /* an edit: the read's cut-off note no longer describes the drawing */ recheckNotes(); renderPaper(); renderMeta(); histPush(key); saveRecentSoon(); }
+  // Try again, from the error banner or the frozen sheet (#436): the same read again. Frozen, the focus then lands on the
+  // result: the first part in reading order, or the sheet's message when the read gave none.
+  function retryRead() {
+    if (state.frozen) scan({ frozen: true, thumb: thumbOf() }).then(function () {
+      if (!state.frozen) return;
+      var first = PartNav.nextPart(navParts(), null, 1);
+      if (first) { select({ kind: 'comp', id: first }); setTimeout(function () { focusPart(first); }, 0); autoDescribe(); }
+      else { var m = els.paper.querySelector('.empty p'); if (m) m.focus(); }
+    });
+    else { LV.failedAt = 0; LV.scanned = null; }
+    showError(null);
+  }
+  function changed(key) { state.readCut = ''; state.emptyRead = false;   /* an edit: the read's cut-off note no longer describes the drawing */ recheckNotes(); renderPaper(); renderMeta(); histPush(key); saveRecentSoon(); }
 
   // ---------- edit history: every hand edit (and every change the conversation makes) can be stepped back and forward
   // (public/history.js: at most 200 entries; same-key edits a second apart merge)
@@ -4414,8 +4434,8 @@
     els.retakeBtn.addEventListener('click', function () { if (els.retakeBtn.getAttribute('aria-disabled') === 'true') return; retake(); });   // the web: nothing to go back to (#302)
     els.camChip.addEventListener('click', function () { els.retakeBtn.click(); });
     $('#errSettings').addEventListener('click', function () { openSettings(null); });
-    els.paper.addEventListener('click', function (e) { var b = e.target.closest('[data-empty-act]'), a = b && b.getAttribute('data-empty-act'); if (a === 'add') { if (!state.frozen) freeze(); if (state.frozen) els.addType.focus(); } else if (a === 'settings') openSettings(null); });
-    els.errRetry.addEventListener('click', function () { if (state.frozen) scan({ frozen: true, thumb: thumbOf() }).then(function () { if (state.frozen && comps().length) autoDescribe(); }); else { LV.failedAt = 0; LV.scanned = null; } showError(null); });
+    els.paper.addEventListener('click', function (e) { var b = e.target.closest('[data-empty-act]'), a = b && b.getAttribute('data-empty-act'); if (a === 'add') { if (!state.frozen) freeze(); if (state.frozen) els.addType.focus(); } else if (a === 'settings') openSettings(null); else if (a === 'retry') retryRead(); else if (a === 'live') retake(); });
+    els.errRetry.addEventListener('click', retryRead);
     els.descRefresh.addEventListener('click', function () { describe(true); });
     try { state.words = localStorage.getItem(WORDS_KEY) === '1'; els.descInPng.checked = localStorage.getItem(DESC_PNG_KEY) !== '0'; } catch (e) {}
     setWordsChip();
@@ -4451,7 +4471,7 @@
     if (desktop) desktop.getSettings().then(function (st) { state.source = st.capture || 'camera'; CAM.device = st.camera || ''; startSource(); }).catch(function () { startSource(); });
     else startSource();
     // Test hook: feed frames from a canvas or image when there is no Desk View (dev server in a browser).
-    window.__cs = { feed: function (src) { state.running = true; takeFrame(src); }, state: state, cam: CAM, setFit: setFit, SETUP: SETUP, HOME: HOME, LIVE: LIVE, GATE: GATE, TR: TR, PHASE: PHASE, HOMEK: HOMEK, openDeskSetup: openDeskSetup, finishDeskSetup: finishDeskSetup, renderFlow: renderFlow, FLOW: FLOW, SCAN: SCAN, flow: flowDispatch, openSetup: openSetup, closeSetup: closeSetup, status: function (s) { CAM.status = s; renderSetup(s); liveHints(s); }, scanNow: function () { return scan({ live: true, thumb: thumbOf() }); }, LV: LV, TR: TR, describe: describe, setWords: setWords, renderPng: function () { var d = Schematic.render(state.circuit); return svgToPng(d.svg, d.width, d.height, 2, state.description && els.descInPng.checked ? notesText() : ''); }, ask: function (t) { els.askInput.value = t; askAI(); }, richText: richText, plainMath: plainMath };
+    window.__cs = { feed: function (src) { state.running = true; takeFrame(src); }, state: state, cam: CAM, setFit: setFit, SETUP: SETUP, HOME: HOME, LIVE: LIVE, GATE: GATE, TR: TR, PHASE: PHASE, HOMEK: HOMEK, openDeskSetup: openDeskSetup, showError: showError, finishDeskSetup: finishDeskSetup, renderFlow: renderFlow, FLOW: FLOW, SCAN: SCAN, flow: flowDispatch, openSetup: openSetup, closeSetup: closeSetup, status: function (s) { CAM.status = s; renderSetup(s); liveHints(s); }, scanNow: function () { return scan({ live: true, thumb: thumbOf() }); }, LV: LV, TR: TR, describe: describe, setWords: setWords, renderPng: function () { var d = Schematic.render(state.circuit); return svgToPng(d.svg, d.width, d.height, 2, state.description && els.descInPng.checked ? notesText() : ''); }, ask: function (t) { els.askInput.value = t; askAI(); }, richText: richText, plainMath: plainMath };
     // Test-only synthetic camera (#398), only when the page's URL has ?camera=synthetic (the screenshots and their tests):
     // window.__cs.camera(bytes, fps) sends the given JPEG bytes as camera frames through onCamFrame, the path the Desk
     // View helper's frames take, so the desk set-up shows a real picture, mesh and HUD; it returns a function that stops

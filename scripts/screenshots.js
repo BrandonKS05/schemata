@@ -230,6 +230,14 @@ function apiRoute(kind) {
 
 // opts: states, sizes, themes (default: all of each, for a test to take fewer), log (one line per shot).
 // Each shot: { file, state, width, height, theme, errors, content? } (content: what a set-up scene showed when taken).
+// what the status line holds as a shot is taken (#450), for the manifest: its mark, message and age, as shown
+function statusLineNow(page) {
+  return page.evaluate(() => {
+    const text = (id) => { const e = document.getElementById(id); return e && e.offsetParent !== null ? e.textContent.trim() : ''; };
+    return { mark: text('stMark'), message: text('toast'), age: text('stAge') };
+  });
+}
+
 async function shoot(browser, url, outDir, opts = {}) {
   const { states = STATES, sizes = SIZES, themes = THEMES, log = () => {} } = opts;
   const shots = [];
@@ -255,7 +263,8 @@ async function shoot(browser, url, outDir, opts = {}) {
       await page.waitForSelector('#shutterBtn', { state: 'attached', timeout: 10000 });
       await wait(500);
       await s.go(page, jpeg);
-      await page.evaluate(() => document.querySelectorAll('.toast').forEach((t) => t.remove()));   // a passing toast would cover the page
+      // the status line is left as it is (#450): since #399 the toast is its message, which stays until the next one in
+      // the footer, over nothing; removing it left a lone mark and age ("✓ just now") in every shot
     } catch (e) {
       failed = 'screenshot script: ' + String((e && e.message) || e).split('\n')[0];
     }
@@ -271,7 +280,7 @@ async function shoot(browser, url, outDir, opts = {}) {
         const file = fileName(s.name, width, theme);
         const before = s.fresh ? 0 : at.errors.length;
         const shotErrors = at.failed ? [at.failed] : [];
-        let content;
+        let content, statusLine;
         if (!at.failed) {
           try {
             if (!s.fresh) {
@@ -280,13 +289,14 @@ async function shoot(browser, url, outDir, opts = {}) {
               await wait(250);
             }
             if (s.content) content = await setupContent(at.page);
+            statusLine = await statusLineNow(at.page);
             await at.page.screenshot({ path: path.join(outDir, file), ...(s.clock ? { animations: 'disabled' } : {}) });
           } catch (e) {
             shotErrors.push('screenshot script: ' + String((e && e.message) || e).split('\n')[0]);
           }
         }
         shotErrors.push(...at.errors.slice(s.fresh || (width === sz[0][0] && theme === themes[0]) ? 0 : before));
-        shots.push({ file, state: s.name, width, height, theme, errors: shotErrors, ...(content ? { content } : {}) });
+        shots.push({ file, state: s.name, width, height, theme, errors: shotErrors, ...(content ? { content } : {}), ...(statusLine ? { statusLine } : {}) });
         log(`${file}${shotErrors.length ? ': ' + shotErrors.join('; ') : ''}`);
         if (s.fresh) await at.ctx.close();
       }

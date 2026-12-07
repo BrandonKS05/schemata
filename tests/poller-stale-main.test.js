@@ -39,7 +39,8 @@ function sandbox() {
 const main=execFileSync('git',['rev-parse','main'],{cwd:from,encoding:'utf8'}).trim();
 require('fs').appendFileSync(${JSON.stringify(buildLog)}, JSON.stringify({main, branches: process.env.SCHEMATA_MASTER_BRANCHES})+'\\n');\n`);
   fs.writeFileSync(path.join(bin, 'sleep'), '#!/bin/sh\nexec /bin/sleep 0.3\n'); fs.chmodSync(path.join(bin, 'sleep'), 0o755);
-  const env = { ...genv, PATH: bin + ':' + process.env.PATH };
+  // SCHEMATA_POLLER_PARENT: a poller outliving this test process (a killed run) stops by itself (#391)
+  const env = { ...genv, PATH: bin + ':' + process.env.PATH, SCHEMATA_POLLER_PARENT: String(process.pid) };
   const kids = [], out = { text: '' };
   const start = () => {
     const c = spawn('sh', [path.join(tools, 'app-from-main.sh')], { cwd: repo, env, stdio: ['ignore', 'pipe', 'pipe'], detached: true });
@@ -48,12 +49,11 @@ require('fs').appendFileSync(${JSON.stringify(buildLog)}, JSON.stringify({main, 
     kids.push(c); return c;
   };
   const builds = () => { try { return fs.readFileSync(buildLog, 'utf8').trim().split('\n').filter(Boolean).map((l) => JSON.parse(l)); } catch { return []; } };
-  // stop the poller and everything it started (its process group, plus anything still naming this sandbox), wait until all of
+  // stop the poller and everything it started (its process group; nothing is found by name, #391), wait until all of
   // them are gone, and only then remove the directory: a git or sleep child still writing into it made rmSync fail with ENOTEMPTY
   const gone = () => spawnSync('pgrep', ['-f', dir]).status !== 0;
   const done = async () => {
     kids.forEach((k) => { try { process.kill(-k.pid, 'SIGKILL'); } catch {} try { process.kill(k.pid, 'SIGKILL'); } catch {} });
-    spawnSync('pkill', ['-KILL', '-f', dir]);
     await Promise.all(kids.map((k) => (k.exitCode !== null || k.signalCode ? null : Promise.race([k.exited, sleep(3000)]))));
     await until(gone, 5000);
     kids.forEach((k) => { k.stdout.destroy(); k.stderr.destroy(); });

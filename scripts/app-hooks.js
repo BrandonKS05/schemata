@@ -8,7 +8,9 @@
 // them. An existing post-commit hook is kept: this only adds (or replaces) its own marked block.
 // The main-branch poller (scripts/app-from-main.sh) is copied there too; it runs from that copy.
 //   npm run app:hooks          install          npm run app:hooks -- --remove     take it out again
-//   npm run app:poller         install, then start the poller in the background (nohup) unless one is running
+//   npm run app:poller         copy the scripts and start the poller in the background (nohup) unless one is running;
+//                              it installs no post-commit hook (#391): the app is built from main only, and the hook
+//                              rebuilds it after a commit on any branch. Only npm run app:hooks installs the hook.
 // --remove keeps .git/schemata-apps/ while the poller runs (it holds app-from-main.lock): stop it first.
 const { execFileSync } = require('child_process');
 const fs = require('fs');
@@ -97,13 +99,19 @@ if (process.argv.includes('--remove')) {
     console.log(`app:hooks: removed from ${file}`);
   }
 } else {
-  fs.mkdirSync(hooks, { recursive: true });
+  const pollerOnly = process.argv.includes('--poller');
   fs.mkdirSync(tools, { recursive: true });
   SCRIPTS.forEach(install);
-  fs.writeFileSync(file, text.replace(/\n*$/, '\n\n') + block + '\n');
-  fs.chmodSync(file, 0o755);
-  console.log(`app:hooks: installed in ${file}, scripts in ${tools}; log: .git/schemata-apps.log`);
-  if (process.argv.includes('--poller')) {
+  if (pollerOnly) {
+    console.log(`app:poller: scripts in ${tools}; no post-commit hook installed (the app is built from main only); log: .git/schemata-apps.log`);
+    if (i >= 0 && j > i) console.log(`app:poller: note: the post-commit hook is installed in ${file}; it rebuilds the app after a commit on any branch. Remove it with: npm run app:hooks -- --remove`);
+  } else {
+    fs.mkdirSync(hooks, { recursive: true });
+    fs.writeFileSync(file, text.replace(/\n*$/, '\n\n') + block + '\n');
+    fs.chmodSync(file, 0o755);
+    console.log(`app:hooks: installed in ${file}, scripts in ${tools}; log: .git/schemata-apps.log`);
+  }
+  if (pollerOnly) {
     const pl = poller();
     if (pl.running) console.log(`app:poller: already running${pl.pid ? ` (pid ${pl.pid}); stop it with: kill ${pl.pid}` : '; find it with: pgrep -fl app-from-main.sh'}`);
     else {

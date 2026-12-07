@@ -28,8 +28,9 @@ test('the 555 repro exports to LaTeX at every rotation, with every wire drawn an
   for (const rot of [0, 90, 180, 270]) {
     const r = generate(repro(rot));
     assert.equal(r.error, null, `rotation ${rot}: ${r.error}`);
-    assert.match(r.code, /to\[generic\]/);
-    assert.equal((r.code.match(/\\draw \(/g) || []).length - 3, 6, `rotation ${rot}: six wires besides the three parts`);
+    assert.match(r.code, /\\draw\[fill=white\] \([-\d.]+,[-\d.]+\) rectangle /);   // the box as a rectangle since #386
+    // the battery and resistor are one \draw each; the box two leads (pins 1 and 2) besides its filled rectangle
+    assert.equal((r.code.match(/\\draw \(/g) || []).length - 4, 6, `rotation ${rot}: six wires besides the three parts`);
     const notes = r.warnings.filter((x) => /not exported exactly/.test(x));
     assert.equal(notes.length, 1, JSON.stringify(r.warnings));
     assert.match(notes[0], /^U1: pins 3, 4, 8 /);
@@ -47,7 +48,7 @@ test('each wire to an extra box pin starts on the box edge and runs to where the
     const pts = end === wire.from ? wire.points : wire.points.slice().reverse();
     const n = g.components[end.component];
     assert.deepEqual([pts[0].x, pts[0].y], [n.x, n.y], 'the wire starts at the node');
-    assert.ok(Math.abs(pts[0].y - box.y) < 2.5 && Math.abs(pts[0].x - box.x) <= 4, 'the node is on the box');
+    assert.ok(Math.abs(pts[0].y - box.y) <= 2.5 + 1e-9 && Math.abs(pts[0].x - box.x) <= 4, 'the node is on the box');   // on its edge since #386
   }
 });
 

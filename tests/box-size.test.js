@@ -9,10 +9,9 @@
 // Sizes: with k pins on its most crowded edge a box needs at least 2k units along that edge (pitch 2, 1 from each corner: 2(k-1)+2), and never
 // less than today's 8 x 5, so up to 10 pins in all (4 on an edge) stay at 8 x 5. A bigger box is only required to be at least as large as that
 // and (for sanity) at most 6 units larger than the need.
-// LaTeX: ocaml/latex.ml draws a box part as a fixed-size circuitikz generic bipole about 2.3 units tall, so the extra-pin edge nodes
-// exportGeometry adds sit at 1.15 from the centre (the LaTeX box edge) whatever the screen size (no exported constant: documented here as
-// LATEX_BOX_HALF; matching the screen edge needs the OCaml change in #386, which is blocked). The wires' pin points must equal the screen routes
-// after the stub, and the edge nodes sit on the LaTeX box edge.
+// LaTeX: since #386 ocaml/latex.ml draws a box part as a rectangle the size of the screen box, so the extra-pin edge nodes exportGeometry
+// adds sit ON the box edge as drawn on screen (half the screen box height from the centre, rotated). The wires' pin points must equal the
+// screen routes after the stub.
 'use strict';
 const assert = require('node:assert/strict');
 const { test } = require('node:test');
@@ -111,10 +110,9 @@ for (const n of [2, 8, 14]) {
   }
 }
 
-const LATEX_BOX_HALF = 1.15;
-test('LaTeX geometry: the wires end on the same pin points as the screen, and the extra-pin edge nodes sit on the LaTeX box edge (#379)', () => {
+test('LaTeX geometry: the wires end on the same pin points as the screen, and the extra-pin edge nodes sit on the screen box edge (#379, #386)', () => {
   for (const n of [8, 14]) for (const rotation of [0, 90]) {
-    const L = layout(n, rotation), hh = LATEX_BOX_HALF;
+    const L = layout(n, rotation), hh = L.box.h / 2;
     L.r.connections.forEach((k, i) => {
       const gp = L.g.wires[i].points, sp = k.pts;
       assert.deepEqual(gp.slice(-sp.length).map((p) => [p.x, p.y]), sp.map((p) => [p.x, p.y]), `wire ${i}: same route as the screen after the stub`);
@@ -123,7 +121,7 @@ test('LaTeX geometry: the wires end on the same pin points as the screen, and th
     assert.equal(nodes.length, n - 2);
     for (const nd of nodes) {
       const off = rotation % 180 ? Math.abs(nd.x - CX) : Math.abs(nd.y - CY);
-      assert.ok(Math.abs(off - hh) < 1e-6, `${n} pins at ${rotation}: edge node ${nd.id} is ${off} from the centre, the LaTeX box edge is ${hh}`);
+      assert.ok(Math.abs(off - hh) < 1e-6, `${n} pins at ${rotation}: edge node ${nd.id} is ${off} from the centre, the screen box edge is ${hh}`);
     }
   }
 });

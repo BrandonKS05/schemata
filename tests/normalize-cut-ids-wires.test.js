@@ -48,10 +48,13 @@ test('guards: short ids and their wires are untouched (#368)', () => {
   assert.equal(c2.wires.length, 1);
 });
 
-test('firstSentence: 40,000 x "a. " and a 1 MB summary take under 50 ms, as scaled by the perf helper (#368)', () => {
-  budget(() => deriveTitle({ summary: 'a. '.repeat(40000) }), 50, { runs: 3, warm: 0, what: '40,000 x "a. "' });
-  budget(() => deriveTitle({ summary: 'word '.repeat(200000) }), 50, { runs: 3, warm: 0, what: '1 MB of words' });
-  budget(() => deriveTitle({ summary: 'x'.repeat(1000000) + '. Next.' }), 50, { runs: 3, warm: 0, what: '1 MB one sentence' });
+// The limit is load-proof (#392): today these take 0.1-27 ms on the reference machine; the quadratic scan before #368
+// took about 12 s on the first, so 1 s (2 s with the helper's slack) still catches it. 3 runs with no warm-up failed at
+// load ~100; 5 runs after a warm-up take the median of more paired samples.
+test('firstSentence: 40,000 x "a. " and a 1 MB summary take under 1 s, as scaled by the perf helper (#368, #392)', () => {
+  budget(() => deriveTitle({ summary: 'a. '.repeat(40000) }), 1000, { runs: 5, warm: 1, what: '40,000 x "a. "' });
+  budget(() => deriveTitle({ summary: 'word '.repeat(200000) }), 1000, { runs: 5, warm: 1, what: '1 MB of words' });
+  budget(() => deriveTitle({ summary: 'x'.repeat(1000000) + '. Next.' }), 1000, { runs: 5, warm: 1, what: '1 MB one sentence' });
 });
 
 test('guard: ordinary summaries give the same title as today (#368)', () => {

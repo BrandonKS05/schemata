@@ -9,6 +9,7 @@ const path = require('node:path');
 const { spawn } = require('node:child_process');
 const http = require('node:http');
 const { withBrowser } = require('./helpers/browser.js');
+const { startDevServer } = require('./helpers/dev-server.js');
 const { createToast } = require('../public/toast.js');
 
 const root = path.join(__dirname, '..');
@@ -55,12 +56,8 @@ test('app.js: toast() words the kind for a screen reader and makes a failure ass
 });
 
 test('in a browser: a failure reads "Error: …" assertively, a warning "Warning: …" politely, a success with neither', { timeout: 120000 }, (t) => withBrowser(t, async (browser) => {
-  const port = 3900 + Math.floor(Math.random() * 100);
-  const srv = spawn(process.execPath, [path.join(root, 'scripts', 'dev.js')], { cwd: root, env: Object.assign({}, process.env, { PORT: String(port) }), stdio: 'ignore' });
+  const srv = await startDevServer(); const port = srv.port;
   try {
-    let ok = false;
-    for (let i = 0; i < 100 && !(ok = await up(port)); i++) await wait(100);
-    assert.ok(ok, 'the dev server answers');
     const divider = { components: [
       { id: 'V1', type: 'battery', value: '9V', x: 20, y: 40, rotation: 90 },
       { id: 'R1', type: 'resistor', value: '3.9k', x: 40, y: 30, rotation: 0 },
@@ -85,19 +82,15 @@ test('in a browser: a failure reads "Error: …" assertively, a warning "Warning
     assert.ok(/^Error: /.test(bad.text) && bad.hidden === 'Error: ' && bad.live === 'assertive' && bad.mark === '×', 'a failure: ' + JSON.stringify(bad));
     assert.deepEqual(errs, []);
     await ctx.close();
-  } finally { srv.kill(); }
+  } finally { srv.stop(); }
 }));
 
 // #413 round 1. One voice per step: the focused part's own name ("R2, resistor, 1k", parts.js), with the live region
 // silent while walking. The key help is said once, when a selection first appears. Delete says "R1 deleted." and goes on
 // to the next part in reading order (or to the drawing when none is left); an undo does not leave that sentence behind.
 test('in a browser: walking speaks each part once (its own name), the key help once; Delete says what went and moves on', { timeout: 120000 }, (t) => withBrowser(t, async (browser) => {
-  const port = 3900 + Math.floor(Math.random() * 100);
-  const srv = spawn(process.execPath, [path.join(root, 'scripts', 'dev.js')], { cwd: root, env: Object.assign({}, process.env, { PORT: String(port) }), stdio: 'ignore' });
+  const srv = await startDevServer(); const port = srv.port;
   try {
-    let ok = false;
-    for (let i = 0; i < 100 && !(ok = await up(port)); i++) await wait(100);
-    assert.ok(ok, 'the dev server answers');
     const divider = { components: [
       { id: 'V1', type: 'battery', value: '9V', x: 20, y: 40, rotation: 90 },
       { id: 'R1', type: 'resistor', value: '3.9k', x: 40, y: 30, rotation: 0 },
@@ -151,17 +144,13 @@ test('in a browser: walking speaks each part once (its own name), the key help o
     assert.match(await hint(), / deleted\.$/);
     assert.deepEqual(errs, []);
     await ctx.close();
-  } finally { srv.kill(); }
+  } finally { srv.stop(); }
 }));
 
 // #413 round 2: the inspector's Delete button on the only part hides itself; the focus goes to the drawing, not <body>
 test('in a browser: Delete from the inspector on the last part leaves the focus on #paper and says "R1 deleted."', { timeout: 120000 }, (t) => withBrowser(t, async (browser) => {
-  const port = 3900 + Math.floor(Math.random() * 100);
-  const srv = spawn(process.execPath, [path.join(root, 'scripts', 'dev.js')], { cwd: root, env: Object.assign({}, process.env, { PORT: String(port) }), stdio: 'ignore' });
+  const srv = await startDevServer(); const port = srv.port;
   try {
-    let ok = false;
-    for (let i = 0; i < 100 && !(ok = await up(port)); i++) await wait(100);
-    assert.ok(ok, 'the dev server answers');
     const one = { components: [{ id: 'R1', type: 'resistor', value: '3.9k', x: 40, y: 30, rotation: 0 }], wires: [] };
     const ctx = await browser.newContext({ viewport: { width: 1280, height: 900 }, reducedMotion: 'reduce' });
     await ctx.addInitScript((c) => { if (sessionStorage.getItem('s')) return; sessionStorage.setItem('s', '1'); localStorage.setItem('cs.recent', JSON.stringify([{ id: 't1', title: 'Test', at: Date.now(), circuit: c, notes: null }])); }, one);
@@ -181,5 +170,5 @@ test('in a browser: Delete from the inspector on the last part leaves the focus 
     assert.equal(await p.evaluate(() => document.getElementById('inspHint').textContent), 'R1 deleted.');
     assert.deepEqual(errs, []);
     await ctx.close();
-  } finally { srv.kill(); }
+  } finally { srv.stop(); }
 }));

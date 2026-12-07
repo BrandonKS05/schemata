@@ -15,6 +15,7 @@ const { spawn } = require('node:child_process');
 const http = require('node:http');
 const path = require('node:path');
 const { withBrowser } = require('./helpers/browser.js');
+const { startDevServer } = require('./helpers/dev-server.js');
 
 const root = path.join(__dirname, '..');
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -27,12 +28,8 @@ const divider = { components: [
 
 function keyboardTest(name, fn) {
   test(`keyboard: ${name} (#401)`, { timeout: 120000 }, (t) => withBrowser(t, async (browser) => {
-    const port = 5900 + Math.floor(Math.random() * 100);
-    const srv = spawn(process.execPath, [path.join(root, 'scripts', 'dev.js')], { cwd: root, env: Object.assign({}, process.env, { PORT: String(port) }), stdio: 'ignore' });
+    const srv = await startDevServer(); const port = srv.port;
     try {
-      let ok = false;
-      for (let i = 0; i < 100 && !(ok = await up(port)); i++) await wait(100);
-      assert.ok(ok, 'the dev server answers on port ' + port);
       const ctx = await browser.newContext({ viewport: { width: 1280, height: 900 }, reducedMotion: 'reduce' });
       await ctx.route('**/api/**', (r) => r.fulfill({ status: 200, contentType: 'application/json', body: '{}' }));
       await ctx.addInitScript((c) => {
@@ -71,7 +68,7 @@ function keyboardTest(name, fn) {
       assert.equal(await p.evaluate(() => window.__mouse), 0, 'no mouse events were sent');
       assert.deepEqual(errs, []);
       await ctx.close();
-    } finally { srv.kill(); }
+    } finally { srv.stop(); }
   }));
 }
 

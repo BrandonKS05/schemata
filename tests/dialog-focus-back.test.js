@@ -8,6 +8,7 @@ const path = require('node:path');
 const { spawn } = require('node:child_process');
 const http = require('node:http');
 const { withBrowser } = require('./helpers/browser.js');
+const { startDevServer } = require('./helpers/dev-server.js');
 
 const root = path.join(__dirname, '..');
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -19,12 +20,8 @@ const divider = { components: [
   wires: [{ from: 'V1.1', to: 'R1.1' }, { from: 'R1.2', to: 'R2.1' }, { from: 'R2.2', to: 'V1.2' }] };
 
 test('in a browser: dialogs opened from More give focus back to More at 390; LaTeX to Export at 1280', { timeout: 180000 }, (t) => withBrowser(t, async (browser) => {
-  const port = 3900 + Math.floor(Math.random() * 100);
-  const srv = spawn(process.execPath, [path.join(root, 'scripts', 'dev.js')], { cwd: root, env: Object.assign({}, process.env, { PORT: String(port) }), stdio: 'ignore' });
+  const srv = await startDevServer(); const port = srv.port;
   try {
-    let ok = false;
-    for (let i = 0; i < 100 && !(ok = await up(port)); i++) await wait(100);
-    assert.ok(ok, 'the dev server answers');
     async function open(width) {
       const ctx = await browser.newContext({ viewport: { width, height: 844 }, reducedMotion: 'reduce' });
       await ctx.addInitScript((c) => { if (sessionStorage.getItem('s')) return; sessionStorage.setItem('s', '1'); localStorage.setItem('cs.recent', JSON.stringify([{ id: 't1', title: 'Test', at: Date.now(), circuit: c, notes: null }])); }, divider);
@@ -71,5 +68,5 @@ test('in a browser: dialogs opened from More give focus back to More at 390; LaT
     assert.equal(await active(b.p), 'exportBtn', 'LaTeX gives focus back to Export at 1280');
     assert.deepEqual(b.errs, []);
     await b.ctx.close();
-  } finally { srv.kill(); }
+  } finally { srv.stop(); }
 }));

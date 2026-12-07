@@ -1,12 +1,12 @@
 'use strict';
-// prs[n]: { labels, green (its Tests run passed), behind (commits behind main), files (default ['lib/x.js']),
+// prs[n]: { labels, green (its Tests run passed), behind (commits behind main), files (default ['scripts/x.js']),
 //   runs (its head's workflow runs, [{ name, status, conclusion }]; default: one green Tests run when green, else none),
 //   compare (what its freshness compare answers: [stdout, exit code]; default: a comparison `behind` commits behind) }.
 // Limits (#389): the step runs under STEP_TIMEOUT_MS, and every test that calls runStep passes STUB_TEST
 //   (test(name, STUB_TEST, fn)) instead of npm test's 60 s default: a loaded machine makes each stubbed call slow, and
 //   only a limit no real run comes near keeps these tests independent of load. `sleep` is stubbed, so nothing waits.
 // Runs Automerge's real merge step under bash with a stub `gh` on PATH (#339, #346), so a test can see what the whole
-// queue run does when one call fails. Pull requests #1 and #2, in o/r, each changing lib/x.js (whose check is "Tests").
+// queue run does when one call fails. Pull requests #1 and #2, in o/r, each changing scripts/x.js (whose only check is "Tests"; lib/ also starts App build since #397).
 //   runStep({ prs: { 1: { labels, green } }, fail: [{ call: /regex on the call/, nth: 1 }] })
 // A failing call prints GitHub's error JSON on stdout (as gh does) and exits 1. Returns { code, log, calls }.
 const fs = require('node:fs');
@@ -28,7 +28,7 @@ function stubSource(dir, prs, fail) {
   const pr = (n) => ({ number: n, state: 'open', draft: false, changed_files: 1,
     head: { sha: SHA[n], ref: 'issue-' + n, repo: { full_name: 'o/r' } }, labels: prs[n].labels.map((name) => ({ name })) });
   const conf = { SHA, PRS: Object.fromEntries(Object.keys(prs).map((n) => [n, { pr: pr(n), green: !!prs[n].green, behind: prs[n].behind || 0,
-    files: prs[n].files || ['lib/x.js'], compare: prs[n].compare || null,
+    files: prs[n].files || ['scripts/x.js'], compare: prs[n].compare || null,
     runs: (prs[n].runs || (prs[n].green ? [{ name: 'Tests', status: 'completed', conclusion: 'success' }] : [])).map((r, i) => ({ id: 70 + Number(n) * 10 + i, ...r })) }])),
     FAIL: fail.map((f) => ({ call: f.call.source, nth: f.nth || 1 })) };
   return `#!/usr/bin/env node

@@ -169,7 +169,23 @@
   var CAP_RATING = /(?<![\s,;\/@])[\s,;\/@]*(?<![\d.])\b(?:\d+(?:\.\d*)?|\.\d+)\s*(?:WV|k?V(?:olts?)?)(?:\s*(?:AC|DC))?(?![a-z0-9])/gi;
   // a farad or more is written as one ("1 F", "2.2mF", "0.5 farad"): any other reading that large is not what was meant
   var CAP_SAYS_FARADS = /\d\s*(?:[kmuµμ]\s*)?(?:F|farads?)(?![a-z])/i;
+  // RKM with the multiplier letter first (#403): "n47" is 0.47 nF, "p68" 0.68 pF, "u1" 0.1 µF, "u47H" 0.47 µH. The letter
+  // stands where the decimal point is, and the unit (F or H) may follow. Only when that is the whole value. Returns the
+  // value written out ("0.47nF") and a note, or null.
+  function letterFirst(text, unit) {
+    // a tolerance or rating after the code ("n47 10%", "u47 ±5%", "u1 50V", "u1/50V") is not part of it (review of #405)
+    var s = String(text == null ? '' : text).trim(), code = s, prev;
+    do { prev = code; code = code.replace(/[\s,;\/]+(?:±\s*)?\d+(?:\.\d+)?\s*%$|[\s,;\/]+\d+(?:\.\d+)?\s*(?:WV|V(?:DC|AC)?|volts?)$/i, '').trim(); } while (code && code !== prev);
+    // upper-case N, U and P too ("N47", "U1"); not M, which could be mega. A space after the letter is allowed ("n 47").
+    var m = new RegExp('^([pnuµμmPNU])\\s*(\\d+)\\s*(?:' + unit + '|' + unit.toLowerCase() + ')?$').exec(code);
+    if (!m) return null;
+    var letter = /^[PNU]$/.test(m[1]) ? m[1].toLowerCase() : m[1];
+    var out = '0.' + m[2] + letter + unit, said = '0.' + m[2] + ' ' + (letter === 'u' || letter === 'μ' ? 'µ' : letter) + unit;
+    return { text: out, note: '“' + s + '” read as RKM: ' + code + ' = ' + said + ' (the letter marks the decimal point)' };
+  }
   function capText(text) {
+    var lf = letterFirst(text, 'F');
+    if (lf) return lf;
     var s = String(text == null ? '' : text), all = s.replace(CAP_RATING, ' ').trim(), code = CAP_CODE.exec(all || s);
     if (code) {
       var d = +code[2], pf = Number((+code[1] * (d <= 7 ? Math.pow(10, d) : d === 8 ? 0.01 : 0.1)).toPrecision(6));
@@ -442,8 +458,6 @@
       if (/^(18650|21700|14500)$/.test(k)) return 3.7;
       return null;
     }
-    // a value the simulation cannot do without (a capacitance, an inductance, an AC amplitude): read like val(), and 0
-    // (or a negative capacitance or inductance) is no usable value either; each fallback is noted as an assumption
     // A box that names a fixed 78xx (positive) or 79xx (negative) regulator in its value or id: "7805", "LM7805", "L7812",
     // "MC78M05", "78L05", "7905" (#404). xx is the output in volts. Its pins by the names its wires use (in/vin/i,
     // gnd/com/g, out/vout/o, any case) or by number in the TO-220 order (78xx: 1 in, 2 gnd, 3 out; 79xx: 1 gnd, 2 in, 3 out).
@@ -462,6 +476,14 @@
       if (pins && used.some(function (n) { return n !== pins.in && n !== pins.gnd && n !== pins.out; })) pins = null;
       return { name: m[0].replace(/^[^a-z0-9]/i, '').toUpperCase(), v: (neg ? -1 : 1) * +m[2], pins: pins, used: used };
     }
+    // the backstop (review of #405): a capacitance of a farad or more, or an inductance of a henry or more, is rare on a
+    // drawing, so one that no other note has explained gets a note of its own
+    function bigValue(p, v, unit, what, noted) {
+      if (!(Math.abs(v) >= 1) || assumptions.slice(noted).some(function (a) { return a.indexOf(p.id + ':') === 0; })) return;
+      assumptions.push(p.id + ': “' + String(p.value == null ? '' : p.value).trim() + '” reads as ' + format(v, unit) + ', which is unusually large for ' + what + '; check the value');
+    }
+    // a value the simulation cannot do without (a capacitance, an inductance, an AC amplitude): read like val(), and 0
+    // (or a negative capacitance or inductance) is no usable value either; each fallback is noted as an assumption
     function usable(p, unit, fallback, what) {
       var v = val(p, unit, fallback, what);
       if (v === fallback) return v;
@@ -530,9 +552,11 @@
           break;
         case 'capacitor': case 'capacitor_polarized':
           a = pin(p, '1'); b = pin(p, '2');
-          var ct = capText(p.value);
+          var ct = capText(p.value), noted = assumptions.length;
           if (ct.note) assumptions.push(p.id + ': ' + ct.note);
-          els.push({ kind: 'C', id: p.id, nodes: [a, b], c: usable(Object.assign({}, p, { value: ct.text }), 'F|$', 1e-6, 'F'), pins: ['1', '2'] });   // open at DC
+          var cf = usable(Object.assign({}, p, { value: ct.text }), 'F|$', 1e-6, 'F');
+          bigValue(p, cf, 'F', 'a capacitor', noted);
+          els.push({ kind: 'C', id: p.id, nodes: [a, b], c: cf, pins: ['1', '2'] });   // open at DC
           break;
         case 'switch': {
           a = pin(p, '1'); b = pin(p, '2');
@@ -542,7 +566,11 @@
         }
         case 'inductor': case 'fuse': case 'ammeter':
           a = pin(p, '1'); b = pin(p, '2');
-          els.push({ kind: 'V', id: p.id, nodes: [a, b], v: 0, pins: ['1', '2'], short: true, l: t === 'inductor' ? usable(p, 'H|$', 1e-3, 'H') : 0 });
+          var lt = t === 'inductor' ? letterFirst(p.value, 'H') : null, lnoted = assumptions.length;
+          if (lt) assumptions.push(p.id + ': ' + lt.note);
+          var lh = t === 'inductor' ? usable(lt ? Object.assign({}, p, { value: lt.text }) : p, 'H|$', 1e-3, 'H') : 0;
+          if (t === 'inductor') bigValue(p, lh, 'H', 'an inductor', lnoted);
+          els.push({ kind: 'V', id: p.id, nodes: [a, b], v: 0, pins: ['1', '2'], short: true, l: lh });
           break;
         case 'battery': case 'voltage_source':
           a = pin(p, '1'); b = pin(p, '2');

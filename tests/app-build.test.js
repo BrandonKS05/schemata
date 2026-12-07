@@ -30,7 +30,7 @@ const plist = (v) => `<?xml version="1.0" encoding="UTF-8"?>
 </plist>
 `;
 // a fake build output folder: out/mac-arm64/Schemata.app with an Info.plist and the given app files, unpacked
-function fakeApp({ version = VERSION, files = ['public/index.html', 'electron/main.js'], asar = false } = {}) {
+function fakeApp({ version = VERSION, files = ['public/index.html', 'electron/main.js', 'electron/smoke.js'], asar = false } = {}) {
   const out = fs.mkdtempSync(path.join(os.tmpdir(), 'app-build-'));
   const contents = path.join(out, 'mac-arm64', 'Schemata.app', 'Contents');
   fs.mkdirSync(path.join(contents, 'MacOS'), { recursive: true });
@@ -59,7 +59,7 @@ test('the checker names what is wrong: no .app, no Info.plist, another version, 
   try { assert.match(checker().check(noPlist.out, { version: VERSION }).problems.join('\n'), /Info\.plist/); } finally { noPlist.done(); }
   const other = fakeApp({ version: '0.0.1' });
   try { assert.match(checker().check(other.out, { version: VERSION }).problems.join('\n'), new RegExp(`0\\.0\\.1.*${VERSION.replace(/\./g, '\\.')}`)); } finally { other.done(); }
-  const missing = fakeApp({ files: ['public/index.html'] });
+  const missing = fakeApp({ files: ['public/index.html', 'electron/smoke.js'] });
   try {
     const p = checker().check(missing.out, { version: VERSION }).problems;
     assert.equal(p.length, 1);
@@ -127,12 +127,12 @@ test('the App build workflow: its paths, macos-15, read-only, no secrets, unsign
   const cache = j.steps.filter((s) => /^actions\/cache@/.test(s.uses || '')).map((s) => String(s.with.path)).join('\n');
   assert.match(cache, /electron\b/);
   assert.match(cache, /electron-builder/);
-  // uploads nothing but, on failure, the builder log for 3 days
+  // uploads nothing but, on failure, the builder log and the launch check's log and result (#397) for 3 days
   const ups = j.steps.filter((s) => /^actions\/upload-artifact@/.test(s.uses || ''));
   assert.equal(ups.length, 1);
   assert.match(String(ups[0].if), /failure\(\)/);
   assert.equal(ups[0].with['retention-days'], 3);
-  assert.match(String(ups[0].with.path), /\.log$/);
+  assert.deepEqual(String(ups[0].with.path).trim().split('\n').map((l) => l.trim().split('/').pop()), ['builder.log', 'smoke.log', 'smoke.json']);
 });
 
 test('the gate knows App build: its path filter, its wake-up, judge pending and unrun (#383)', () => {
@@ -141,7 +141,9 @@ test('the gate knows App build: its path filter, its wake-up, judge pending and 
   for (const f of ['electron/main.js', 'electron/preload.js', 'package.json', 'package-lock.json', 'native/deskview.swift', 'build/afterPack.js']) {
     assert.ok(checksFor([f]).includes('app-build.yml'), f);
   }
-  for (const f of ['public/app.js', 'lib/server.js', 'README.md', 'tests/x.test.js']) assert.ok(!checksFor([f]).includes('app-build.yml'), f);
+  for (const f of ['README.md', 'tests/x.test.js', 'docs/latex-export.md']) assert.ok(!checksFor([f]).includes('app-build.yml'), f);
+  // the launch check (#397) runs the page, so a change to what the window runs starts it too
+  for (const f of ['public/app.js', 'lib/server.js']) assert.ok(checksFor([f]).includes('app-build.yml'), f);
   assert.ok(requiredChecks(['electron/main.js']).includes('App build'));
   const am = yaml.load(fs.readFileSync(path.join(WF, 'automerge.yml'), 'utf8'));
   assert.ok((am.on || am[true]).workflow_run.workflows.includes('App build'));

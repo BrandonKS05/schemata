@@ -81,17 +81,24 @@
     ['frame', 'overlay', 'viewfinder', 'tags', 'cameraMsg', 'cameraMsgText', 'openDeskBtn', 'restartBtn', 'privacyBtn', 'dbg', 'dbgStat', 'dbgGrid', 'dbgForget', 'dbgDefaults', 'setup', 'setupCard', 'setupOutline', 'setupPoly', 'setupHint', 'setupBar', 'setupScore', 'setupUse', 'setupSkip', 'setupFlow', 'sfTitle', 'sfSkip', 'sfScan', 'sfScanStatus', 'sfScanCanvas', 'sfScanHud', 'sfPrompt', 'sfArrow', 'sfRing', 'sfLines', 'sfScanBar', 'sfScanFill', 'sfAlign', 'sfAngle', 'sfHint', 'sfMeter', 'sfMeterFill', 'sfChecks', 'sfBadge', 'sfScene', 'sfHud', 'sfMorph', 'sfStart', 'sfAnyway', 'homeBtn', 'phaseBadge', 'readCard', 'rcTitle', 'rcTime', 'rcSteps', 'rcThink', 'rcList', 'rcMini', 'rcFoot', 'fly', 'liveHint', 'liveHintText', 'liveHintBtn', 'setupBtn', 'hudStatus', 'hudMode', 'hudBar', 'hudInfo', 'hudStats', 'hudLog', 'zoomBar', 'zoomRange', 'zoomLabel', 'zoomReset',
       'settingsBtn', 'liveControls', 'frozenControls', 'shutterBtn', 'retakeBtn',
       'resultCard', 'barTools', 'rail', 'instruments', 'descBox', 'camChip', 'camChipImg', 'camChipState', 'camState', 'camWhy', 'title', 'meta', 'titleBlock', 'tbParts', 'tbWires', 'tbRead', 'clearBtn', 'undoBtn', 'pngBtn', 'svgBtn', 'pdfBtn', 'steadyMark', 'recentBtn', 'recentStartBtn', 'recentDialog', 'recentClose', 'recentList', 'recentEmpty', 'latexBtn', 'latexDialog', 'latexClose', 'latexAnnotations', 'latexCode', 'latexWarnings', 'latexStatus', 'latexCopy', 'simBtn', 'spiceBtn', 'simPanel', 'simControls', 'simError', 'simWarn', 'simTable', 'simAssumeBox', 'simAssume', 'editbar', 'addType', 'addBtn', 'newPin', 'newPinPart', 'newPinName', 'paper', 'errorBox', 'errRetry',
-      'inspector', 'inspHint', 'inspComp', 'inspWire', 'popRef', 'popKind', 'popRead', 'readV', 'readI', 'readP', 'simVmin', 'simVmax', 'popType', 'popId', 'popValue', 'popRole', 'popRotate', 'popDelete', 'wireLabel', 'wireDelete',
+      'statusLine', 'stMark', 'stAge', 'stKeyLive', 'inspector', 'inspHint', 'inspComp', 'inspWire', 'popRef', 'popKind', 'popRead', 'readV', 'readI', 'readP', 'simVmin', 'simVmax', 'popType', 'popId', 'popValue', 'popRole', 'popRotate', 'popDelete', 'wireLabel', 'wireDelete',
       'chat', 'chatLog', 'askbar', 'askInput', 'askBtn', 'askReason', 'problems', 'toast', 'inspLabel', 'popText', 'popSize', 'labelDelete', 'descBox', 'descText', 'descRefresh', 'descInPng', 'descQa', 'descQ', 'descA'].forEach(function (id) { els[id] = document.getElementById(id); });
   }
 
   // ---------- small helpers
   // public/toast.js: a repeated message is cleared and set again, so screen readers say it again; hides 2.4 s after the last
   var toaster = null;
-  function toast(msg) {
-    if (!toaster) toaster = Toast.createToast(els.toast, { setTimeout: setTimeout.bind(window), clearTimeout: clearTimeout.bind(window), ms: 2400 });
+  // the status line (#318): the message stays until the next one (stay), with a mark for its kind and its age
+  var ST_AT = 0;
+  // kind: 'ok' (✓), 'warn' (!) or 'bad' (×), from the caller; without one the message has no mark (#399)
+  function toast(msg, kind) {
+    if (!toaster) toaster = Toast.createToast(els.toast, { stay: true, setTimeout: setTimeout.bind(window), clearTimeout: clearTimeout.bind(window) });
     toaster.show(msg);
+    var mk = StatusLine.mark(kind);
+    els.stMark.textContent = mk.glyph; els.stMark.className = 'st-mark ' + mk.cls;
+    ST_AT = Date.now(); renderAge();
   }
+  function renderAge() { els.stAge.textContent = ST_AT ? StatusLine.ago(Date.now() - ST_AT) : ''; }
   function clamp(v, lo, hi) { return Math.max(lo, Math.min(hi, v)); }
   function copy(o) { return JSON.parse(JSON.stringify(o)); }
   function cameraMessage(msg, btn) {   // btn: 'open' (Desk View app) | 'restart' (this app) | 'privacy' (System Settings) | nothing
@@ -871,7 +878,7 @@
     setCamLive({ warp: SETUP.warp }); setFit(SETUP.warp);
     if (!SETUP.warp && HOMEK.k < 0.98) { state.zx = 0.5; state.zy = 0.5; setZoom(1 / HOMEK.k); }   // no flattened page: show the part of the desk the start screen's outline held
     hudLog(accept ? 'page outline <b>set</b>' : 'page setup <i>skipped</i>');
-    if (accept) toast('Page set');
+    if (accept) toast('Page set', 'ok');
   }
   // the picture's place in the viewfinder: normalised page corners to CSS px and back
   function viewMap() {
@@ -2485,6 +2492,7 @@
       if (noLive) b.setAttribute('aria-describedby', 'camWhy'); else b.removeAttribute('aria-describedby');
       b.title = noLive ? 'Live camera needs the Schemata desktop app' : 'Back to live (space)';
     });
+    els.stKeyLive.hidden = !deskView();   // Space goes back to live only where there is a live camera
   }
   // the notes (#316): in the rail from 1280px, at the foot of the instruments below it. A move, not a copy, so the ids and
   // listeners stay. Focus inside comes back after the move. By the time the media query's change event runs, CSS has already
@@ -2587,9 +2595,9 @@
           var cutChat = CutOff.split(last.reply || turn.a, CutOff.read(last));   // the reply so far, marked as cut off, the note once (#258)
           turn.a = cutChat.text || (cutChat.note ? '' : last.changed ? 'Done.' : 'No reply.'); turn.cut = cutChat.note;
           turn.changed = !!(last.changed && last.result); turn.pending = false;
-          if (turn.cut) toast(turn.cut);   // announced once; the line under the reply stays
+          if (turn.cut) toast(turn.cut, 'warn');   // announced once; the line under the reply stays
           state.incoming = null;
-          if (turn.changed) { applyResult(last.result, shot, opts); hudLog('✓ schematic changed', 'ok'); toast('Schematic changed'); if (state.frozen && (autoNotes() || state.description)) describe(true); }   // the notes follow the change
+          if (turn.changed) { applyResult(last.result, shot, opts); hudLog('✓ schematic changed', 'ok'); toast('Schematic changed', 'ok'); if (state.frozen && (autoNotes() || state.description)) describe(true); }   // the notes follow the change
           else hudLog('✓ replied · ' + ((last.ms || 0) / 1000).toFixed(1) + ' s', 'ok');
           renderChat();
           return;
@@ -2625,15 +2633,15 @@
             });
           }).then(function () {
             if (PHASE.now !== 'locked') return;
-            if (state.readCut) toast(state.readCut);
+            if (state.readCut) toast(state.readCut, 'warn');
             hudLog('✓ locked · <b>' + comps().filter(function (c) { return !isNet(c); }).length + '</b> parts · <b>' + wires().length + '</b> wires · ' + ((last.ms || 0) / 1000).toFixed(1) + ' s', 'ok');
           });
         }
         state.incoming = null;
         applyResult(r, shot, opts);
         hudLog('✓ locked · <b>' + comps().filter(function (c) { return !isNet(c); }).length + '</b> parts · <b>' + wires().length + '</b> wires · ' + ((last.ms || 0) / 1000).toFixed(1) + ' s', 'ok');
-        if (opts.frozen) toast('Read in ' + Math.round((last.ms || 0) / 1000) + ' s');
-        if (state.readCut) toast(state.readCut);
+        if (opts.frozen) toast('Read in ' + Math.round((last.ms || 0) / 1000) + ' s', 'ok');
+        if (state.readCut) toast(state.readCut, 'warn');
       })
       .catch(function (err) {
         var msg = err && err.name === 'AbortError' ? 'The read timed out. Try again.' : (err && err.message) || 'Something went wrong.';
@@ -2934,12 +2942,13 @@
     setEditable(true); setChip();
     renderPaper(); renderMeta(); renderDesc(); renderHud(); setPhase('locked'); renderCam();
     els.recentDialog.close();
-    toast('Opened ' + item.title);
+    toast('Opened ' + item.title, 'ok');
   }
   function renderRecent() {
     var list = recentList(), box = els.recentList;
     box.replaceChildren();
     els.recentEmpty.hidden = list.length > 0;
+    var firstOpen = true;   // one primary in the dialog (#318): the first drawing that can be opened; the rest are secondary
     list.forEach(function (item) {
       var row = document.createElement('div'); row.className = 'recent-row';
       var pic = document.createElement('div'); pic.className = 'recent-pic';
@@ -2949,8 +2958,10 @@
       var t = document.createElement('b'); t.textContent = sm.title;
       var sub = document.createElement('small'); sub.textContent = n + ' part' + (n === 1 ? '' : 's') + (sm.when ? ' · ' + sm.when : '') + (item.id === state.drawId ? ' · on screen' : '');
       info.appendChild(t); info.appendChild(sub);
-      var open = document.createElement('button'); open.className = 'btn small primary'; open.textContent = 'Open';
+      var open = document.createElement('button'); open.textContent = 'Open';
       open.disabled = item.id === state.drawId;
+      open.className = 'btn small' + (firstOpen && !open.disabled ? ' primary' : '');
+      if (!open.disabled) firstOpen = false;
       open.setAttribute('aria-label', Recent.openLabel(item));   // "Open Voltage divider", not just "Open" (#226)
       open.addEventListener('click', function () {
         openRecent(item);
@@ -3002,7 +3013,7 @@
       })();
       return;
     }
-    if (!state.capture) { toast('Questions are about a photo: go back to live and freeze the page'); return; }
+    if (!state.capture) { toast('Questions are about a photo: go back to live and freeze the page', 'warn'); return; }
     if (state.busy) { toast('Still reading the picture, one moment'); return; }
     els.askInput.value = '';
     state.chat.push({ q: text, a: '', changed: false, pending: true, error: false });
@@ -3185,7 +3196,7 @@
       var cutDesc = CutOff.read(last), descSplit = CutOff.split(last.description, cutDesc);   // the notes so far, the note once (#258)
       state.description = descSplit.text; state.question = last.question || ''; state.answer = last.answer || ''; saveRecentSoon();
       state.descCut = cutDesc.truncated ? cutDesc.note : '';
-      if (state.descCut) toast(state.descCut);
+      if (state.descCut) toast(state.descCut, 'warn');
       hudLog(state.answer ? '✓ notes ready · question answered' : '✓ notes ready', 'ok');
     }).catch(function (err) { if (ctrl === descCtrl) state.descError = err && err.name === 'AbortError' ? 'The notes timed out. Try Refresh.' : (err && err.message) || 'Could not write the notes.'; })
       .then(function () { clearTimeout(timer); if (ctrl !== descCtrl) return; descCtrl = null; state.describing = false; state.descFresh = null; renderDesc(); renderHud(); });
@@ -3360,8 +3371,8 @@
     if (!state.wiring || !WK) return;
     var id = els.newPinPart.value, name = els.newPinName.value.trim().toLowerCase();
     if (!id) { els.newPinName.focus(); return; }
-    if (!name) { toast('Type a pin name first, like 8 or vcc'); els.newPinName.focus(); return; }   // blank or spaces: say why nothing happened
-    if (/[.\s]/.test(name)) { toast('A pin name has no dots or spaces'); els.newPinName.focus(); return; }
+    if (!name) { toast('Type a pin name first, like 8 or vcc', 'warn'); els.newPinName.focus(); return; }   // blank or spaces: say why nothing happened
+    if (/[.\s]/.test(name)) { toast('A pin name has no dots or spaces', 'warn'); els.newPinName.focus(); return; }
     var key = id + '.' + name, first = WK.state().first;
     if (wiringPins().map(function (q) { return q.id; }).indexOf(key) < 0) state.wiring.extra.push({ from: key, to: key, via: [] });
     WK = WireKeys.create(wiringPins()); WK.start(); if (first) WK.pick(first);   // the walk again, with the new pin in it
@@ -3616,13 +3627,13 @@
   }
   function histStep(d) {
     var snap = History.step(HIST, d);
-    if (snap === null) { toast(d < 0 ? 'Nothing to undo' : 'Nothing to redo'); return; }
+    if (snap === null) { toast(d < 0 ? 'Nothing to undo' : 'Nothing to redo', 'warn'); return; }
     state.circuit = JSON.parse(snap);
     if (state.sel && state.sel.kind === 'comp' && !findComp(state.sel.id)) state.sel = null;
     if (state.sel && state.sel.kind !== 'comp') state.sel = null;
     state.wiring = null;
     renderPaper(); renderMeta(); saveRecentSoon();
-    toast(d < 0 ? 'Undo' : 'Redo');
+    toast(d < 0 ? 'Undo' : 'Redo', 'ok');
   }
 
   function addPart(type) {
@@ -3652,7 +3663,7 @@
     newId = String(newId || '').trim();
     if (newId === comp.id) return;
     var ok = PartId.checkId(state.circuit, comp.id, newId);   // public/partid.js: no ".", no spaces, no clash in any case
-    if (!ok.ok) { toast(ok.why); els.popId.value = comp.id; return; }
+    if (!ok.ok) { toast(ok.why, 'bad'); els.popId.value = comp.id; return; }
     PartId.renameId(state.circuit, comp.id, newId);   // the part and every wire end that was on it
     state.sel = { kind: 'comp', id: newId };
     changed();
@@ -3676,7 +3687,7 @@
     els.addType.value = 'resistor';
     els.newPin.addEventListener('submit', function (e) { e.preventDefault(); useNewPin(); });
     els.addBtn.addEventListener('click', function () { addPart(els.addType.value); });
-    els.undoBtn.addEventListener('click', function () { if (!state.original) return; state.circuit = copy(state.original); state.sel = null; state.wiring = null; changed(); toast('Back to what was read'); });
+    els.undoBtn.addEventListener('click', function () { if (!state.original) return; state.circuit = copy(state.original); state.sel = null; state.wiring = null; changed(); toast('Back to what was read', 'ok'); });
     els.pngBtn.addEventListener('click', savePng);
     els.svgBtn.addEventListener('click', saveSvg);
     els.pdfBtn.hidden = !(desktop && desktop.exportPdf);
@@ -3692,7 +3703,7 @@
     initLatexExport();
     initSim();
     initRecent();
-    els.clearBtn.addEventListener('click', function () { if (state.frozen) retake(); clearAll(); toast('Cleared'); });
+    els.clearBtn.addEventListener('click', function () { if (state.frozen) retake(); clearAll(); toast('Cleared', 'ok'); });
     els.askbar.addEventListener('submit', function (e) { e.preventDefault(); askAI(); });
 
     // inspector
@@ -3734,7 +3745,7 @@
       els.paper.focus({ preventScroll: true });
     }
     els.popValue.addEventListener('input', function () { var c = state.sel && findComp(state.sel.id); if (c) { var had = c.unclear; c.value = els.popValue.value; if (c.unclear && !ScanMath.isOurNote(c)) c.unclear = ''; changed('value:' + c.id); if (had || c.unclear) renderInspector(); } });   // a value typed in is checked
-    els.popSure.addEventListener('click', function () { var c = state.sel && findComp(state.sel.id); if (c) { c.unclear = ''; delete c.unclearBy; c.sureValue = c.value || ''; renderInspector(); changed(); toast(c.id + ' checked'); } });
+    els.popSure.addEventListener('click', function () { var c = state.sel && findComp(state.sel.id); if (c) { c.unclear = ''; delete c.unclearBy; c.sureValue = c.value || ''; renderInspector(); changed(); toast(c.id + ' checked', 'ok'); } });
     els.popId.addEventListener('change', function () { var c = state.sel && findComp(state.sel.id); if (c) renameComp(c, els.popId.value); });
     els.popRotate.addEventListener('click', rotateSelected);
     els.popDelete.addEventListener('click', deleteSelection);
@@ -3849,9 +3860,22 @@
     return el;
   }
   var SIM_LAST = null;   // the last result the table shows, for the inspector's readout (#317)
-  function simCell(s) {
+  // a value's decimal count: 12.5 has 1, 7.50 has 2, 100 has 0
+  function simDecimals(s) { var u = splitUnit(s), k = u ? u[0].indexOf('.') : -1; return k < 0 ? 0 : u[0].length - k - 1; }
+  // the widest decimal count of each unit in a column: { V: 2, mV: 0 }. Values that share a unit line up on the point;
+  // 9.00 V over 25 rows of 360 mV does not pad 360 to 360.00, which would take the Part column's room (#318)
+  function simDecs(list, k) {
+    var out = {};
+    list.forEach(function (row) { var u = splitUnit(row[k]); if (u) out[u[1]] = Math.max(out[u[1]] || 0, simDecimals(row[k])); });
+    return out;
+  }
+  // a value cell. decs gives its column's widest decimal count per unit: the fraction is padded to it with hidden
+  // figures (a whole number gets the point too), so with the mono face the values line up on their point (#318)
+  function simCell(s, decs) {
     var u = splitUnit(s);
-    return '<td class="num">' + (u ? '<span>' + u[0] + '</span><u>' + escapeHtml(u[1]) + '</u>' : escapeHtml(s || '')) + '</td>';
+    if (!u) return '<td class="num">' + escapeHtml(s || '') + '</td>';
+    var dec = (decs && decs[u[1]]) || 0, have = simDecimals(s), pad = dec > have ? (have ? '' : '.') + new Array(dec - have + 1).join('0') : '';
+    return '<td class="num"><span>' + u[0] + '</span>' + (pad ? '<span class="sim-pad" aria-hidden="true">' + pad + '</span>' : '') + '<u>' + escapeHtml(u[1]) + '</u></td>';
   }
   function renderSim(d, shown) {
     SIM_LAST = null;
@@ -3928,13 +3952,15 @@
     // the table: one row per part the solver knows (public/simrows.js). A part with several values (a transistor, an
     // op-amp) gets them in a row of its own under it, across the table. A part with a warning starts with "⚠" (and
     // "warning" for screen readers), not only a colour. A long name wraps, whole, in the Part column (#303).
-    var rows = SimRows.rows(shown.components || [], r).map(function (row) {
+    var list = SimRows.rows(shown.components || [], r);
+    var dec = ['v', 'i', 'p'].map(function (k) { return simDecs(list, k); });
+    var rows = list.map(function (row) {
       var cls = (row.hot ? ' hot' : '') + (row.note ? ' has-note' : '');
       // the name is a button: it selects the part, and the selected part's row is marked (#317)
       // ⚠ goes inside the button, right against the id, so it stays on the id's first line (#388)
       var name = '<td><button type="button" class="sim-pick">' + (row.hot ? '<span class="sim-hot" aria-hidden="true">⚠</span><span class="vh">warning: </span>' : '') +
         '<span class="sim-name" title="' + escapeHtml(row.id) + '">' + escapeHtml(row.id) + '</span></button></td>';
-      var main = '<tr data-id="' + escapeHtml(row.id) + '"' + (cls ? ' class="' + cls.slice(1) + '"' : '') + '>' + name + simCell(row.v) + simCell(row.i) + simCell(row.p) + '</tr>';
+      var main = '<tr data-id="' + escapeHtml(row.id) + '"' + (cls ? ' class="' + cls.slice(1) + '"' : '') + '>' + name + simCell(row.v, dec[0]) + simCell(row.i, dec[1]) + simCell(row.p, dec[2]) + '</tr>';
       return main + (row.note ? '<tr class="sim-note' + (row.hot ? ' hot' : '') + '"><td colspan="4">' + escapeHtml(row.note) + '</td></tr>' : '');
     });
     els.simTable.innerHTML = rows.length ? '<tr><th>Part</th><th class="num">Voltage</th><th class="num">Current</th><th class="num">Power</th></tr>' + rows.join('') : '';
@@ -3991,12 +4017,12 @@
       if (id && findComp(id)) select({ kind: 'comp', id: id });
     });
     els.spiceBtn.addEventListener('click', function () {
-      if (!state.circuit || !comps().length) { toast('Nothing to export yet'); return; }
+      if (!state.circuit || !comps().length) { toast('Nothing to export yet', 'warn'); return; }
       var net;
       try { net = Simulate.toSpice(Schematic.render(state.circuit), state.title || 'Schemata circuit', { switches: state.simOpen, wipers: state.simWiper }); }
-      catch (e) { toast('Could not build the netlist'); return; }
+      catch (e) { toast('Could not build the netlist', 'bad'); return; }
       download(new Blob([net], { type: 'text/plain' }), Filename.fileSlug(state.title) + '.cir');
-      toast('SPICE netlist saved');
+      toast('SPICE netlist saved', 'ok');
     });
     try { state.sim = localStorage.getItem(SIM_KEY) === '1'; } catch (e) {}
     els.simBtn.setAttribute('aria-pressed', state.sim ? 'true' : 'false');
@@ -4044,7 +4070,7 @@
     var label = btn.querySelector('.menu-label'), flashTimer = 0;
     function flash(msg, ok) {   // the button keeps its size (a short word on it); the toast, announced, says it in full
       clearTimeout(flashTimer); if (!flashTimer) btn.style.width = btn.offsetWidth + 'px';
-      label.textContent = ok ? '✓ Copied' : '✕ Failed'; btn.classList.toggle('flash-ok', ok); btn.classList.toggle('flash-bad', !ok); toast(msg);
+      label.textContent = ok ? '✓ Copied' : '✕ Failed'; btn.classList.toggle('flash-ok', ok); btn.classList.toggle('flash-bad', !ok); toast(msg, ok ? 'ok' : 'bad');
       flashTimer = setTimeout(function () { flashTimer = 0; label.textContent = 'Export'; btn.style.width = ''; btn.classList.remove('flash-ok', 'flash-bad'); }, 2000);
     }
     function copyText(text) {   // the Clipboard API (browser, and Electron with clipboard-sanitized-write), else execCommand
@@ -4059,7 +4085,7 @@
     function copyOut(what, make) {
       return function () {
         btn.focus();
-        if (!state.circuit || !comps().length) { toast('Nothing to export yet'); return; }
+        if (!state.circuit || !comps().length) { toast('Nothing to export yet', 'warn'); return; }
         var text; try { text = make(); } catch (e) { text = ''; }
         if (!text) { flash('Couldn\'t copy', false); return; }
         copyText(text).then(function (ok) { flash(ok ? what + ' copied' : 'Couldn\'t copy', ok); });
@@ -4085,12 +4111,12 @@
     list.addEventListener('click', function (e) { var it = e.target.closest('[data-for]'), b = it && target(it); if (b && !b.disabled) b.click(); });
   }
   function savePng() {
-    if (!state.circuit || !comps().length) { toast('Nothing to save yet'); return; }
+    if (!state.circuit || !comps().length) { toast('Nothing to save yet', 'warn'); return; }
     var d = Schematic.render(state.circuit);
     var scale = Math.min(4, Math.max(2, 2400 / Math.max(d.width, d.height)));
     svgToPng(d.svg, d.width, d.height, scale, state.description && els.descInPng.checked ? notesText() : '')
-      .then(function (b) { download(b, Filename.fileSlug(state.title) + '.png'); toast('PNG saved'); })
-      .catch(function (e) { toast(e.message); });
+      .then(function (b) { download(b, Filename.fileSlug(state.title) + '.png'); toast('PNG saved', 'ok'); })
+      .catch(function (e) { toast(e.message, 'bad'); });
   }
 
   // The schematic as a vector file (it is drawn as SVG already: self-contained, white background), with the notes
@@ -4116,13 +4142,13 @@
     return { svg: svg, width: d.width, height: d.height + extra };
   }
   function saveSvg() {
-    if (!state.circuit || !comps().length) { toast('Nothing to save yet'); return; }
+    if (!state.circuit || !comps().length) { toast('Nothing to save yet', 'warn'); return; }
     download(new Blob([svgForExport().svg], { type: 'image/svg+xml;charset=utf-8' }), Filename.fileSlug(state.title) + '.svg');
-    toast('SVG saved');
+    toast('SVG saved', 'ok');
   }
   // A PDF (desktop app): the same vector drawing, titled, on a Letter page turned to suit it; printed by the main process.
   function savePdf() {
-    if (!state.circuit || !comps().length) { toast('Nothing to save yet'); return; }
+    if (!state.circuit || !comps().length) { toast('Nothing to save yet', 'warn'); return; }
     if (!desktop || !desktop.exportPdf) return;
     var x = svgForExport(), esc = function (t) { return String(t).replace(/&/g, '&amp;').replace(/</g, '&lt;'); };
     var html = '<!DOCTYPE html><html><head><meta charset="utf-8"><style>'
@@ -4131,8 +4157,8 @@
       + 'svg{display:block;width:100%;height:auto;max-height:' + (x.width >= x.height ? '6.3in' : '8.9in') + '}'
       + '</style></head><body><h1>' + esc(state.title || 'Schematic') + '</h1>' + x.svg + '</body></html>';
     desktop.exportPdf(html, x.width >= x.height)
-      .then(function (bytes) { download(new Blob([bytes], { type: 'application/pdf' }), Filename.fileSlug(state.title) + '.pdf'); toast('PDF saved'); })
-      .catch(function (e) { toast('Could not make the PDF: ' + e.message); });
+      .then(function (bytes) { download(new Blob([bytes], { type: 'application/pdf' }), Filename.fileSlug(state.title) + '.pdf'); toast('PDF saved', 'ok'); })
+      .catch(function (e) { toast('Could not make the PDF: ' + e.message, 'bad'); });
   }
 
   // ---------- LaTeX export
@@ -4157,10 +4183,10 @@
       } catch (e) { els.latexStatus.textContent = 'Could not generate LaTeX.'; }
     }
     els.latexBtn.addEventListener('click', function () {
-      if (!state.circuit || !comps().length) { toast('Nothing to export yet'); return; }
-      if (typeof LatexExport === 'undefined') { toast('LaTeX exporter is unavailable'); return; }
+      if (!state.circuit || !comps().length) { toast('Nothing to export yet', 'warn'); return; }
+      if (typeof LatexExport === 'undefined') { toast('LaTeX exporter is unavailable', 'bad'); return; }
       try { snapshot = Schematic.exportGeometry(state.circuit); }
-      catch (e) { toast('Could not read schematic for export'); return; }
+      catch (e) { toast('Could not read schematic for export', 'bad'); return; }
       update();
       els.latexDialog.showModal();
     });
@@ -4210,7 +4236,7 @@
   function openSettings(note) {
     if (!desktop) return;
     if (sheet.hidden) sheetOpener = document.activeElement !== document.body ? document.activeElement : null;
-    desktop.getSettings().then(function (st) { renderSettings(st, note); showKeyTest(null); $('#setAlert').hidden = true; sheet.hidden = false; $('#setKey').focus(); }).catch(function (e) { toast(SettingsActions.plain(e, 'load')); });
+    desktop.getSettings().then(function (st) { renderSettings(st, note); showKeyTest(null); $('#setAlert').hidden = true; sheet.hidden = false; $('#setKey').focus(); }).catch(function (e) { toast(SettingsActions.plain(e, 'load'), 'bad'); });
   }
   function closeSettings() {
     if (sheet.hidden) return;
@@ -4247,8 +4273,8 @@
       SET.keepForm = false;
       if (!r.ok) return;   // the sheet's alert line says why, in plain words
       var st = r.result;
-      if (keyOdd) { $('#keyHint').hidden = false; $('#setKey').focus(); toast('Other settings saved. The key wasn’t: it doesn’t look like an Anthropic key' + (st.hasKey ? '. Your saved key is still in use.' : '.')); }
-      else { closeSettings(); showError(null); toast(st.hasKey ? 'Settings saved' : 'Saved, but no API key yet'); }
+      if (keyOdd) { $('#keyHint').hidden = false; $('#setKey').focus(); toast('Other settings saved. The key wasn’t: it doesn’t look like an Anthropic key' + (st.hasKey ? '. Your saved key is still in use.' : '.'), 'warn'); }
+      else { closeSettings(); showError(null); toast(st.hasKey ? 'Settings saved' : 'Saved, but no API key yet', st.hasKey ? 'ok' : 'warn'); }
       if (st.hasKey && !state.live) setLive(true);
       if (st.capture !== state.source || (st.camera || '') !== CAM.device) {   // a new picture source: switch over now
         state.source = st.capture; CAM.device = st.camera || '';
@@ -4291,7 +4317,7 @@
     $('#setKey').addEventListener('keydown', function (e) { if (e.key === 'Enter') saveSettings(); });
     els.privacyBtn.addEventListener('click', function () { desktop.openPrivacy(state.source === 'camera' ? 'camera' : 'screen'); });
     $('#setRemove').addEventListener('click', function () {
-      SET.actions.remove().then(function (r) { if (r.ok) toast('Key removed'); });   // a failure leaves the key status as it was
+      SET.actions.remove().then(function (r) { if (r.ok) toast('Key removed', 'ok'); });   // a failure leaves the key status as it was
     });
     document.addEventListener('keydown', function (e) {
       if (e.key === 'Escape' && !sheet.hidden) closeSettings();
@@ -4326,6 +4352,7 @@
     try { state.words = localStorage.getItem(WORDS_KEY) === '1'; els.descInPng.checked = localStorage.getItem(DESC_PNG_KEY) !== '0'; } catch (e) {}
     setWordsChip();
     els.descInPng.addEventListener('change', function () { try { localStorage.setItem(DESC_PNG_KEY, els.descInPng.checked ? '1' : '0'); } catch (e) {} });
+    setInterval(renderAge, 30000);   // the status line's "2 min ago" (#318)
     state.live = true;   // always live: there is no pause switch any more
     document.addEventListener('keydown', function (e) {
       if (els.latexDialog.open || els.recentDialog.open) return;

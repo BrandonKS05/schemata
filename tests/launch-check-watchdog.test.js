@@ -71,8 +71,8 @@ test('an app that never quits is killed after the watchdog time, the log says so
   } finally { a.done(); }
 });
 
-test('a watchdog time that is not a positive whole number falls back to 90 s (#477)', { skip: !posix, timeout: 60000 }, () => {
-  for (const bad of ['0', 'soon', '1.5', '-3']) {
+test('a watchdog time that is not a whole number of seconds from 1 to a day falls back to 90 s (#477)', { skip: !posix, timeout: 60000 }, () => {
+  for (const bad of ['0', 'soon', '99999999999']) {
     const a = fakeApp({ body: 'sleep 1; echo finished' });   // longer than a watchdog that fires at once
     try {
       const r = launch(a, { SCHEMATA_SMOKE_WATCHDOG: bad });

@@ -17,6 +17,7 @@ const { spawn } = require('node:child_process');
 const http = require('node:http');
 const path = require('node:path');
 const { withBrowser } = require('./browser.js');
+const { startDevServer } = require('./dev-server.js');
 
 const root = path.join(__dirname, '..', '..');
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -42,12 +43,8 @@ const CASES = [];
 function phone(name, fn) { CASES.push({ name, fn }); }
 function suite(vp, scheme) {
   test(`phone width ${vp.width}x${vp.height} ${scheme} (#400)`, { timeout: 280000 }, (t) => withBrowser(t, async (browser) => {
-    const port = 5900 + Math.floor(Math.random() * 100);
-    const srv = spawn(process.execPath, [path.join(root, 'scripts', 'dev.js')], { cwd: root, env: Object.assign({}, process.env, { PORT: String(port) }), stdio: 'ignore' });
+    const srv = await startDevServer(); const port = srv.port;
     try {
-      let ok = false;
-      for (let i = 0; i < 100 && !(ok = await up(port)); i++) await wait(100);
-      assert.ok(ok, 'the dev server answers on port ' + port);
       for (const { name, fn } of CASES) {
         await t.test(name, async () => {
           const problems = [];
@@ -72,7 +69,7 @@ function suite(vp, scheme) {
           assert.deepEqual(problems, []);
         });
       }
-    } finally { srv.kill(); }
+    } finally { srv.stop(); }
   }));
 }
 // the Recent dialog, from whichever control is on screen: the start-screen button, the bar button or the More menu item
